@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-05
+
+### Changed
+
+- Update httpx requirement from <0.29,>=0.27 to >=0.27,<0.30
+
 ## [1.4.0] - 2026-11-28
 
 Contract 1.68 (security audit 2026-11-14, wave 3). `CONTRACT.md`, `openapi.json` and
