@@ -369,8 +369,8 @@ non-numeric <code>exp</code>.</p>
 value is ever included in any <code>HTTPException</code> detail.</p>
 
 <p>CSRF (cookie double-submit, CONTRACT.md §3): a request authenticated via
-the <code>axiam_access</code> COOKIE is not CSRF-immune the way a <code>Authorization:
-Bearer</code> header request is — a cross-site attacker cannot set arbitrary
+the <code>axiam_access</code> COOKIE is not CSRF-immune the way a ``Authorization:
+Bearer`` header request is — a cross-site attacker cannot set arbitrary
 request headers, but a same-site cookie is attached to cross-site requests
 automatically by the browser. For any cookie-sourced credential on a
 state-changing method (anything other than GET/HEAD/OPTIONS), this
@@ -4589,8 +4589,8 @@ Requests no <code>openid</code> scope, so the response carries no
 </span></pre></div>
 
 
-            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): <code>POST
-/oauth2/token</code> with
+            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): ``POST
+/oauth2/token`` with
 <code>grant_type=urn:axiam:params:oauth:grant-type:provider-id-token</code>.</p>
 
 <p>For a mobile or desktop app that holds the ID token Google, Apple or
@@ -4998,8 +4998,8 @@ and is never inferred from the token.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.ciba_initiate
-&lt;<a href="../axiam_sdk.html#AxiamClient.ciba_initiate">axiam_sdk.AxiamClient.ciba_initiate</a>&gt;()</code> (CONTRACT.md §33.1). <strong>Never
+            <div class="docstring"><p>Async twin of `AxiamClient.ciba_initiate
+<<a href="../axiam_sdk.html#AxiamClient.ciba_initiate">axiam_sdk.AxiamClient.ciba_initiate</a>>()` (CONTRACT.md §33.1). <strong>Never
 retried</strong>, and a success proves nothing about the user.</p>
 </div>
 
@@ -5038,8 +5038,8 @@ retried</strong>, and a success proves nothing about the user.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.ciba_poll
-&lt;<a href="../axiam_sdk.html#AxiamClient.ciba_poll">axiam_sdk.AxiamClient.ciba_poll</a>&gt;()</code> (CONTRACT.md §33.1): one token
+            <div class="docstring"><p>Async twin of `AxiamClient.ciba_poll
+<<a href="../axiam_sdk.html#AxiamClient.ciba_poll">axiam_sdk.AxiamClient.ciba_poll</a>>()` (CONTRACT.md §33.1): one token
 request, §16 within the call on transport/<code>5xx</code> (whatever its body,
 §34.2 P8)/<code>408</code>/bodiless <code>429</code> only. <strong>Store the returned tokens
 before anything else.</strong></p>
@@ -5107,8 +5107,8 @@ before anything else.</strong></p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.ciba_await
-&lt;<a href="../axiam_sdk.html#AxiamClient.ciba_await">axiam_sdk.AxiamClient.ciba_await</a>&gt;()</code> (CONTRACT.md §33.7): the first
+            <div class="docstring"><p>Async twin of `AxiamClient.ciba_await
+<<a href="../axiam_sdk.html#AxiamClient.ciba_await">axiam_sdk.AxiamClient.ciba_await</a>>()` (CONTRACT.md §33.7): the first
 poll after <code>interval</code>, <code>slow_down</code> +5 s for good, transient
 failures waited out, and a local <code>CibaExpiredTokenError</code> at the
 deadline; a failure's <code>Retry-After</code> (a <code>5xx</code>'s or a <code>429</code>'s) is the
@@ -5166,8 +5166,8 @@ floor of the next wait, once. <code>clock</code> is injectable (<code>now()</cod
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.read_client_registration
-&lt;<a href="../axiam_sdk.html#AxiamClient.read_client_registration">axiam_sdk.AxiamClient.read_client_registration</a>&gt;()</code> (CONTRACT.md §28.12):
+            <div class="docstring"><p>Async twin of `AxiamClient.read_client_registration
+<<a href="../axiam_sdk.html#AxiamClient.read_client_registration">axiam_sdk.AxiamClient.read_client_registration</a>>()` (CONTRACT.md §28.12):
 the same origin check before any I/O, the bearer on a session-free
 transport, and §16 retry on a transport failure, <code>5xx</code>, <code>408</code> or
 bodiless <code>429</code> only.</p>
@@ -5213,8 +5213,8 @@ bodiless <code>429</code> only.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.update_client_registration
-&lt;<a href="../axiam_sdk.html#AxiamClient.update_client_registration">axiam_sdk.AxiamClient.update_client_registration</a>&gt;()</code> (CONTRACT.md §28.12).</p>
+            <div class="docstring"><p>Async twin of `AxiamClient.update_client_registration
+<<a href="../axiam_sdk.html#AxiamClient.update_client_registration">axiam_sdk.AxiamClient.update_client_registration</a>>()` (CONTRACT.md §28.12).</p>
 
 <p><code>metadata</code> is the <strong>whole</strong> registration. <strong>Persist the returned
 <code>registration_access_token</code> before doing anything else</strong>: the one
@@ -5256,8 +5256,8 @@ retried.</strong></p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code>AxiamClient.delete_client_registration
-&lt;<a href="../axiam_sdk.html#AxiamClient.delete_client_registration">axiam_sdk.AxiamClient.delete_client_registration</a>&gt;()</code> (CONTRACT.md
+            <div class="docstring"><p>Async twin of `AxiamClient.delete_client_registration
+<<a href="../axiam_sdk.html#AxiamClient.delete_client_registration">axiam_sdk.AxiamClient.delete_client_registration</a>>()` (CONTRACT.md
 §28.12). <code>204</code> returns <code>None</code>. <strong>Never retried.</strong></p>
 </div>
 
@@ -9038,8 +9038,8 @@ trip through the IdP).</p>
         accepts nothing. There is no default predicate.</p>
 
 <p><strong>Browser binding (CONTRACT.md §12.8 rule 1, contract 1.68).</strong> The login
-route sets a <code>__Host-axiam_oidc_bind</code> cookie (<code>HttpOnly; Secure;
-SameSite=Lax; Path=/</code>; <code>axiam_oidc_bind</code> without <code>Secure</code> on an
+route sets a <code>__Host-axiam_oidc_bind</code> cookie (``HttpOnly; Secure;
+SameSite=Lax; Path=/<code>;</code>axiam_oidc_bind<code>without</code>Secure`` on an
 <code>http://localhost</code> <code>redirect_uri</code>) and the callback completes only for
 the browser that presents it; every callback response clears it. The
 <code>OidcStateStore</code> you supply MUST persist <code>OidcStateEntry.binding_digest</code>.</p>
@@ -9219,8 +9219,8 @@ at factory-construction time, not per-request.</p>
 <li>Authenticates the request via <code>_authenticate()</code> (401 on failure).</li>
 <li>Resolves and validates the resource UUID (400 on a missing/unparseable
 value, §11.2.3).</li>
-<li>Calls <code>client.check_access(action, resource_id, scope=scope,
-subject_id=&lt;authenticated user_id&gt;)</code> — <code>subject_id</code> is always the
+<li>Calls ``client.check_access(action, resource_id, scope=scope,
+subject_id=<authenticated user_id>)<code>—</code>subject_id`` is always the
 <em>request's</em> authenticated caller, never this client's own (often
 service-account) identity (§11.2.2).</li>
 <li>Denied (<code>allowed=False</code> or an <code>AuthzError</code> from the server, e.g. the
@@ -9308,8 +9308,8 @@ opt-in, and minting failures do not escalate the denial; see
 
 
             <div class="docstring"><p>Factory returning a <code>Depends(...)</code>-compatible async dependency
-(mirrors the Go middleware's <code>Middleware(verifier, configuredTenant,
-opts...)</code> factory pattern, D-09).</p>
+(mirrors the Go middleware's ``Middleware(verifier, configuredTenant,
+opts...)`` factory pattern, D-09).</p>
 
 <p>Usage::</p>
 

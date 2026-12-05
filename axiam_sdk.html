@@ -1972,7 +1972,7 @@ integrations (<code><a href="axiam_sdk/fastapi.html">axiam_sdk.fastapi</a></code
 </span><span id="L-107"><a href="#L-107"><span class="linenos">107</span></a>    <span class="n">webauthn_request_json</span><span class="p">,</span>
 </span><span id="L-108"><a href="#L-108"><span class="linenos">108</span></a><span class="p">)</span>
 </span><span id="L-109"><a href="#L-109"><span class="linenos">109</span></a>
-</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a><span class="n">__version__</span> <span class="o">=</span> <span class="s2">"1.4.0"</span>
+</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a><span class="n">__version__</span> <span class="o">=</span> <span class="s2">"1.4.1"</span>
 </span><span id="L-111"><a href="#L-111"><span class="linenos">111</span></a>
 </span><span id="L-112"><a href="#L-112"><span class="linenos">112</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">axiam_sdk._decision_memo</span><span class="w"> </span><span class="kn">import</span> <span class="n">DecisionMemo</span>
 </span><span id="L-113"><a href="#L-113"><span class="linenos">113</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">axiam_sdk._telemetry</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -3250,7 +3250,7 @@ the replay store would otherwise be visible only to a caller who inspects
                 <section id="__version__">
                     <div class="attr variable">
             <span class="name">__version__</span>        =
-<span class="default_value">&#39;1.4.0&#39;</span>
+<span class="default_value">&#39;1.4.1&#39;</span>
 
         
     </div>
@@ -6873,8 +6873,8 @@ Requests no <code>openid</code> scope, so the response carries no
 </span></pre></div>
 
 
-            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): <code>POST
-/oauth2/token</code> with
+            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): ``POST
+/oauth2/token`` with
 <code>grant_type=urn:axiam:params:oauth:grant-type:provider-id-token</code>.</p>
 
 <p>For a mobile or desktop app that holds the ID token Google, Apple or
@@ -7332,8 +7332,8 @@ one is this client's own <code>client_credentials</code> token
 (<code>login_client_credentials().access_token</code>), whose <code>sub</code> becomes
 the issued token's <code>act.sub</code>. Any other actor token -- another
 client's, a console sign-in, a service account's -- is answered
-<code>400 invalid_request</code> (<code>actor_token was not issued to the
-exchanging client</code>), which surfaces as an
+<code>400 invalid_request</code> (``actor_token was not issued to the
+exchanging client``), which surfaces as an
 <code>~<a href="#OAuthProtocolError">axiam_sdk.OAuthProtocolError</a></code>, unchanged, not retried and not
 repaired by substituting a token of the SDK's own.</li>
 <li><strong>No retry or downgrade on <code>unauthorized_client</code></strong> (rule 2) — a
@@ -12664,8 +12664,8 @@ Requests no <code>openid</code> scope, so the response carries no
 </span></pre></div>
 
 
-            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): <code>POST
-/oauth2/token</code> with
+            <div class="docstring"><p>Native sign-in with a provider ID token (CONTRACT.md §37): ``POST
+/oauth2/token`` with
 <code>grant_type=urn:axiam:params:oauth:grant-type:provider-id-token</code>.</p>
 
 <p>For a mobile or desktop app that holds the ID token Google, Apple or
@@ -13073,8 +13073,8 @@ and is never inferred from the token.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.ciba_initiate">AxiamClient.ciba_initiate</a>
-&lt;<a href="#AxiamClient.ciba_initiate">axiam_sdk.AxiamClient.ciba_initiate</a>&gt;()</code> (CONTRACT.md §33.1). <strong>Never
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.ciba_initiate">AxiamClient.ciba_initiate</a>
+<<a href="#AxiamClient.ciba_initiate">axiam_sdk.AxiamClient.ciba_initiate</a>>()` (CONTRACT.md §33.1). <strong>Never
 retried</strong>, and a success proves nothing about the user.</p>
 </div>
 
@@ -13113,8 +13113,8 @@ retried</strong>, and a success proves nothing about the user.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.ciba_poll">AxiamClient.ciba_poll</a>
-&lt;<a href="#AxiamClient.ciba_poll">axiam_sdk.AxiamClient.ciba_poll</a>&gt;()</code> (CONTRACT.md §33.1): one token
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.ciba_poll">AxiamClient.ciba_poll</a>
+<<a href="#AxiamClient.ciba_poll">axiam_sdk.AxiamClient.ciba_poll</a>>()` (CONTRACT.md §33.1): one token
 request, §16 within the call on transport/<code>5xx</code> (whatever its body,
 §34.2 P8)/<code>408</code>/bodiless <code>429</code> only. <strong>Store the returned tokens
 before anything else.</strong></p>
@@ -13182,8 +13182,8 @@ before anything else.</strong></p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.ciba_await">AxiamClient.ciba_await</a>
-&lt;<a href="#AxiamClient.ciba_await">axiam_sdk.AxiamClient.ciba_await</a>&gt;()</code> (CONTRACT.md §33.7): the first
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.ciba_await">AxiamClient.ciba_await</a>
+<<a href="#AxiamClient.ciba_await">axiam_sdk.AxiamClient.ciba_await</a>>()` (CONTRACT.md §33.7): the first
 poll after <code>interval</code>, <code>slow_down</code> +5 s for good, transient
 failures waited out, and a local <code><a href="#CibaExpiredTokenError">CibaExpiredTokenError</a></code> at the
 deadline; a failure's <code>Retry-After</code> (a <code>5xx</code>'s or a <code>429</code>'s) is the
@@ -13241,8 +13241,8 @@ floor of the next wait, once. <code>clock</code> is injectable (<code>now()</cod
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.read_client_registration">AxiamClient.read_client_registration</a>
-&lt;<a href="#AxiamClient.read_client_registration">axiam_sdk.AxiamClient.read_client_registration</a>&gt;()</code> (CONTRACT.md §28.12):
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.read_client_registration">AxiamClient.read_client_registration</a>
+<<a href="#AxiamClient.read_client_registration">axiam_sdk.AxiamClient.read_client_registration</a>>()` (CONTRACT.md §28.12):
 the same origin check before any I/O, the bearer on a session-free
 transport, and §16 retry on a transport failure, <code>5xx</code>, <code>408</code> or
 bodiless <code>429</code> only.</p>
@@ -13288,8 +13288,8 @@ bodiless <code>429</code> only.</p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.update_client_registration">AxiamClient.update_client_registration</a>
-&lt;<a href="#AxiamClient.update_client_registration">axiam_sdk.AxiamClient.update_client_registration</a>&gt;()</code> (CONTRACT.md §28.12).</p>
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.update_client_registration">AxiamClient.update_client_registration</a>
+<<a href="#AxiamClient.update_client_registration">axiam_sdk.AxiamClient.update_client_registration</a>>()` (CONTRACT.md §28.12).</p>
 
 <p><code>metadata</code> is the <strong>whole</strong> registration. <strong>Persist the returned
 <code>registration_access_token</code> before doing anything else</strong>: the one
@@ -13331,8 +13331,8 @@ retried.</strong></p>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Async twin of <code><a href="#AxiamClient.delete_client_registration">AxiamClient.delete_client_registration</a>
-&lt;<a href="#AxiamClient.delete_client_registration">axiam_sdk.AxiamClient.delete_client_registration</a>&gt;()</code> (CONTRACT.md
+            <div class="docstring"><p>Async twin of `<a href="#AxiamClient.delete_client_registration">AxiamClient.delete_client_registration</a>
+<<a href="#AxiamClient.delete_client_registration">axiam_sdk.AxiamClient.delete_client_registration</a>>()` (CONTRACT.md
 §28.12). <code>204</code> returns <code>None</code>. <strong>Never retried.</strong></p>
 </div>
 
@@ -15294,8 +15294,8 @@ organization-level principal. <code>None</code> when the server omits it.</p>
     
             <div class="docstring"><p>The caller's organization as a UUID — CONTRACT.md §5.2.2 rule 3.</p>
 
-<p>Read this rather than resolving a slug through <code>GET
-/api/v1/organizations</code>, which is <code>super-admin</code>-only and returns only the
+<p>Read this rather than resolving a slug through ``GET
+/api/v1/organizations<code>, which is</code>super-admin``-only and returns only the
 caller's own organization.</p>
 </div>
 
@@ -17890,8 +17890,8 @@ directly from an unredacted response.</p>
 
             <div class="docstring"><p>Build the exception with <code><a href="#NetworkError.message">message</a></code> and an optional already-
 redacted <code>cause</code> (CONTRACT.md §2 construction rule); the
-exception's own <code>str()</code> prefixes <code><a href="#NetworkError.message">message</a></code> with <code>"network
-error: "</code>. See the class docstring for the redact-before-wrap
+exception's own <code>str()</code> prefixes <code><a href="#NetworkError.message">message</a></code> with ``"network
+error: "``. See the class docstring for the redact-before-wrap
 invariant governing <code>cause</code>.</p>
 </div>
 
@@ -17982,14 +17982,14 @@ backward compatibility is precisely what makes contract 1.4 "non-breaking,
 additive". Raised for a <code>400</code> from <code>POST /oauth2/token</code> (e.g.
 <code>invalid_grant</code>) and for a <code>401</code> from <code>POST /oauth2/introspect</code> /
 <code>POST /oauth2/revoke</code> (client authentication failed) — neither of which
-may collapse into the generic §2 <code>400 -&gt; NetworkError</code> / <code>401 -&gt;
-AuthError</code> rows.</p>
+may collapse into the generic §2 <code>400 -&gt; NetworkError</code> / ``401 ->
+AuthError`` rows.</p>
 
 <p><code>str(exc)</code> is always exactly <code>"&lt;error&gt;: &lt;error_description&gt;"</code>, built
 from the two <code>OAuth2ErrorResponse</code> wire fields, which are also exposed
 individually as <code><a href="#OAuthProtocolError.error">error</a></code>/<code><a href="#OAuthProtocolError.error_description">error_description</a></code>. This
-deliberately bypasses <code><a href="#AuthError">AuthError</a></code>'s own <code>"authentication failed:
-"</code> message-prefixing convention: §12.3 rule 3 fixes this class's message
+deliberately bypasses <code><a href="#AuthError">AuthError</a></code>'s own ``"authentication failed:
+"`` message-prefixing convention: §12.3 rule 3 fixes this class's message
 to exactly <code>"&lt;error&gt;: &lt;error_description&gt;"</code>, so <code>Exception.__init__</code>
 is called directly rather than via <code><a href="#AuthError.__init__">AuthError.__init__</a></code>.</p>
 </div>
@@ -18245,8 +18245,8 @@ are exposed as public attributes, and <code>str(self)</code> is exactly
 </span></pre></div>
 
 
-            <div class="docstring"><p>The OIDC Discovery 1.0 metadata document served by <code>GET
-/.well-known/openid-configuration</code> (wire schema <code>OidcDiscoveryDocument</code>,
+            <div class="docstring"><p>The OIDC Discovery 1.0 metadata document served by ``GET
+/.well-known/openid-configuration<code>(wire schema</code>OidcDiscoveryDocument``,
 CONTRACT.md §12.1). Every field is required by the server's schema.</p>
 
 <p>Field names keep their wire (snake_case) spelling deliberately — this
@@ -18535,8 +18535,8 @@ reject both a pre-1.42 AXIAM document (it was absent until the first OIDF
 conformance run reported it NOT FOUND) and every non-AXIAM OP that omits
 it, which is the same reason every neighbouring member here is optional.</p>
 
-<p>This SDK does not consult it: §12 always sends <code>code_challenge_method=
-S256</code> and has no <code>plain</code> fallback to negotiate away (§12.2 rule 2).</p>
+<p>This SDK does not consult it: §12 always sends ``code_challenge_method=
+S256<code>and has no</code>plain`` fallback to negotiate away (§12.2 rule 2).</p>
 </div>
 
 
@@ -18951,8 +18951,8 @@ presents its certificate at <code>bc-authorize</code> as at the token endpoint.<
 
 <p>Claim names are kept verbatim in their JWT/OIDC spelling (<code><a href="#IdTokenClaims.iss">iss</a></code>,
 <code><a href="#IdTokenClaims.sub">sub</a></code>, <code><a href="#IdTokenClaims.aud">aud</a></code>, ...) rather than renamed: they are protocol
-identifiers a caller cross-references against OIDC Core. <code>extra =
-"allow"</code> is mandated by §12.1 — the ID token's full claim set is not
+identifiers a caller cross-references against OIDC Core. ``extra =
+"allow"`` is mandated by §12.1 — the ID token's full claim set is not
 enumerated by <code>openapi.json</code> (the field is typed as an opaque string
 there), so unknown claims MUST be preserved and MUST NOT be rejected.</p>
 </div>

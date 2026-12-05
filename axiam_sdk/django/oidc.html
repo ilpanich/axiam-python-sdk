@@ -721,8 +721,8 @@ urlpatterns = [
         accepts nothing. There is no default predicate.</p>
 
 <p><strong>Browser binding (CONTRACT.md §12.8 rule 1, contract 1.68).</strong> The login
-view sets a <code>__Host-axiam_oidc_bind</code> cookie (<code>HttpOnly; Secure;
-SameSite=Lax; Path=/</code>; <code>axiam_oidc_bind</code> without <code>Secure</code> on an
+view sets a <code>__Host-axiam_oidc_bind</code> cookie (``HttpOnly; Secure;
+SameSite=Lax; Path=/<code>;</code>axiam_oidc_bind<code>without</code>Secure`` on an
 <code>http://localhost</code> <code>redirect_uri</code>) and the callback completes only for
 the browser that presents it; every callback response clears it. The
 <code>OidcStateStore</code> you supply MUST persist <code>OidcStateEntry.binding_digest</code>.</p>

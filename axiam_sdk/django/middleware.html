@@ -102,8 +102,8 @@ non-numeric <code>exp</code>.</p>
 value is ever included in any response body.</p>
 
 <p>CSRF (cookie double-submit, CONTRACT.md §3): a request authenticated via
-the <code>axiam_access</code> COOKIE is not CSRF-immune the way a <code>Authorization:
-Bearer</code> header request is — a cross-site attacker cannot set arbitrary
+the <code>axiam_access</code> COOKIE is not CSRF-immune the way a ``Authorization:
+Bearer`` header request is — a cross-site attacker cannot set arbitrary
 request headers, but a same-site cookie is attached to cross-site requests
 automatically by the browser. For any cookie-sourced credential on a
 state-changing method (anything other than GET/HEAD/OPTIONS), <code>_authenticate</code>
