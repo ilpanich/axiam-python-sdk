@@ -63,6 +63,30 @@ failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ci
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
 
+### Contract 1.71 — ECDSA P-384 and P-521 keys (§34.15)
+
+This SDK conforms to **contract 1.71 §34.15**. `KeyAlgorithm` is
+`"Rsa4096" | "Ed25519" | "EcdsaP384" | "EcdsaP521"`, regenerated from the re-vendored
+`openapi.json` and `management-registry.json` (a). It decodes **openly** on `CaCertificate`,
+`GeneratedCaCertificate`, `Certificate`, `GeneratedCertificate` and every list of them, as
+`cert_type` already does (§27.13 rule 2): a value this SDK does not know is kept verbatim as a
+`str` rather than failing the response (b). `ca_certificates.generate`, the tenant signing-CA
+requests and `certificates.generate` accept both new values; an unknown value decoded from a
+response is refused locally with `ValidationError` and never sent (§34.4 R-22) (c).
+
+- **(d) Client identities — P-384 and P-521: supported on both transports.** A PEM PKCS#8 ECDSA
+  key on either curve loads and is presented by the REST transport (the standard library's
+  OpenSSL) and by the gRPC transport (`grpcio`'s BoringSSL), which signs with P-521 when the
+  server offers it, as AXIAM's listeners do.
+- **(e) Server chains.** REST verifies a P-384 or P-521 server leaf under a P-384 or P-521 CA
+  trusted through `custom_ca`. **gRPC verifies a P-384 leaf under a P-384 or P-521 CA, but not a
+  P-521 server leaf**: `grpcio`'s BoringSSL does not offer `ecdsa_secp521r1_sha512`, so the
+  handshake with such a listener fails. Give a listener that gRPC clients reach a P-384 (or RSA)
+  certificate.
+
+`EcdsaP384` is the value for a `Server` certificate a browser will validate: browsers refuse
+Ed25519 and a P-521 TLS leaf.
+
 ### Contract 1.69 — the 1.4.0 release
 
 CONTRACT.md 1.69 (server #880, #881, #883): `verify_logout_token` selects the key by the logout
@@ -2441,6 +2465,10 @@ private key is secret material: it is loaded straight into the TLS stack and is
 never logged, stored as a public attribute, or exposed via a getter (`§6.1`
 rule 3 / `§7`). The gRPC authorization clients accept the same
 `client_cert=`/`client_key=` parameters.
+
+The key may be RSA, Ed25519 or — contract 1.71 — ECDSA P-384 or P-521, in PEM PKCS#8 as AXIAM
+issues it. A gRPC channel cannot verify a **P-521 server** certificate; see
+[Contract 1.71](#contract-171--ecdsa-p-384-and-p-521-keys-3415).
 
 #### The mTLS device login (§6.1 rules 6–10, contract 1.51)
 

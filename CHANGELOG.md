@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Contract 1.71 (§34.15, ECDSA P-384 and P-521 keys). `CONTRACT.md`, `openapi.json` and
+`management-registry.json` re-vendored from `ilpanich/axiam`; `proto/` is unchanged and the §27
+layer regenerates (`management/models.py`).
+
+### Added
+
+- `KeyAlgorithm` gains `EcdsaP384` and `EcdsaP521`, accepted by `ca_certificates.generate`, the
+  tenant signing-CA requests and `certificates.generate`. It decodes as an open enumeration on
+  every certificate model and list (an unknown value is kept, and refused locally if sent back).
+- ECDSA P-384 and P-521 mTLS client identities are tested on the REST and gRPC transports. The
+  gRPC transport cannot verify a P-521 *server* certificate (`grpcio`'s BoringSSL does not offer
+  `ecdsa_secp521r1_sha512`); see the README.
+
+### Fixed
+
+- The management generator keeps a Markdown table in a schema description intact instead of
+  reflowing its rows into one paragraph.
+
 ## [1.4.2] - 2026-12-05
 
 ### Changed
