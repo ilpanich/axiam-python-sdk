@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
 from axiam_sdk.token.refresh_guard import RefreshGuard
 
@@ -73,11 +74,12 @@ def build_trust_context(custom_ca: str | ssl.SSLContext | None) -> ssl.SSLContex
     """A strict client-side ``ssl.SSLContext`` (``check_hostname`` on, ``CERT_REQUIRED``) that
     trusts the system store plus ``custom_ca`` — an inline PEM via ``cadata=``, a directory via
     ``capath=``, anything else as a CA-bundle path via ``cafile=`` (CONTRACT.md §6). A validated
-    ``SSLContext`` is used as-is.
+    ``SSLContext`` is used as-is: it is the caller's, and is never modified (§6.2 rule 3).
+    A context built here offers ``X25519MLKEM768`` first where the runtime can (§6.2 rule 1).
     Never weakens server verification."""
     if isinstance(custom_ca, ssl.SSLContext):
         return custom_ca
-    context = ssl.create_default_context()
+    context = prefer_hybrid_group(ssl.create_default_context())
     if custom_ca:
         if _looks_like_pem(custom_ca):
             context.load_verify_locations(cadata=custom_ca)
@@ -199,9 +201,9 @@ class _Session:
         )
         # SC#3/CF-03: the ONLY TLS escape hatch is a custom-CA path/bundle —
         # never a boolean. When no client certificate is configured, `_verify`
-        # is either None->True (strict system-trust verification) or the
-        # custom CA path/bundle httpx accepts directly, EXACTLY as before. A
-        # boolean bypass value is never assigned here.
+        # is a strict context: httpx's own default (certifi roots) without a
+        # custom CA, else one trusting the custom CA. A boolean bypass value is
+        # never assigned here.
         #
         # When a client certificate IS configured (mTLS, §6.1), `_verify`
         # becomes a strict `ssl.SSLContext` that (a) keeps full server
@@ -212,7 +214,12 @@ class _Session:
         #: The raw server-trust override, kept so a JWKS fetch can trust it without the identity.
         trust = validate_custom_ca(custom_ca)
         self.custom_ca = trust
-        self._verify: bool | str | ssl.SSLContext
+        # CONTRACT.md §6.2: without a custom CA the context is httpx's own default (certifi
+        # roots, SSL_CERT_FILE / SSL_CERT_DIR honoured), built here rather than by httpx so that
+        # the SDK owns it: one context for its four transports, the one §6.2's capability query
+        # inspects, and the one `prefer_hybrid_group` may configure. A caller's `ssl.SSLContext`
+        # is used untouched.
+        self._verify: ssl.SSLContext
         if client_cert is not None and client_key is not None:
             if isinstance(trust, ssl.SSLContext):
                 # load_cert_chain would put the identity on the caller's own context, which a
@@ -225,7 +232,11 @@ class _Session:
         else:
             # A str is built into a context here: handing httpx the string would make it a
             # cafile and fail an inline PEM at the first request.
-            self._verify = build_trust_context(trust) if trust else True
+            self._verify = (
+                build_trust_context(trust)
+                if trust
+                else prefer_hybrid_group(httpx.create_ssl_context())
+            )
 
         # Whether this session presents a §6.1 client certificate, and so
         # whether CONTRACT.md §21.3 rule 2 applies to the calls it makes. The
@@ -266,6 +277,10 @@ class _Session:
         self.refresh_guard = RefreshGuard()
 
         self._logger = logger
+
+        #: CONTRACT.md §6.2 rule 5 — the key-exchange group of the most recent REST response's
+        #: TLS connection, where the runtime reports it (Python 3.15+); else ``None``.
+        self.negotiated_key_exchange_group: str | None = None
 
         # CONTRACT.md §6.1 rule 6 (contract 1.51) — the mTLS device login's
         # adopted credential, sent as `Authorization: Bearer` on every
@@ -398,6 +413,7 @@ class _Session:
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
                 verify=self._verify,
+                event_hooks={"response": [self._record_negotiated_group]},
             )
         return self._sync_client
 
@@ -411,6 +427,7 @@ class _Session:
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
                 verify=self._verify,
+                event_hooks={"response": [self._arecord_negotiated_group]},
             )
         return self._async_client
 
@@ -438,6 +455,7 @@ class _Session:
                 timeout=self._timeout,
                 verify=self._verify,
                 follow_redirects=False,
+                event_hooks={"response": [self._record_negotiated_group]},
             )
         return self._bare_sync_client
 
@@ -450,8 +468,36 @@ class _Session:
                 timeout=self._timeout,
                 verify=self._verify,
                 follow_redirects=False,
+                event_hooks={"response": [self._arecord_negotiated_group]},
             )
         return self._bare_async_client
+
+    @property
+    def tls_context(self) -> ssl.SSLContext:
+        """The ``ssl.SSLContext`` every REST transport of this session uses (§6.2 rule 4)."""
+        return self._verify
+
+    def _record_negotiated_group(self, response: httpx.Response) -> None:
+        """Response hook: note the key-exchange group the response's connection negotiated.
+
+        CONTRACT.md §6.2 rule 5. Reads the TLS object of the connection the response came over;
+        a stack that cannot report the group (Python before 3.15, a mocked transport) leaves the
+        last known value alone. Never fails the request.
+        """
+        stream = response.extensions.get("network_stream")
+        get_extra_info = getattr(stream, "get_extra_info", None)
+        if get_extra_info is None:
+            return
+        try:
+            group = negotiated_group(get_extra_info("ssl_object"))
+        except Exception:  # noqa: BLE001 - a diagnostic must never fail a request
+            return
+        if group is not None:
+            self.negotiated_key_exchange_group = group
+
+    async def _arecord_negotiated_group(self, response: httpx.Response) -> None:
+        """Async twin of :meth:`_record_negotiated_group` (httpx awaits async-client hooks)."""
+        self._record_negotiated_group(response)
 
     def _shared_jar(self) -> CookieJar:
         """Return the single raw ``http.cookiejar.CookieJar`` backing this

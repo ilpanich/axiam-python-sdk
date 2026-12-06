@@ -88,6 +88,11 @@ from axiam_sdk._oidc import (
     _OidcMixin,
     _refresh_flight_key,
 )
+from axiam_sdk._pq_tls import (
+    PostQuantumKexAvailability,
+    grpc_offers_hybrid,
+    offers_hybrid_first,
+)
 from axiam_sdk._registration import (
     ClientRegistration,
     check_registration_uri,
@@ -562,6 +567,38 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin):
         from ._opaque import opaque_available
 
         return opaque_available()
+
+    def post_quantum_kex_available(self) -> PostQuantumKexAvailability:
+        """Whether each TLS transport offers ``X25519MLKEM768`` first (CONTRACT.md §6.2 rule 4).
+
+        Per transport, derived from the stack in use and performing no network I/O:
+
+        * ``rest`` — this client's own TLS context (or the ``ssl.SSLContext`` you passed as
+          ``custom_ca``, reported as it is and never modified), asked for the ClientHello it
+          would send. ``True`` from OpenSSL 3.5, which offers the group first by default.
+        * ``grpc`` — the installed ``grpcio``: ``True`` from 1.83, whose bundled BoringSSL
+          offers the group first. ``grpcio`` exposes no group setting, so the SDK cannot add it.
+        * ``amqp`` — the context the §22 reactor dialer (:func:`~axiam_sdk.amqp.aio_pika_dialer`)
+          builds. A channel you open yourself for the §8 consumer or requester is yours.
+
+        ``False`` never makes a connection fail: it proceeds with classical key exchange.
+        """
+        from .amqp._reactor import reactor_tls_context
+
+        return PostQuantumKexAvailability(
+            rest=offers_hybrid_first(self._session.tls_context),
+            grpc=grpc_offers_hybrid(),
+            amqp=offers_hybrid_first(reactor_tls_context()),
+        )
+
+    def negotiated_key_exchange_group(self) -> str | None:
+        """The key-exchange group of the most recent REST response's TLS connection (§6.2 rule 5).
+
+        The ``NamedGroup`` name, e.g. ``"X25519MLKEM768"`` or ``"x25519"``, for diagnostics; not
+        a secret. ``None`` before the first response, and always on Python before 3.15, whose
+        ``ssl`` module has no accessor for the negotiated group.
+        """
+        return self._session.negotiated_key_exchange_group
 
     def _mfa_verify_body(self, mfa_token: Any, code: str) -> dict[str, str]:
         """Build the ``POST /api/v1/auth/mfa/verify`` request body from the

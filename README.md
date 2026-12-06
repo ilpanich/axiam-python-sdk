@@ -87,6 +87,52 @@ response is refused locally with `ValidationError` and never sent (§34.4 R-22) 
 `EcdsaP384` is the value for a `Server` certificate a browser will validate: browsers refuse
 Ed25519 and a P-521 TLS leaf.
 
+### Contract 1.70 — post-quantum key exchange (§6.2)
+
+This SDK conforms to **contract 1.70 §6.2**. Every TLS connection the SDK opens itself offers the
+hybrid group `X25519MLKEM768` (ML-KEM-768 + X25519) **first** wherever its TLS stack can, keeps
+X25519, P-256 and P-384 as fallbacks, and never *requires* it: against a classical-only server
+or below the floors here the handshake proceeds with classical key exchange and nothing fails.
+It changes key exchange only; certificates, signatures and verification are untouched. No
+process-global TLS state is changed (no `OPENSSL_CONF`, no default context, nothing on the
+`ssl` module); only the contexts the SDK builds are configured.
+
+```python
+client.post_quantum_kex_available()
+# PostQuantumKexAvailability(rest=True, grpc=True, amqp=True)
+client.negotiated_key_exchange_group()  # after a REST call, Python 3.15+: "X25519MLKEM768"
+```
+
+| Transport | TLS stack | Offers `X25519MLKEM768` first from | Below that floor |
+|---|---|---|---|
+| REST (`AxiamClient`, `AsyncAxiamClient`) | httpx over the standard library's `ssl`, i.e. the OpenSSL your Python links | **OpenSSL 3.5** (any supported Python; `ssl.OPENSSL_VERSION` tells you which) | classical (X25519 first); query `rest=False` |
+| gRPC (`AuthzGrpcClient`, `AsyncAuthzGrpcClient`) | `grpcio`'s bundled BoringSSL | **`grpcio` 1.83** | `grpcio` 1.78 – 1.82 offer P-256 only (no X25519 either); query `grpc=False` |
+| AMQP (the §22 reactor dialer, `aio_pika_dialer`) | aio-pika over the standard library's `ssl` | **OpenSSL 3.5**, as REST | classical; query `amqp=False` |
+
+- **Defaults or explicit configuration.** OpenSSL 3.5 and later offer `X25519MLKEM768` first, with
+  an X25519 key share beside it, by default, and on those the SDK leaves its contexts as the
+  runtime builds them. If a system OpenSSL configuration has reordered the groups, Python 3.15+
+  (`SSLContext.set_groups`) lets the SDK put the hybrid group back first on its own contexts:
+  `X25519MLKEM768, x25519, secp256r1, secp384r1`, key shares for the first two. On Python 3.11 –
+  3.14 there is no per-context group setting, so such a configuration wins and the query says so.
+  The python.org and most Linux-distribution builds of 3.11 – 3.14 link OpenSSL 3.0 – 3.4, which
+  has no ML-KEM: REST and AMQP are classical there. `grpcio` exposes no group setting at all; the
+  SDK reports what the installed release does.
+- **The query is derived, not declared.** `rest` and `amqp` come from asking the actual context
+  for the ClientHello it would send (into memory, never to a socket) and reading its
+  `supported_groups`; `grpc` from the installed `grpcio` release and its bundled BoringSSL (a
+  source build against a system OpenSSL reports `False`, because the SDK cannot vouch for it). No
+  network I/O.
+- **Your own context is reported honestly and never modified.** An `ssl.SSLContext` passed as
+  `custom_ca` is used as-is; `rest` reports what *that* context offers. A channel you open
+  yourself for the §8 consumer or requester is yours; `amqp` covers only the reactor dialer.
+- **Negotiated group (rule 5).** `negotiated_key_exchange_group()` returns the `NamedGroup` name
+  (`"X25519MLKEM768"`, `"x25519"`, `"secp256r1"`) of the latest REST response's connection on
+  **Python 3.15+** (`SSLObject.group()`); on 3.11 – 3.14 the standard library cannot report it
+  and the accessor returns `None`. The gRPC transport (`grpcio` exposes no TLS details) and the
+  AMQP transport do not report it.
+- **No "require post-quantum" option** is offered (rule 2 permits one; nothing here needs it).
+
 ### Contract 1.69 — the 1.4.0 release
 
 CONTRACT.md 1.69 (server #880, #881, #883): `verify_logout_token` selects the key by the logout

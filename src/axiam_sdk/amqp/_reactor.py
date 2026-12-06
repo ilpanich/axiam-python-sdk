@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from axiam_sdk._pq_tls import prefer_hybrid_group
 from axiam_sdk._telemetry import (
     RequestEnd,
     RequestStart,
@@ -545,6 +546,25 @@ def _reconnect_delay(attempt: int, fraction: float) -> float:
     return backoff * min(max(fraction, 0.0), 1.0)
 
 
+def reactor_tls_context(ca_bundle: str | None = None) -> ssl.SSLContext:
+    """The ``ssl.SSLContext`` :func:`aio_pika_dialer` hands aio-pika for each dial (§8b, §6.2).
+
+    ``create_default_context`` is verification-on: ``check_hostname`` set and
+    ``verify_mode=CERT_REQUIRED``. Nothing below relaxes either — §8b rule 4 forbids a
+    verification-skip switch under any name, and rule 2's custom CA bundle is what removes any
+    legitimate reason to want one. The context is the SDK's own, so it offers ``X25519MLKEM768``
+    first where the runtime can (CONTRACT.md §6.2 rule 1); a classical-only broker still
+    answers, with classical key exchange.
+    """
+    context = prefer_hybrid_group(ssl.create_default_context())
+    if ca_bundle is not None:
+        if "-----BEGIN" in ca_bundle:
+            context.load_verify_locations(cadata=ca_bundle)
+        else:
+            context.load_verify_locations(cafile=ca_bundle)
+    return context
+
+
 def aio_pika_dialer(
     url: str,
     *,
@@ -576,16 +596,7 @@ def aio_pika_dialer(
         """Open one aio-pika session against the configured broker."""
         import aio_pika
 
-        # `create_default_context` is verification-on: `check_hostname` set and
-        # `verify_mode=CERT_REQUIRED`. Nothing below relaxes either — §8b rule 4
-        # forbids a verification-skip switch under any name, and rule 2's custom
-        # CA bundle is what removes any legitimate reason to want one.
-        context = ssl.create_default_context()
-        if ca_bundle is not None:
-            if "-----BEGIN" in ca_bundle:
-                context.load_verify_locations(cadata=ca_bundle)
-            else:
-                context.load_verify_locations(cafile=ca_bundle)
+        context = reactor_tls_context(ca_bundle)
         connection = await aio_pika.connect_robust(url, ssl_context=context, heartbeat=heartbeat)
         channel = await connection.channel()
         await channel.set_qos(prefetch_count=prefetch)
