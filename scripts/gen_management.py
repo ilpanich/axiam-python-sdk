@@ -385,6 +385,12 @@ def wrap(text: str, width: int = 76) -> list[str]:
     """Reflow ``text`` into paragraph-preserving lines; ruff does not reflow docstrings."""
     out: list[str] = []
     for para in str(text).strip().split("\n\n"):
+        rows = [r.strip() for r in para.strip().splitlines()]
+        if rows and all(r.startswith("|") for r in rows):
+            # A Markdown table: reflowing it would run its rows together.
+            out.extend(rows)
+            out.append("")
+            continue
         words = para.split()
         if not words:
             continue

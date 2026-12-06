@@ -426,7 +426,7 @@ class CaCertificate(ManagementModel):
     """
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
         "status": frozenset({"Active", "Revoked", "Expired"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
@@ -563,7 +563,7 @@ class Certificate(ManagementModel):
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
         "cert_type": frozenset({"User", "Service", "Device", "Server"}),
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
         "status": frozenset({"Active", "Revoked", "Expired"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
@@ -1024,7 +1024,7 @@ class CreateCaCertificateRequest(ManagementModel):
     """``CreateCaCertificateRequest`` (generated from openapi.json)."""
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
 
@@ -1079,7 +1079,7 @@ class CreateCertificateRequest(ManagementModel):
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
         "cert_type": frozenset({"User", "Service", "Device", "Server"}),
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
 
@@ -1279,7 +1279,7 @@ class CreateIntermediateCaRequest(ManagementModel):
     """Body of `POST .../tenants/{tenant_id}/signing-cas`."""
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
 
@@ -2414,7 +2414,7 @@ class GeneratedCaCertificate(ManagementModel):
     """
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
         "status": frozenset({"Active", "Revoked", "Expired"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
@@ -2569,7 +2569,7 @@ class GeneratedCertificate(ManagementModel):
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
         "cert_type": frozenset({"User", "Service", "Device", "Server"}),
-        "key_algorithm": frozenset({"Rsa4096", "Ed25519"}),
+        "key_algorithm": frozenset({"Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"}),
         "status": frozenset({"Active", "Revoked", "Expired"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
@@ -2910,9 +2910,28 @@ class IssueSamlIdpCredential(ManagementModel):
     """1 to 730, default 365; never beyond the CA's own expiry."""
 
 
-KeyAlgorithm = Literal["Rsa4096", "Ed25519"] | str
+KeyAlgorithm = Literal["Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"] | str
 """The type of key algorithm used for a certificate.
 
+
+Which one to choose depends on who validates the chain:
+
+| Variant | AXIAM and the SDKs | Browsers (Chrome tested) | Signed with |
+|---|---|---|---|
+| `Rsa4096` | yes | yes | SHA-256 |
+| `Ed25519` | yes | **no**, as a leaf or a CA | Ed25519 |
+| `EcdsaP384` | yes | yes, as a leaf or a CA | SHA-384 |
+| `EcdsaP521` | yes | as a CA today; **no** as a TLS leaf | SHA-512 |
+
+For a `Server` certificate a browser will see, issue `EcdsaP384` (or RSA)
+under an `EcdsaP384` (or RSA) CA. P-521 is outside the Chrome and Mozilla
+root-program policies, so a P-521 root works in Chrome only as a locally
+installed anchor and only for as long as Chrome keeps accepting it there.
+P-256 is deliberately absent: the Chrome Root Program refuses P-256 CA keys
+from Chrome 164 (2027-03-15).
+
+**An open set.** A client that decodes this from a response must tolerate a
+value it does not know (SDK contract §34.15).
 
 An **open** enum. The trailing ``| str`` is what makes a value this SDK's
 copy of the spec does not list validate instead of raising -- CONTRACT
