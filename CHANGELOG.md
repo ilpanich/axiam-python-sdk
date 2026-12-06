@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
 Contract 1.71 (§34.15, ECDSA P-384 and P-521 keys). `CONTRACT.md`, `openapi.json` and
 `management-registry.json` re-vendored from `ilpanich/axiam`; `proto/` is unchanged and the §27
 layer regenerates (`management/models.py`).
@@ -19,6 +21,12 @@ layer regenerates (`management/models.py`).
 - ECDSA P-384 and P-521 mTLS client identities are tested on the REST and gRPC transports. The
   gRPC transport cannot verify a P-521 *server* certificate (`grpcio`'s BoringSSL does not offer
   `ecdsa_secp521r1_sha512`); see the README.
+
+### Changed
+
+- Cover contract 1.71 key algorithms and ECDSA mTLS identities
+
+- re-vendor CONTRACT.md 1.71 (§34.15: ECDSA P-384 and P-521 keys)
 
 ### Fixed
 
