@@ -10,6 +10,10 @@ on BOTH transports:
 - gRPC: ``build_channel_credentials`` wires the same PEM identity straight into
   ``grpc.ssl_channel_credentials`` (§6.1 rule 4).
 
+Contract 1.71 (§34.15 (d)/(e)): the same handshakes with ECDSA P-384 and P-521
+identities under a CA on the same curve, and the gRPC client presenting either
+curve's identity.
+
 Plus construction-error coverage: supplying only one of ``client_cert``/
 ``client_key`` is a ``ValueError``, and malformed PEM is a ``ValueError``.
 
@@ -32,7 +36,7 @@ import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from axiam_sdk import AsyncAxiamClient, AxiamClient
@@ -47,8 +51,27 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _key_pem(key: rsa.RSAPrivateKey) -> bytes:
-    """Serialize an RSA private key to unencrypted PKCS#8 PEM bytes (test PKI)."""
+_PrivateKey = rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey
+"""The private-key kinds this test PKI generates."""
+
+
+def _new_key(curve: ec.EllipticCurve | None) -> _PrivateKey:
+    """A fresh RSA-2048 key, or an ECDSA key on ``curve`` (contract 1.71)."""
+    if curve is None:
+        return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return ec.generate_private_key(curve)
+
+
+def _hash_for(key: _PrivateKey) -> hashes.HashAlgorithm:
+    """The digest an issuer signs with: SHA-512 for P-521, SHA-384 for P-384
+    (what AXIAM's own CAs of those kinds use, §34.15), SHA-256 otherwise."""
+    if isinstance(key, ec.EllipticCurvePrivateKey):
+        return hashes.SHA512() if key.curve.key_size == 521 else hashes.SHA384()
+    return hashes.SHA256()
+
+
+def _key_pem(key: _PrivateKey) -> bytes:
+    """Serialize a private key to unencrypted PKCS#8 PEM bytes (test PKI)."""
     return key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
@@ -56,10 +79,10 @@ def _key_pem(key: rsa.RSAPrivateKey) -> bytes:
     )
 
 
-def _make_ca() -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
+def _make_ca(curve: ec.EllipticCurve | None = None) -> tuple[_PrivateKey, x509.Certificate]:
     """Generate a throwaway self-signed CA used to sign both the server and
-    client leaf certificates of this test's PKI."""
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    client leaf certificates of this test's PKI (RSA, or ECDSA on ``curve``)."""
+    key = _new_key(curve)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "axiam-test-ca")])
     now = datetime.datetime.now(datetime.UTC)
     cert = (
@@ -89,17 +112,18 @@ def _make_ca() -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
             critical=True,
         )
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-        .sign(key, hashes.SHA256())
+        .sign(key, _hash_for(key))
     )
     return key, cert
 
 
 def _make_leaf(
     common_name: str,
-    ca_key: rsa.RSAPrivateKey,
+    ca_key: _PrivateKey,
     ca_cert: x509.Certificate,
     *,
     server: bool,
+    curve: ec.EllipticCurve | None = None,
 ) -> tuple[bytes, bytes]:
     """Generate a leaf cert/key PEM pair signed by the test CA.
 
@@ -109,11 +133,12 @@ def _make_leaf(
         ca_cert: The issuing CA certificate (supplies the issuer name).
         server: When ``True``, add a ``localhost`` SAN so hostname
             verification passes for the HTTPS test server.
+        curve: ECDSA curve of the leaf key; ``None`` for RSA-2048.
 
     Returns:
         A ``(cert_pem, key_pem)`` bytes tuple.
     """
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = _new_key(curve)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.UTC)
     builder = (
@@ -148,7 +173,7 @@ def _make_leaf(
             x509.KeyUsage(
                 digital_signature=True,
                 content_commitment=False,
-                key_encipherment=True,
+                key_encipherment=curve is None,
                 data_encipherment=False,
                 key_agreement=False,
                 key_cert_sign=False,
@@ -160,7 +185,7 @@ def _make_leaf(
         )
         .add_extension(x509.ExtendedKeyUsage([eku]), critical=False)
     )
-    cert = builder.sign(ca_key, hashes.SHA256())
+    cert = builder.sign(ca_key, _hash_for(ca_key))
     return cert.public_bytes(serialization.Encoding.PEM), _key_pem(key)
 
 
@@ -168,16 +193,17 @@ class _MtlsPki:
     """The generated mTLS PKI for one test run: a CA plus a server leaf and a
     client leaf, materialized where each transport needs it."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, curve: ec.EllipticCurve | None = None) -> None:
         """Generate the CA + server + client identities and write the
-        server-side and CA files under ``tmp_path``."""
-        ca_key, ca_cert = _make_ca()
+        server-side and CA files under ``tmp_path``. With ``curve`` every key
+        -- CA, server and client -- is ECDSA on that curve; otherwise RSA."""
+        ca_key, ca_cert = _make_ca(curve)
         self.ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
         self.server_cert_pem, self.server_key_pem = _make_leaf(
-            "localhost", ca_key, ca_cert, server=True
+            "localhost", ca_key, ca_cert, server=True, curve=curve
         )
         self.client_cert_pem, self.client_key_pem = _make_leaf(
-            "axiam-device", ca_key, ca_cert, server=False
+            "axiam-device", ca_key, ca_cert, server=False, curve=curve
         )
 
         self.ca_path = tmp_path / "ca.pem"
@@ -479,3 +505,122 @@ def test_grpc_build_credentials_requires_both_cert_and_key(pki: _MtlsPki) -> Non
     """The gRPC builder enforces the same both-or-neither pairing rule."""
     with pytest.raises(ValueError, match="together"):
         build_channel_credentials(client_cert=pki.client_cert_pem)
+
+
+# --------------------------------------------------------------------------
+# ECDSA P-384 / P-521 identities and chains (contract 1.71, §34.15 (d)/(e))
+# --------------------------------------------------------------------------
+
+_EC_CURVES = pytest.mark.parametrize(
+    "curve",
+    [ec.SECP384R1(), ec.SECP521R1()],
+    ids=["P-384", "P-521"],
+)
+"""Both curves contract 1.71 added: P-384 (MUST) and P-521 (SHOULD)."""
+
+
+@_EC_CURVES
+def test_rest_ecdsa_identity_and_chain(tmp_path: Path, curve: ec.EllipticCurve) -> None:
+    """(d) + (e) on REST: a PEM PKCS#8 ECDSA client key loads and is presented,
+    and a server whose leaf *and* CA are on the same curve is verified through
+    ``custom_ca``. The REST transport is the standard library's OpenSSL, which
+    signs and verifies both curves."""
+    pki = _MtlsPki(tmp_path, curve)
+    assert b"BEGIN PRIVATE KEY" in pki.client_key_pem, "PKCS#8, as AXIAM issues it"
+    with _MtlsHttpsServer(pki) as server:
+        session = _Session(
+            base_url=server.base_url,
+            tenant_slug="acme",
+            custom_ca=str(pki.ca_path),
+            client_cert=pki.client_cert_pem,
+            client_key=pki.client_key_pem,
+        )
+        try:
+            request = session.sync_client.build_request("GET", "/")
+            assert session._send_sync(request).status_code == 200
+        finally:
+            session.close()
+
+
+@_EC_CURVES
+@pytest.mark.asyncio
+async def test_rest_async_ecdsa_identity_and_chain(tmp_path: Path, curve: ec.EllipticCurve) -> None:
+    """Async twin of :func:`test_rest_ecdsa_identity_and_chain`."""
+    pki = _MtlsPki(tmp_path, curve)
+    with _MtlsHttpsServer(pki) as server:
+        session = _Session(
+            base_url=server.base_url,
+            tenant_slug="acme",
+            custom_ca=str(pki.ca_path),
+            client_cert=pki.client_cert_pem,
+            client_key=pki.client_key_pem,
+        )
+        try:
+            request = session.async_client.build_request("GET", "/")
+            response = await session._send_async(request)
+            assert response.status_code == 200
+        finally:
+            await session.aclose()
+
+
+@_EC_CURVES
+def test_grpc_presents_an_ecdsa_identity(tmp_path: Path, curve: ec.EllipticCurve) -> None:
+    """(d) on gRPC: ``grpcio``'s TLS stack (BoringSSL) loads an ECDSA client
+    identity on either curve and presents it to a server that, like AXIAM's
+    listeners, accepts both curves' signatures.
+
+    The peer is a bare OpenSSL TLS 1.3 endpoint rather than a gRPC server:
+    ``grpcio``'s own server does not offer ``ecdsa_secp521r1_sha512`` and so
+    could not tell a client that cannot sign with P-521 from a server that
+    will not accept it. Its handshake completes only after it has verified
+    the client's certificate and signature, which is all this asserts; the
+    RPC itself then fails, as there is no HTTP/2 behind it. The server's own
+    leaf is P-384 because ``grpcio`` cannot verify a P-521 server leaf (see
+    the README).
+    """
+    (tmp_path / "server").mkdir()
+    (tmp_path / "client").mkdir()
+    server_pki = _MtlsPki(tmp_path / "server", ec.SECP384R1())
+    client_pki = _MtlsPki(tmp_path / "client", curve)
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(
+        certfile=str(server_pki._server_cert_path), keyfile=str(server_pki._server_key_path)
+    )
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.load_verify_locations(cadata=client_pki.ca_pem.decode("ascii"))
+    ctx.set_alpn_protocols(["h2"])
+
+    listener = socket.create_server(("localhost", 0))
+    port = listener.getsockname()[1]
+    seen: dict[str, object] = {}
+
+    def accept_one() -> None:
+        conn, _ = listener.accept()
+        try:
+            with ctx.wrap_socket(conn, server_side=True) as tls:
+                seen["peer"] = tls.getpeercert()
+        except (OSError, ssl.SSLError) as exc:  # pragma: no cover - reported below
+            seen["error"] = repr(exc)
+
+    thread = threading.Thread(target=accept_one, daemon=True)
+    thread.start()
+    credentials = build_channel_credentials(
+        custom_ca=str(server_pki.ca_path),
+        client_cert=client_pki.client_cert_pem,
+        client_key=client_pki.client_key_pem,
+    )
+    channel = grpc.secure_channel(f"localhost:{port}", credentials)
+    try:
+        with pytest.raises(grpc.RpcError):
+            channel.unary_unary("/axiam.test.Probe/Call")(b"", timeout=5)
+        thread.join(timeout=5)
+    finally:
+        channel.close()
+        listener.close()
+
+    assert "error" not in seen, seen.get("error")
+    peer = seen.get("peer")
+    assert isinstance(peer, dict)
+    assert ((("commonName", "axiam-device"),),) == peer["subject"]
