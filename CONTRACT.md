@@ -1124,7 +1124,7 @@ supported answer, and "declines on transport X, because …" is.
 |---|---|---|---|
 | rust | _pending_ | _pending_ | _pending_ |
 | typescript | _pending_ | _pending_ | _pending_ |
-| python | _pending_ | _pending_ | _pending_ |
+| python | REST: httpx over stdlib `ssl` (the OpenSSL Python links) / gRPC: `grpcio`'s bundled BoringSSL / AMQP: aio-pika over stdlib `ssl` (§22 reactor dialer; §8 channels are the caller's) | REST and AMQP: OpenSSL 3.5 (default group order; on Python 3.15+ the SDK also sets it per context with `SSLContext.set_groups` if a system config reordered it) / gRPC: `grpcio` 1.83 | Classical key exchange, query `false`, nothing fails: REST and AMQP offer X25519 first on OpenSSL 3.0 – 3.4 (python.org / distro builds of 3.11 – 3.14); gRPC on `grpcio` 1.78 – 1.82 offers P-256 only. Negotiated group: REST on Python 3.15+ only; gRPC and AMQP do not report it |
 | java | _pending_ | _pending_ | _pending_ |
 | kotlin | _pending_ | _pending_ | _pending_ |
 | csharp | _pending_ | _pending_ | _pending_ |
