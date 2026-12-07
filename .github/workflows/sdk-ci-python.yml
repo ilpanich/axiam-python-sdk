@@ -50,7 +50,19 @@ jobs:
       - name: Install dependencies (incl. fastapi/django/dev extras)
         run: pip install -e '.[dev,fastapi,django]'
 
+      # CONTRACT.md §6.2: tests/test_post_quantum_kex.py builds a single-group TLS 1.3 test
+      # server from tests/pq_tls_server (Go >= 1.24 has X25519MLKEM768). Without Go only those
+      # server-backed tests skip; AXIAM_PQ_TEST_SERVER_REQUIRED turns that skip into a failure
+      # here, so a missing toolchain cannot pass silently.
+      - name: Set up Go (test-time TLS server for §6.2)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+
       - name: Test
+        env:
+          AXIAM_PQ_TEST_SERVER_REQUIRED: '1'
         run: pytest tests -v
 
       - name: Dependency vulnerability scan (CI-03)

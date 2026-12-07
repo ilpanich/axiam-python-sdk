@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Contract 1.70 §6.2 (post-quantum key exchange).
+
+### Added
+
+- `AxiamClient.post_quantum_kex_available()` / `AsyncAxiamClient.post_quantum_kex_available()`
+  return a `PostQuantumKexAvailability(rest, grpc, amqp)`: whether each transport offers
+  `X25519MLKEM768` first in this runtime, derived from the TLS stack in use (an in-memory
+  ClientHello for REST and AMQP, the installed `grpcio` for gRPC), with no network I/O.
+- `negotiated_key_exchange_group()` on both clients: the key-exchange group of the latest REST
+  response's connection, on Python 3.15+.
+- Handshake tests against a local single-group TLS 1.3 server (`tests/pq_tls_server`, Go 1.24+,
+  built at test time) for REST, gRPC and AMQP; CI's test job installs Go for them.
+
+### Changed
+
+- The REST transport's TLS context is now built by the SDK (httpx's own default, unchanged
+  trust) rather than by httpx, so the SDK owns the context it reports on. SDK-built contexts
+  (REST, a JWKS fetch with a custom CA, the reactor dialer) put `X25519MLKEM768` first on Python 3.15+ when a
+  system configuration has not; OpenSSL 3.5 already does so by default. A caller's
+  `ssl.SSLContext` is never modified.
+
 ## [1.5.0] - 2026-12-06
 
 Contract 1.71 (§34.15, ECDSA P-384 and P-521 keys). `CONTRACT.md`, `openapi.json` and

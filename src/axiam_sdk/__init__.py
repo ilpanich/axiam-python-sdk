@@ -110,6 +110,7 @@ from axiam_sdk._webauthn import (
 __version__ = "1.5.0"
 
 from axiam_sdk._decision_memo import DecisionMemo
+from axiam_sdk._pq_tls import PostQuantumKexAvailability
 from axiam_sdk._telemetry import (
     Refresh,
     RequestEnd,
@@ -134,6 +135,8 @@ __all__ = [
     "Retry",
     "Refresh",
     "SsfUnjudged",
+    # §6.2 post-quantum key exchange (contract 1.70).
+    "PostQuantumKexAvailability",
     "__version__",
     "AxiamClient",
     "AsyncAxiamClient",

@@ -74,9 +74,12 @@ def test_sync_and_async_clients_are_lazy() -> None:
     assert session._async_client is not None
 
 
-def test_verify_defaults_to_true_never_false() -> None:
+def test_verify_defaults_to_strict_never_false() -> None:
+    """No custom CA: httpx's own strict default context, owned by the SDK (CONTRACT §6.2)."""
     session = _Session(base_url="https://example.test", tenant_slug="acme")
-    assert session._verify is True
+    assert isinstance(session._verify, ssl.SSLContext)
+    assert session._verify.verify_mode == ssl.CERT_REQUIRED
+    assert session._verify.check_hostname is True
 
 
 def test_custom_ca_is_the_only_verify_override(tmp_path: Path) -> None:
@@ -298,12 +301,12 @@ def test_untrusted_server_certificate_is_rejected_sync(
     self_signed_https_server: _SelfSignedHttpsServer,
 ) -> None:
     """WR-05 (REST sync negative path): a _Session with NO custom_ca uses
-    verify=True (system trust store), which does not contain the server's
+    a strict default context (default trust store), which does not contain the server's
     self-signed cert — so the TLS handshake MUST be rejected."""
     session = _Session(
         base_url=self_signed_https_server.base_url, tenant_slug="acme", custom_ca=None
     )
-    assert session._verify is True  # strict verification, no bypass
+    assert session._verify.verify_mode == ssl.CERT_REQUIRED  # strict verification, no bypass
     try:
         with pytest.raises(httpx.ConnectError) as exc_info:
             request = session.sync_client.build_request("GET", "/")
@@ -326,7 +329,7 @@ async def test_untrusted_server_certificate_is_rejected_async(
     session = _Session(
         base_url=self_signed_https_server.base_url, tenant_slug="acme", custom_ca=None
     )
-    assert session._verify is True
+    assert session._verify.verify_mode == ssl.CERT_REQUIRED
     try:
         with pytest.raises(httpx.ConnectError) as exc_info:
             request = session.async_client.build_request("GET", "/")
