@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
 Contract 1.70 §6.2 (post-quantum key exchange).
 
 ### Added
@@ -20,6 +22,8 @@ Contract 1.70 §6.2 (post-quantum key exchange).
 - Handshake tests against a local single-group TLS 1.3 server (`tests/pq_tls_server`, Go 1.24+,
   built at test time) for REST, gRPC and AMQP; CI's test job installs Go for them.
 
+- Offer X25519MLKEM768 first and report it (contract 1.70 §6.2)
+
 ### Changed
 
 - The REST transport's TLS context is now built by the SDK (httpx's own default, unchanged
@@ -27,6 +31,10 @@ Contract 1.70 §6.2 (post-quantum key exchange).
   (REST, a JWKS fetch with a custom CA, the reactor dialer) put `X25519MLKEM768` first on Python 3.15+ when a
   system configuration has not; OpenSSL 3.5 already does so by default. A caller's
   `ssl.SSLContext` is never modified.
+
+- re-sync CONTRACT.md at 1.71 and claim contract 1.71
+
+- re-sync CONTRACT.md with all eleven §6.2 posture rows
 
 ## [1.5.0] - 2026-12-06
 
