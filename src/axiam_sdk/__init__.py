@@ -107,7 +107,7 @@ from axiam_sdk._webauthn import (
     webauthn_request_json,
 )
 
-__version__ = "1.5.1"
+__version__ = "1.5.5"
 
 from axiam_sdk._decision_memo import DecisionMemo
 from axiam_sdk._pq_tls import PostQuantumKexAvailability

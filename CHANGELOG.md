@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-12-10
+
+### Changed
+
+- Update grpcio requirement from <1.86,>=1.78 to >=1.78,<1.87
+
+- Update grpcio-tools requirement
+
 ## [1.5.1] - 2026-12-07
 
 Contract 1.70 §6.2 (post-quantum key exchange).
