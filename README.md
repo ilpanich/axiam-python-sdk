@@ -78,6 +78,8 @@ response is refused locally with `ValidationError` and never sent (§34.4 R-22) 
   key on either curve loads and is presented by the REST transport (the standard library's
   OpenSSL) and by the gRPC transport (`grpcio`'s BoringSSL), which signs with P-521 when the
   server offers it, as AXIAM's listeners do.
+  `grpcio` 1.86.1 is excluded for this reason: its BoringSSL no longer signs with a P-521
+  client key (`NO_COMMON_SIGNATURE_ALGORITHMS`); 1.86.0 does.
 - **(e) Server chains.** REST verifies a P-384 or P-521 server leaf under a P-384 or P-521 CA
   trusted through `custom_ca`. **gRPC verifies a P-384 leaf under a P-384 or P-521 CA, but not a
   P-521 server leaf**: `grpcio`'s BoringSSL does not offer `ecdsa_secp521r1_sha512`, so the
