@@ -22,7 +22,11 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27,<0.30",
-    "grpcio>=1.78,<1.87",
+    # `!=1.86.1`: that release's BoringSSL no longer signs a TLS handshake with
+    # a P-521 client key (`NO_COMMON_SIGNATURE_ALGORITHMS`), which breaks the
+    # contract 1.71 §6.1 P-521 client identity on gRPC that 1.86.0 supports
+    # (tests/test_mtls_client_cert.py::test_grpc_presents_an_ecdsa_identity).
+    "grpcio>=1.78,<1.87,!=1.86.1",
     # `grpcio` does NOT depend on `protobuf` — they are separate distributions —
     # so without this line `import axiam_sdk.grpc` fails on a clean install with
     # `ModuleNotFoundError: No module named 'google'`. The generated `_pb2`
@@ -74,7 +78,8 @@ speed = ["uvloop>=0.19; sys_platform != 'win32'"]
 # `_opaque.py` contains no cryptography, so the SDK derives nothing and needs no
 # KSF of its own.
 dev = [
-    "grpcio-tools>=1.78,<1.87",
+    # Excluded with `grpcio` 1.86.1 (see `dependencies`): 1.86.1 requires it.
+    "grpcio-tools>=1.78,<1.87,!=1.86.1",
     "mypy",
     "ruff>=0.16.0,<0.18.0",
     "interrogate",
