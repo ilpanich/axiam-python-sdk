@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-15
+
+### Changed
+
+- re-sync CONTRACT.md, openapi.json and the management registry
+
 ### Fixed
 
 - Exclude `grpcio` (and `grpcio-tools`) 1.86.1: its BoringSSL no longer signs a TLS handshake
   with a P-521 client key, which broke the contract 1.71 §6.1 P-521 client identity on the gRPC
   transport. 1.86.0 and every earlier release in range are unaffected.
+
+- Exclude grpcio 1.86.1, which cannot sign with a P-521 client key
 
 ## [1.5.6] - 2026-12-10
 
