@@ -12,8 +12,9 @@ is handled distinctly.
 
 The protocol comes from ``libaxiam_opaque_ffi`` — CONTRACT.md §23.1 forbids an
 SDK from writing its own — which is a per-platform release asset rather than a
-PyPI package, so there is no extra to install. Put it on the loader path, or
-point ``AXIAM_OPAQUE_LIBRARY`` at the file. ``opaque_available()`` reports
+PyPI package, so there is no extra to install. Point ``AXIAM_OPAQUE_LIBRARY``
+at the file by absolute path (required on macOS and Windows; on Linux the loader
+path also works). ``opaque_available()`` reports
 whether this installation has it, which is why the script can choose the
 password path up front instead of discovering the gap mid-login.
 """

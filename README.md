@@ -1395,12 +1395,19 @@ That library is a Rust `cdylib` published as a per-platform asset on the
 [axiam release page](https://github.com/ilpanich/axiam/releases), not a PyPI
 distribution — so there is no `axiam-sdk[opaque]` extra, and a name that
 installed nothing while reading as though it installed the thing would be worse
-than its absence. Put the file on the loader path, or point an environment
-variable at it:
+than its absence. Point `AXIAM_OPAQUE_LIBRARY` at it, by **absolute** path:
 
 ```bash
 export AXIAM_OPAQUE_LIBRARY=/opt/axiam/libaxiam_opaque_ffi.so
 ```
+
+- A relative value is refused on every platform: it would resolve against the
+  process working directory.
+- **macOS and Windows:** the variable is required. The SDK never hands the
+  platform loader a bare file name there, because dyld's leaf-name search may
+  consult the working directory.
+- **Linux:** without the variable, `libaxiam_opaque_ffi.so` is also found on the
+  dynamic loader's own search path, which never includes the working directory.
 
 Ask before you need it:
 

@@ -16,8 +16,9 @@ The shared library is **optional**, exactly as ``argon2-cffi`` was for SRP: a
 consumer whose tenant does not use OPAQUE should not be made to install a
 compiled artifact. It is not a PyPI package — there is no ``[opaque]`` extra to
 install, because the artifact is a Rust ``cdylib`` published as a GitHub release
-asset of ``ilpanich/axiam``, one per platform. Put it on the loader path or
-point ``AXIAM_OPAQUE_LIBRARY`` at it. When it is absent
+asset of ``ilpanich/axiam``, one per platform. Set ``AXIAM_OPAQUE_LIBRARY``
+to its absolute path (on Linux the loader path also works; macOS and Windows
+have no default, see :func:`_candidate_names`). When it is absent
 :func:`opaque_available` returns ``False`` and the login path raises
 :class:`NetworkError` saying exactly that, rather than throwing something that
 looks like a wrong password.
@@ -67,21 +68,41 @@ _lib: ctypes.CDLL | None = None
 _load_attempted = False
 
 
-def _candidate_names() -> list[str]:
-    """Platform filenames for the shared library, most specific first.
+def _is_absolute(path: str, platform: str) -> bool:
+    """Whether *path* is absolute on *platform*, judged without touching the host.
 
-    ``AXIAM_OPAQUE_LIBRARY`` wins when set — the escape hatch for a deployment
-    that vendors the artifact somewhere the loader would not look, which is the
-    normal case for a container image that ships it alongside the application
-    rather than installing it system-wide.
+    On Windows only a drive-qualified path (``C:\\…``, ``C:/…``) or a UNC path
+    (``\\\\server\\share\\…``) counts: ``\\x.dll`` is relative to the current
+    drive and ``C:x.dll`` to that drive's current directory.
     """
+    if platform == "win32":
+        return (
+            len(path) >= 3 and path[0].isalpha() and path[1] == ":" and path[2] in "\\/"
+        ) or path[:2] in ("\\\\", "//")
+    return path.startswith("/")
+
+
+def _candidate_names() -> list[str]:
+    """The exact strings :func:`_load` may hand to ``ctypes.CDLL``, in order.
+
+    SB-31 (audit lead N26). ``AXIAM_OPAQUE_LIBRARY`` wins when set — the normal
+    case for a container image that ships the artifact alongside the
+    application — but only as an absolute path: a relative one resolves against
+    the working directory, and is refused.
+
+    Without it, Linux keeps the bare ``libaxiam_opaque_ffi.so``: glibc's search
+    never includes the working directory. macOS and Windows get no default at
+    all. A bare leaf name there is resolved by the platform loader's own search,
+    which on macOS (dyld) may consult the working directory, and this package's
+    own directory is owned by pip, where no installer puts a native library. An
+    empty list leaves OPAQUE unavailable with a message naming the variable.
+    """
+    platform = sys.platform
     override = os.environ.get(_LIB_ENV)
     if override:
-        return [override]
-    if sys.platform == "darwin":
-        return ["libaxiam_opaque_ffi.dylib"]
-    if sys.platform == "win32":
-        return ["axiam_opaque_ffi.dll"]
+        return [override] if _is_absolute(override, platform) else []
+    if platform in ("darwin", "win32"):
+        return []
     return ["libaxiam_opaque_ffi.so"]
 
 
@@ -210,8 +231,9 @@ def _require() -> ctypes.CDLL:
         raise NetworkError(
             "OPAQUE is not available: the shared library "
             "`libaxiam_opaque_ffi` could not be loaded. Download the asset for "
-            "your platform from the axiam release page, then put it on the "
-            "loader path or point AXIAM_OPAQUE_LIBRARY at the file."
+            "your platform from the axiam release page, then set "
+            "AXIAM_OPAQUE_LIBRARY to its absolute path (required on macOS and "
+            "Windows; on Linux the loader path also works)."
         )
     return lib
 

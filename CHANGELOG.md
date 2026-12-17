@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The OPAQUE library is never handed to `ctypes.CDLL` by bare or relative name
+  on macOS or Windows (SB-31, audit lead N26).** With `AXIAM_OPAQUE_LIBRARY` unset,
+  the loader passed `libaxiam_opaque_ffi.dylib` (macOS) or `axiam_opaque_ffi.dll`
+  (Windows) as a leaf name, leaving the platform loader's search — which on macOS
+  may include the working directory — to pick the image that later receives the
+  password. On macOS and Windows `AXIAM_OPAQUE_LIBRARY` is now required; without
+  it OPAQUE reports unavailable. Linux keeps the loader's search, which never reads
+  the working directory.
+- **`AXIAM_OPAQUE_LIBRARY` must be an absolute path** on every platform (on Windows,
+  drive-qualified or UNC). A relative value was resolved against the working
+  directory; it is now refused and OPAQUE reports unavailable.
+- **Upgrade note (macOS, Windows):** a library found only through the loader's
+  default search is no longer loaded; set `AXIAM_OPAQUE_LIBRARY` to its absolute path.
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed

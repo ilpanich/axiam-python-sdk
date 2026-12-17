@@ -112,25 +112,109 @@ def test_absent_library_names_the_artifact_not_the_password(absent: None) -> Non
 # ---------------------------------------------------------------------
 
 
-def test_candidate_names_honour_the_environment_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(_opaque._LIB_ENV, "/opt/axiam/libopaque.so")
-    assert _opaque._candidate_names() == ["/opt/axiam/libopaque.so"]
+# Which file the loader may hand to ctypes.CDLL (SB-31, audit lead N26).
+#
+# macOS dyld may resolve a bare leaf name from the working directory, and so
+# may Windows LoadLibrary for other runtimes. On those platforms the loader must
+# never hand CDLL a bare or relative name: it is AXIAM_OPAQUE_LIBRARY as an
+# absolute path, or nothing. No CI runner of this repository is macOS or
+# Windows, so the platform is injected through ``sys.platform``.
 
 
 @pytest.mark.parametrize(
-    ("platform", "expected"),
+    ("platform", "override"),
     [
-        ("darwin", "libaxiam_opaque_ffi.dylib"),
-        ("win32", "axiam_opaque_ffi.dll"),
-        ("linux", "libaxiam_opaque_ffi.so"),
+        ("linux", "/opt/axiam/libaxiam_opaque_ffi.so"),
+        ("darwin", "/opt/axiam/libaxiam_opaque_ffi.dylib"),
+        ("win32", "C:\\axiam\\axiam_opaque_ffi.dll"),
+        ("win32", "D:/axiam/axiam_opaque_ffi.dll"),
+        ("win32", "\\\\server\\share\\axiam_opaque_ffi.dll"),
     ],
 )
-def test_candidate_names_are_platform_specific(
-    monkeypatch: pytest.MonkeyPatch, platform: str, expected: str
+def test_candidate_names_honour_an_absolute_override(
+    monkeypatch: pytest.MonkeyPatch, platform: str, override: str
+) -> None:
+    monkeypatch.setattr(_opaque.sys, "platform", platform)
+    monkeypatch.setenv(_opaque._LIB_ENV, override)
+    assert _opaque._candidate_names() == [override]
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize(
+    "override",
+    [
+        "libaxiam_opaque_ffi.so",
+        "./libaxiam_opaque_ffi.dylib",
+        "lib\\axiam_opaque_ffi.dll",
+        "C:x.dll",
+    ],
+)
+def test_a_relative_override_is_refused_on_every_platform(
+    monkeypatch: pytest.MonkeyPatch, platform: str, override: str
+) -> None:
+    # A relative value resolves against the working directory: exactly the
+    # search the override exists to avoid.
+    monkeypatch.setattr(_opaque.sys, "platform", platform)
+    monkeypatch.setenv(_opaque._LIB_ENV, override)
+    assert _opaque._candidate_names() == []
+
+
+def test_a_rooted_but_drive_relative_override_is_refused_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "\\x.dll" is relative to the current drive on Windows.
+    monkeypatch.setattr(_opaque.sys, "platform", "win32")
+    monkeypatch.setenv(_opaque._LIB_ENV, "\\axiam\\axiam_opaque_ffi.dll")
+    assert _opaque._candidate_names() == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_no_bare_name_is_a_default_on_macos_or_windows(
+    monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
     monkeypatch.delenv(_opaque._LIB_ENV, raising=False)
     monkeypatch.setattr(_opaque.sys, "platform", platform)
-    assert _opaque._candidate_names() == [expected]
+    assert _opaque._candidate_names() == []
+
+
+def test_linux_keeps_the_loader_search_which_never_reads_the_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(_opaque._LIB_ENV, raising=False)
+    monkeypatch.setattr(_opaque.sys, "platform", "linux")
+    assert _opaque._candidate_names() == ["libaxiam_opaque_ffi.so"]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("override", [None, "libaxiam_opaque_ffi.dylib", "./x.dll"])
+def test_the_loader_never_hands_cdll_a_bare_or_relative_name(
+    monkeypatch: pytest.MonkeyPatch, platform: str, override: str | None
+) -> None:
+    # Observes the string the real _load() passes to the OS loader.
+    seen: list[str] = []
+
+    def record(name: str) -> Any:
+        seen.append(name)
+        raise OSError("not loaded in this test")
+
+    monkeypatch.setattr(_opaque.sys, "platform", platform)
+    if override is None:
+        monkeypatch.delenv(_opaque._LIB_ENV, raising=False)
+    else:
+        monkeypatch.setenv(_opaque._LIB_ENV, override)
+    monkeypatch.setattr(_opaque.ctypes, "CDLL", record)
+    _opaque._reset_for_tests()
+    try:
+        assert _opaque._load() is None
+        assert seen == []
+    finally:
+        _opaque._reset_for_tests()
+
+
+def test_absent_library_message_asks_for_an_absolute_path(absent: None) -> None:
+    with pytest.raises(NetworkError) as excinfo:
+        _opaque.start_login(PASSWORD)
+    assert "absolute path" in str(excinfo.value)
 
 
 def test_load_declares_every_signature(monkeypatch: pytest.MonkeyPatch) -> None:
