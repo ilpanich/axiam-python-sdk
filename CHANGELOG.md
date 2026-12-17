@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
+  new operation.
+
+### Security
+
+- **The OPAQUE library is never handed to `ctypes.CDLL` by bare or relative name
+  on macOS or Windows (SB-31, audit lead N26).** With `AXIAM_OPAQUE_LIBRARY` unset,
+  the loader passed `libaxiam_opaque_ffi.dylib` (macOS) or `axiam_opaque_ffi.dll`
+  (Windows) as a leaf name, leaving the platform loader's search — which on macOS
+  may include the working directory — to pick the image that later receives the
+  password. On macOS and Windows `AXIAM_OPAQUE_LIBRARY` is now required; without
+  it OPAQUE reports unavailable. Linux keeps the loader's search, which reads the
+  working directory only through an empty or relative `LD_LIBRARY_PATH` element
+  (refused below) or a relative `DT_RUNPATH`/`DT_RPATH` in the host executable (the
+  deployer's).
+- **`AXIAM_OPAQUE_LIBRARY` must be an absolute path** on every platform (on Windows,
+  drive-qualified or UNC). A relative value was resolved against the working
+  directory; it is now refused and OPAQUE reports unavailable.
+- **Linux: an `LD_LIBRARY_PATH` with an empty or relative element is refused** when
+  `AXIAM_OPAQUE_LIBRARY` is unset (wave-7 review): the loader reads such an element as
+  the working directory, so the bare name could find a planted library. OPAQUE then
+  reports unavailable, naming both variables.
+- **Upgrade note (macOS, Windows):** a library found only through the loader's
+  default search is no longer loaded; set `AXIAM_OPAQUE_LIBRARY` to its absolute path.
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed

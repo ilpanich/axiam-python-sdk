@@ -27,7 +27,7 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK (**1.4.0**) conforms to **contract 1.71**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK (**1.4.0**) conforms to **contract 1.72**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -1395,12 +1395,25 @@ That library is a Rust `cdylib` published as a per-platform asset on the
 [axiam release page](https://github.com/ilpanich/axiam/releases), not a PyPI
 distribution — so there is no `axiam-sdk[opaque]` extra, and a name that
 installed nothing while reading as though it installed the thing would be worse
-than its absence. Put the file on the loader path, or point an environment
-variable at it:
+than its absence. Point `AXIAM_OPAQUE_LIBRARY` at it, by **absolute** path:
 
 ```bash
 export AXIAM_OPAQUE_LIBRARY=/opt/axiam/libaxiam_opaque_ffi.so
 ```
+
+- A relative value is refused on every platform: it would resolve against the
+  process working directory.
+- **macOS and Windows:** the variable is required. The SDK never hands the
+  platform loader a bare file name there, because dyld's leaf-name search may
+  consult the working directory.
+- **Linux:** without the variable, `libaxiam_opaque_ffi.so` is also found on the
+  dynamic loader's own search path. That search does not include the working
+  directory, with two caveats: an **empty or relative element in `LD_LIBRARY_PATH`**
+  (`a::b`, a leading or trailing `:`, `lib`) is read against it, so the SDK
+  **refuses** the bare name then — OPAQUE is unavailable, with an error naming both
+  variables, until you fix `LD_LIBRARY_PATH` or set `AXIAM_OPAQUE_LIBRARY`; and a
+  **relative `DT_RUNPATH` / `DT_RPATH`** in the host executable is outside the
+  SDK's control.
 
 Ask before you need it:
 
