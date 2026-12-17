@@ -37,6 +37,8 @@ neither and nothing is cross-checked, exactly as passing no ``guard``/
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from typing import cast
 
 from django.http import HttpRequest, HttpResponse
 from django.urls import URLPattern, path
@@ -146,7 +148,6 @@ def serve_protected_resource_metadata(
     # nothing per-request to build.
     body = json.dumps(metadata.document.to_dict()).encode("utf-8")
 
-    @require_safe  # the one GET route (§28.3); HEAD rides along, anything else is a 405
     def _view(_request: HttpRequest) -> HttpResponse:
         """The unauthenticated view serving the document (§28.3 rules 1-4)."""
         response = HttpResponse(body, content_type="application/json")
@@ -154,5 +155,8 @@ def serve_protected_resource_metadata(
         response["Access-Control-Allow-Origin"] = "*"
         return response
 
-    urlpatterns.append(path(metadata.metadata_path.lstrip("/"), _view))
+    # The one GET route (§28.3): HEAD rides along, anything else is a 405.
+    # Django ships no type information, so the decorated view is re-typed here.
+    view = cast("Callable[[HttpRequest], HttpResponse]", require_safe(_view))
+    urlpatterns.append(path(metadata.metadata_path.lstrip("/"), view))
     return metadata
