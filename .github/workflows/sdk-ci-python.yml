@@ -301,7 +301,9 @@ jobs:
       # sdist and wheel published below.
       #
       #   gh attestation verify axiam_sdk-<version>-py3-none-any.whl \
-      #       --repo ilpanich/axiam-python-sdk
+      #       --repo ilpanich/axiam-python-sdk \
+      #       --signer-workflow ilpanich/axiam-python-sdk/.github/workflows/sdk-ci-python.yml \
+      #       --source-ref refs/tags/v<version>
       #
       # This is NOT the same thing as the PEP 740 attestation the publish
       # action attaches to the PyPI record, and neither replaces the other:
