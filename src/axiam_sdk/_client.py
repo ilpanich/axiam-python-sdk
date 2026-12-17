@@ -273,7 +273,8 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin):
         is the sole *server*-trust override permitted by §6 — a PEM-encoded CA
         bundle (file path, CA directory, or inline PEM as ``str`` or ``bytes``), or an
         ``ssl.SSLContext`` with
-        ``verify_mode=CERT_REQUIRED`` and ``check_hostname=True``; never a boolean, and any
+        ``verify_mode=CERT_REQUIRED``, ``check_hostname=True`` and
+        ``minimum_version=TLSv1_3`` (§6.3); never a boolean, and any
         other value is a ``ValueError``.
 
         ``client_cert``/``client_key`` opt this client into **mutual TLS**

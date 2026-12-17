@@ -317,6 +317,7 @@ def test_strict_context_is_accepted_and_trusts_the_private_ca(
     pki: _MtlsPki, server: _JwksHttpsServer, token: str
 ) -> None:
     context = ssl.create_default_context(cadata=pki.ca_pem.decode("ascii"))
+    context.minimum_version = ssl.TLSVersion.TLSv1_3  # §6.3: a caller's context must carry it
     assert _verify(JwksVerifier(server.base_url, custom_ca=context), token)["sub"] == "u1"
     client = AxiamClient(base_url=server.base_url, tenant_slug="acme", custom_ca=context)
     assert client._session._verify is context
@@ -324,11 +325,13 @@ def test_strict_context_is_accepted_and_trusts_the_private_ca(
 
 
 def test_context_custom_ca_cannot_be_combined_with_a_client_identity(pki: _MtlsPki) -> None:
-    with pytest.raises(ValueError, match="custom_ca"):
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    with pytest.raises(ValueError, match="client_cert"):
         AxiamClient(
             base_url="https://axiam.example.test",
             tenant_slug="acme",
-            custom_ca=ssl.create_default_context(),
+            custom_ca=context,
             client_cert=pki.client_cert_pem,
             client_key=pki.client_key_pem,
         )

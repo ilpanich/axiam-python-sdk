@@ -487,7 +487,9 @@ class JwksVerifier:
             custom_ca: A private CA to trust for the JWKS fetch, exactly as the REST client's
                 ``custom_ca`` (CONTRACT.md §6): a CA-bundle file path, a CA directory or inline PEM
                 (``str`` or ``bytes``), added to the system trust store, or an ``ssl.SSLContext``
-                with ``verify_mode=CERT_REQUIRED`` and X
+                with ``verify_mode=CERT_REQUIRED``, ``check_hostname=True`` and
+                ``minimum_version=TLSv1_3`` (§6.3), used as-is. Without one the fetch still uses an
+                SDK-built context with the TLS 1.3 floor, never urllib's default.
 
         Raises:
             ValueError: if ``custom_ca`` is not one of those forms or a strict
@@ -518,7 +520,9 @@ class JwksVerifier:
         # name and, where relevant, their route's own `scope`.
         mcp_guard_challenges(expected_audience, resource_metadata_url, "JwksVerifier")
         trust = validate_custom_ca(custom_ca)
-        ssl_context = build_trust_context(trust) if trust else None
+        # Always a context the SDK owns (or the caller's validated one), never urllib's default:
+        # the fetch must carry the §6.3 TLS 1.3 floor even with no custom CA.
+        ssl_context = build_trust_context(trust)
         resolved_jwks_url = jwks_url if jwks_url is not None else base_url.rstrip("/") + JWKS_PATH
         # The fetcher is only the HTTP transport. The cache lives below, because PyJWT's cache
         # drops the held set at its TTL and cannot keep it through a failed refresh, which is

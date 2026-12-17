@@ -61,7 +61,7 @@ for PROTO_FILE in "${PROTO_FILES[@]}"; do
   BASE="${PROTO_FILE%.proto}"
   GRPC_FILE="${OUT_DIR}/${BASE}_pb2_grpc.py"
 
-  if [ ! -f "${GRPC_FILE}" ]; then
+  if [[ ! -f "${GRPC_FILE}" ]]; then
     echo "ERROR: expected generated file not found: ${GRPC_FILE}" >&2
     exit 1
   fi

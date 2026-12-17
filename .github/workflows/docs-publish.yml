@@ -58,11 +58,14 @@ jobs:
       - name: Build API docs
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip
+          # Hash-locked and wheels only (ci/requirements-*.txt, scripts/lock-ci.sh).
+          python -m pip install --only-binary=:all: --require-hashes -r ci/requirements-tooling.txt
           # pdoc IMPORTS the package to introspect it, so it must be installed
           # for real — and with the framework extras, or importing
           # axiam_sdk.fastapi / axiam_sdk.django raises ModuleNotFoundError.
-          pip install '.[fastapi,django]' pdoc
+          # ci/requirements-docs.txt locks those extras and pdoc.
+          pip install --only-binary=:all: --require-hashes -r ci/requirements-docs.txt
+          pip install --only-binary=:all: --no-deps --no-build-isolation .
           # The public subpackages must be named explicitly: pdoc only recurses
           # into submodules re-exported from __init__, so a bare `pdoc axiam_sdk`
           # silently documents the top-level module ALONE and drops the amqp,

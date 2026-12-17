@@ -55,6 +55,7 @@ from axiam_sdk._telemetry import (
     TelemetryDispatcher,
     TelemetryHook,
 )
+from axiam_sdk._tls_floor import require_tls13
 from axiam_sdk.amqp._reactor_protocol import (
     REACTOR_FRESHNESS_SKEW_SECONDS,
     EventRejection,
@@ -554,9 +555,10 @@ def reactor_tls_context(ca_bundle: str | None = None) -> ssl.SSLContext:
     verification-skip switch under any name, and rule 2's custom CA bundle is what removes any
     legitimate reason to want one. The context is the SDK's own, so it offers ``X25519MLKEM768``
     first where the runtime can (CONTRACT.md §6.2 rule 1); a classical-only broker still
-    answers, with classical key exchange.
+    answers, with classical key exchange. Its minimum protocol version is TLS 1.3 (§6.3): a broker
+    or terminator that offers only TLS 1.2 fails the handshake.
     """
-    context = prefer_hybrid_group(ssl.create_default_context())
+    context = require_tls13(prefer_hybrid_group(ssl.create_default_context()))
     if ca_bundle is not None:
         if "-----BEGIN" in ca_bundle:
             context.load_verify_locations(cadata=ca_bundle)

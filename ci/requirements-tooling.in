@@ -1,0 +1,4 @@
+# Input of scripts/lock-ci.sh; the locked set is ci/requirements-tooling.txt.
+pip
+setuptools
+wheel

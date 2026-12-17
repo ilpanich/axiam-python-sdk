@@ -40,6 +40,7 @@ import json
 
 from django.http import HttpRequest, HttpResponse
 from django.urls import URLPattern, path
+from django.views.decorators.http import require_safe
 
 from axiam_sdk._mcp import ProtectedResourceMetadata
 from axiam_sdk.management._errors import FieldError, ValidationError
@@ -145,6 +146,7 @@ def serve_protected_resource_metadata(
     # nothing per-request to build.
     body = json.dumps(metadata.document.to_dict()).encode("utf-8")
 
+    @require_safe  # the one GET route (§28.3); HEAD rides along, anything else is a 405
     def _view(_request: HttpRequest) -> HttpResponse:
         """The unauthenticated view serving the document (§28.3 rules 1-4)."""
         response = HttpResponse(body, content_type="application/json")
