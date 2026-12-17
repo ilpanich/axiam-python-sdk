@@ -129,6 +129,10 @@ def test_absent_library_names_the_artifact_not_the_password(absent: None) -> Non
         ("win32", "C:\\axiam\\axiam_opaque_ffi.dll"),
         ("win32", "D:/axiam/axiam_opaque_ffi.dll"),
         ("win32", "\\\\server\\share\\axiam_opaque_ffi.dll"),
+        ("cygwin", "C:\\axiam\\axiam_opaque_ffi.dll"),
+        ("cygwin", "/usr/local/bin/cygaxiam_opaque_ffi.dll"),
+        ("msys", "D:/axiam/axiam_opaque_ffi.dll"),
+        ("msys", "/mingw64/bin/axiam_opaque_ffi.dll"),
     ],
 )
 def test_candidate_names_honour_an_absolute_override(
@@ -139,7 +143,7 @@ def test_candidate_names_honour_an_absolute_override(
     assert _opaque._candidate_names() == [override]
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32", "cygwin", "msys"])
 @pytest.mark.parametrize(
     "override",
     [
@@ -159,16 +163,17 @@ def test_a_relative_override_is_refused_on_every_platform(
     assert _opaque._candidate_names() == []
 
 
+@pytest.mark.parametrize("platform", ["win32", "cygwin", "msys"])
 def test_a_rooted_but_drive_relative_override_is_refused_on_windows(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
     # "\\x.dll" is relative to the current drive on Windows.
-    monkeypatch.setattr(_opaque.sys, "platform", "win32")
+    monkeypatch.setattr(_opaque.sys, "platform", platform)
     monkeypatch.setenv(_opaque._LIB_ENV, "\\axiam\\axiam_opaque_ffi.dll")
     assert _opaque._candidate_names() == []
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "cygwin", "msys"])
 def test_no_bare_name_is_a_default_on_macos_or_windows(
     monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
@@ -229,7 +234,7 @@ def test_an_absolute_override_ignores_a_bad_ld_library_path(
     assert _opaque._candidate_names() == ["/opt/axiam/libaxiam_opaque_ffi.so"]
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "cygwin", "msys"])
 @pytest.mark.parametrize("override", [None, "libaxiam_opaque_ffi.dylib", "./x.dll"])
 def test_the_loader_never_hands_cdll_a_bare_or_relative_name(
     monkeypatch: pytest.MonkeyPatch, platform: str, override: str | None

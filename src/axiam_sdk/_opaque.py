@@ -63,6 +63,9 @@ _BOUNDS: dict[str, tuple[int, int]] = {
 
 _LIB_ENV = "AXIAM_OPAQUE_LIBRARY"
 
+# ``sys.platform`` values whose dynamic loading is Windows': no bare-name default.
+_WINDOWS_LIKE = ("win32", "cygwin", "msys")
+
 _lock = threading.Lock()
 _lib: ctypes.CDLL | None = None
 _load_attempted = False
@@ -73,12 +76,17 @@ def _is_absolute(path: str, platform: str) -> bool:
 
     On Windows only a drive-qualified path (``C:\\…``, ``C:/…``) or a UNC path
     (``\\\\server\\share\\…``) counts: ``\\x.dll`` is relative to the current
-    drive and ``C:x.dll`` to that drive's current directory.
+    drive and ``C:x.dll`` to that drive's current directory. Cygwin and MSYS
+    run on the Windows loader, so they take the same rules, and additionally
+    accept a POSIX-absolute ``/…`` path (the emulation layer maps it to a drive).
     """
-    if platform == "win32":
-        return (
+    if platform in _WINDOWS_LIKE:
+        windows_absolute = (
             len(path) >= 3 and path[0].isalpha() and path[1] == ":" and path[2] in "\\/"
         ) or path[:2] in ("\\\\", "//")
+        if platform == "win32":
+            return windows_absolute
+        return windows_absolute or path.startswith("/")
     return path.startswith("/")
 
 
@@ -107,7 +115,7 @@ def _candidate_names() -> list[str]:
     does not include the working directory, unless ``LD_LIBRARY_PATH`` (read
     here, at resolution time) has an empty or relative element, in which case
     the bare name is refused (a relative ``DT_RUNPATH`` of the host executable
-    is the deployer's to avoid). macOS and Windows get no default at
+    is the deployer's to avoid). macOS, Windows, Cygwin and MSYS get no default at
     all. A bare leaf name there is resolved by the platform loader's own search,
     which on macOS (dyld) may consult the working directory, and this package's
     own directory is owned by pip, where no installer puts a native library. An
@@ -117,7 +125,7 @@ def _candidate_names() -> list[str]:
     override = os.environ.get(_LIB_ENV)
     if override:
         return [override] if _is_absolute(override, platform) else []
-    if platform in ("darwin", "win32"):
+    if platform == "darwin" or platform in _WINDOWS_LIKE:
         return []
     if not _ld_library_path_is_safe(os.environ.get("LD_LIBRARY_PATH")):
         return []
