@@ -1407,7 +1407,13 @@ export AXIAM_OPAQUE_LIBRARY=/opt/axiam/libaxiam_opaque_ffi.so
   platform loader a bare file name there, because dyld's leaf-name search may
   consult the working directory.
 - **Linux:** without the variable, `libaxiam_opaque_ffi.so` is also found on the
-  dynamic loader's own search path, which never includes the working directory.
+  dynamic loader's own search path. That search does not include the working
+  directory, with two caveats: an **empty or relative element in `LD_LIBRARY_PATH`**
+  (`a::b`, a leading or trailing `:`, `lib`) is read against it, so the SDK
+  **refuses** the bare name then — OPAQUE is unavailable, with an error naming both
+  variables, until you fix `LD_LIBRARY_PATH` or set `AXIAM_OPAQUE_LIBRARY`; and a
+  **relative `DT_RUNPATH` / `DT_RPATH`** in the host executable is outside the
+  SDK's control.
 
 Ask before you need it:
 

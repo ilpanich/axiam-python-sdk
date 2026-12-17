@@ -177,12 +177,56 @@ def test_no_bare_name_is_a_default_on_macos_or_windows(
     assert _opaque._candidate_names() == []
 
 
-def test_linux_keeps_the_loader_search_which_never_reads_the_cwd(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "ld_path", [None, "", "/usr/local/lib", "/usr/local/lib:/opt/axiam/lib", "/a:/b:/c"]
+)
+def test_linux_keeps_the_bare_name_when_ld_library_path_is_unset_or_absolute(
+    monkeypatch: pytest.MonkeyPatch, ld_path: str | None
 ) -> None:
     monkeypatch.delenv(_opaque._LIB_ENV, raising=False)
     monkeypatch.setattr(_opaque.sys, "platform", "linux")
+    if ld_path is None:
+        monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    else:
+        monkeypatch.setenv("LD_LIBRARY_PATH", ld_path)
     assert _opaque._candidate_names() == ["libaxiam_opaque_ffi.so"]
+
+
+# Review L1: an empty element means "." and a relative one is resolved against
+# the working directory, so the bare name could find a planted library there.
+@pytest.mark.parametrize(
+    "ld_path",
+    ["/usr/local/lib:", ":/usr/local/lib", "/a::/b", "lib", "/a:rel/dir", ".", "/a:.", ":", "::"],
+)
+def test_linux_refuses_the_bare_name_when_ld_library_path_has_an_empty_or_relative_element(
+    monkeypatch: pytest.MonkeyPatch, ld_path: str
+) -> None:
+    monkeypatch.delenv(_opaque._LIB_ENV, raising=False)
+    monkeypatch.setattr(_opaque.sys, "platform", "linux")
+    monkeypatch.setenv("LD_LIBRARY_PATH", ld_path)
+    assert _opaque._candidate_names() == []
+    seen: list[str] = []
+
+    def record(name: str) -> Any:
+        seen.append(name)
+        raise OSError("not loaded in this test")
+
+    monkeypatch.setattr(_opaque.ctypes, "CDLL", record)
+    _opaque._reset_for_tests()
+    try:
+        assert _opaque._load() is None
+        assert seen == []
+    finally:
+        _opaque._reset_for_tests()
+
+
+def test_an_absolute_override_ignores_a_bad_ld_library_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_opaque.sys, "platform", "linux")
+    monkeypatch.setenv(_opaque._LIB_ENV, "/opt/axiam/libaxiam_opaque_ffi.so")
+    monkeypatch.setenv("LD_LIBRARY_PATH", ":")
+    assert _opaque._candidate_names() == ["/opt/axiam/libaxiam_opaque_ffi.so"]
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])

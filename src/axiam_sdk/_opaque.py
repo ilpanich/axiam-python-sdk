@@ -82,6 +82,19 @@ def _is_absolute(path: str, platform: str) -> bool:
     return path.startswith("/")
 
 
+def _ld_library_path_is_safe(value: str | None) -> bool:
+    """Whether every element of an ``LD_LIBRARY_PATH`` value is absolute.
+
+    An empty element (``a::b``, a leading or trailing ``:``) is read by the
+    ELF loader as the working directory, and a relative one is resolved
+    against it; either lets a planted file satisfy a bare-name ``dlopen``.
+    Unset or empty means no elements at all, which is safe.
+    """
+    if not value:
+        return True
+    return all(element.startswith("/") for element in value.split(":"))
+
+
 def _candidate_names() -> list[str]:
     """The exact strings :func:`_load` may hand to ``ctypes.CDLL``, in order.
 
@@ -91,7 +104,10 @@ def _candidate_names() -> list[str]:
     the working directory, and is refused.
 
     Without it, Linux keeps the bare ``libaxiam_opaque_ffi.so``: glibc's search
-    never includes the working directory. macOS and Windows get no default at
+    does not include the working directory, unless ``LD_LIBRARY_PATH`` (read
+    here, at resolution time) has an empty or relative element, in which case
+    the bare name is refused (a relative ``DT_RUNPATH`` of the host executable
+    is the deployer's to avoid). macOS and Windows get no default at
     all. A bare leaf name there is resolved by the platform loader's own search,
     which on macOS (dyld) may consult the working directory, and this package's
     own directory is owned by pip, where no installer puts a native library. An
@@ -102,6 +118,8 @@ def _candidate_names() -> list[str]:
     if override:
         return [override] if _is_absolute(override, platform) else []
     if platform in ("darwin", "win32"):
+        return []
+    if not _ld_library_path_is_safe(os.environ.get("LD_LIBRARY_PATH")):
         return []
     return ["libaxiam_opaque_ffi.so"]
 
@@ -233,7 +251,9 @@ def _require() -> ctypes.CDLL:
             "`libaxiam_opaque_ffi` could not be loaded. Download the asset for "
             "your platform from the axiam release page, then set "
             "AXIAM_OPAQUE_LIBRARY to its absolute path (required on macOS and "
-            "Windows; on Linux the loader path also works)."
+            "Windows; on Linux the loader path also works unless LD_LIBRARY_PATH "
+            "has an empty or relative element, which is refused: fix it or set "
+            "AXIAM_OPAQUE_LIBRARY)."
         )
     return lib
 
