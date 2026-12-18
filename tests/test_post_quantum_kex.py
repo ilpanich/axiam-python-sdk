@@ -364,15 +364,16 @@ def test_sdk_built_rest_context_keeps_x25519_beside_the_hybrid_group() -> None:
 
 
 def test_caller_context_is_reported_honestly_and_never_modified() -> None:
-    """Rule 3: a caller's ``ssl.SSLContext`` is theirs. A TLS 1.2-only one cannot offer the
-    group; the query says so, and the SDK does not change the context to make it."""
+    """Rule 3: a caller's ``ssl.SSLContext`` is theirs. The query reports what *that* context
+    offers, and the SDK does not change the context. (A TLS 1.2-only context, which could not
+    offer the group at all, is now refused outright by §6.3: see tests/test_tls13_floor.py.)"""
     context = ssl.create_default_context()
-    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     before = _client_hello_groups(context)
     client = AxiamClient(base_url="https://axiam.example", tenant_slug="acme", custom_ca=context)
     assert client._session.tls_context is context
-    assert client.post_quantum_kex_available().rest is False
-    assert context.maximum_version == ssl.TLSVersion.TLSv1_2
+    assert client.post_quantum_kex_available().rest is offers_hybrid_first(context)
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_3
     assert _client_hello_groups(context) == before
 
 
@@ -381,6 +382,7 @@ def test_caller_context_is_reported_honestly_and_never_modified() -> None:
 )
 def test_caller_classical_groups_are_not_overridden() -> None:
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.set_groups("X25519:secp256r1")
     client = AxiamClient(base_url="https://axiam.example", tenant_slug="acme", custom_ca=context)
     assert client.post_quantum_kex_available().rest is False

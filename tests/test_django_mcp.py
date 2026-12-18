@@ -221,6 +221,26 @@ def test_metadata_document_answers_without_a_credential_with_guard_global(bound_
     }
 
 
+def test_metadata_route_accepts_only_safe_methods(bound_jwks: None) -> None:
+    """The document is read-only: GET and HEAD answer, any other method is a 405."""
+    urlpatterns: list[Any] = []
+    serve_protected_resource_metadata(
+        urlpatterns,
+        protected_resource_metadata(
+            resource=RESOURCE,
+            authorization_servers=AUTHORIZATION_SERVERS,
+            scopes_supported=SCOPES_SUPPORTED,
+        ),
+    )
+    view = urlpatterns[0].callback
+    factory = RequestFactory()
+    assert view(factory.head(METADATA_PATH)).status_code == 200
+    for method in ("post", "put", "patch", "delete"):
+        response = view(getattr(factory, method)(METADATA_PATH))
+        assert response.status_code == 405
+        assert response["Allow"] == "GET, HEAD"
+
+
 # ---------------------------------------------------------------------------
 # §28.9 test 4 — 403 insufficient_scope
 # ---------------------------------------------------------------------------

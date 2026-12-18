@@ -110,6 +110,9 @@ testpaths = ["tests"]
 # mypy (exclude) below. Measuring generated stubs dilutes the ratio without
 # saying anything about the SDK's own tests.
 omit = ["*/grpc/gen/*"]
+# Report paths relative to the repository root (src/axiam_sdk/...), so SonarQube
+# resolves them against its own checkout instead of the pytest runner path.
+relative_files = true
 
 [tool.coverage.report]
 # Regression gate: fail if coverage drops below the floor. `precision` is not

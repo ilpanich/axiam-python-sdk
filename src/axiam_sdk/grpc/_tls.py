@@ -6,6 +6,13 @@ CA PEM when provided, else the system trust roots. This module never
 constructs a plaintext/unencrypted channel anywhere in this package
 (T-19-12; CI grep gate in 19-07). The only escape hatch is ``custom_ca`` (a
 CA bundle PEM path), never a boolean bypass.
+
+TLS 1.3 minimum (CONTRACT.md §6.3 rule 4): ``grpcio`` exposes no minimum
+protocol version setting — its bundled BoringSSL's floor is TLS 1.2 and only
+the C core can change it — so this transport cannot enforce the floor itself.
+The README records it as "floor enforced by the server": AXIAM's gRPC listener
+refuses anything older than TLS 1.3. No process-global setting is touched to
+work around it (§6.3 rule 2).
 """
 
 from __future__ import annotations

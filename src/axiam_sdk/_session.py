@@ -33,6 +33,7 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
+from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
 from axiam_sdk.token.refresh_guard import RefreshGuard
 
@@ -45,7 +46,8 @@ if TYPE_CHECKING:
 def validate_custom_ca(custom_ca: object) -> str | ssl.SSLContext | None:
     """The one ``custom_ca`` rule (CONTRACT.md §6): a CA-bundle file path, a CA directory, inline
     PEM text, PEM ``bytes`` (returned as ASCII text), or an ``ssl.SSLContext`` that keeps server
-    verification on (``verify_mode == CERT_REQUIRED`` and ``check_hostname``). ``None`` and
+    verification on (``verify_mode == CERT_REQUIRED`` and ``check_hostname``) and refuses TLS 1.2
+    and older (``minimum_version == TLSv1_3``, §6.3: the SDK never modifies it). ``None`` and
     ``""`` mean unset. Anything else is a ``ValueError`` that never echoes the value."""
     if custom_ca is None or custom_ca == "":
         return None
@@ -62,11 +64,13 @@ def validate_custom_ca(custom_ca: object) -> str | ssl.SSLContext | None:
         isinstance(custom_ca, ssl.SSLContext)
         and custom_ca.verify_mode == ssl.CERT_REQUIRED
         and custom_ca.check_hostname is True
+        and enforces_tls13(custom_ca)
     ):
         return custom_ca
     raise ValueError(
         "custom_ca must be a CA-bundle path or directory, inline PEM (str or bytes), or an "
-        "ssl.SSLContext with verify_mode=CERT_REQUIRED and check_hostname=True (CONTRACT.md §6)"
+        "ssl.SSLContext with verify_mode=CERT_REQUIRED, check_hostname=True and "
+        "minimum_version=TLSv1_3 (CONTRACT.md §6, §6.3)"
     )
 
 
@@ -75,11 +79,11 @@ def build_trust_context(custom_ca: str | ssl.SSLContext | None) -> ssl.SSLContex
     trusts the system store plus ``custom_ca`` — an inline PEM via ``cadata=``, a directory via
     ``capath=``, anything else as a CA-bundle path via ``cafile=`` (CONTRACT.md §6). A validated
     ``SSLContext`` is used as-is: it is the caller's, and is never modified (§6.2 rule 3).
-    A context built here offers ``X25519MLKEM768`` first where the runtime can (§6.2 rule 1).
-    Never weakens server verification."""
+    A context built here offers ``X25519MLKEM768`` first where the runtime can (§6.2 rule 1) and
+    never negotiates below TLS 1.3 (§6.3). Never weakens server verification."""
     if isinstance(custom_ca, ssl.SSLContext):
         return custom_ca
-    context = prefer_hybrid_group(ssl.create_default_context())
+    context = require_tls13(prefer_hybrid_group(ssl.create_default_context()))
     if custom_ca:
         if _looks_like_pem(custom_ca):
             context.load_verify_locations(cadata=custom_ca)
@@ -166,8 +170,8 @@ class _Session:
             custom_ca: The sole *server*-trust override (§6) — a PEM CA
                 bundle file path, a CA directory, inline PEM (``str`` or ``bytes``), an
                 ``ssl.SSLContext`` with
-                ``verify_mode=CERT_REQUIRED`` and ``check_hostname=True``
-                (not combinable with a client identity), or ``None`` for
+                ``verify_mode=CERT_REQUIRED``, ``check_hostname=True`` and
+                ``minimum_version=TLSv1_3`` (not combinable with a client identity), or ``None`` for
                 strict default verification. Never a boolean; anything
                 else is a ``ValueError``.
             client_cert: Optional PEM client-certificate chain (``str`` or
@@ -217,8 +221,9 @@ class _Session:
         # CONTRACT.md §6.2: without a custom CA the context is httpx's own default (certifi
         # roots, SSL_CERT_FILE / SSL_CERT_DIR honoured), built here rather than by httpx so that
         # the SDK owns it: one context for its four transports, the one §6.2's capability query
-        # inspects, and the one `prefer_hybrid_group` may configure. A caller's `ssl.SSLContext`
-        # is used untouched.
+        # inspects, and the one `prefer_hybrid_group` may configure; `require_tls13` gives every
+        # SDK-built context the §6.3 TLS 1.3 floor. A caller's `ssl.SSLContext` is used untouched
+        # (`validate_custom_ca` has checked it already carries that floor).
         self._verify: ssl.SSLContext
         if client_cert is not None and client_key is not None:
             if isinstance(trust, ssl.SSLContext):
@@ -235,7 +240,7 @@ class _Session:
             self._verify = (
                 build_trust_context(trust)
                 if trust
-                else prefer_hybrid_group(httpx.create_ssl_context())
+                else require_tls13(prefer_hybrid_group(httpx.create_ssl_context()))
             )
 
         # Whether this session presents a §6.1 client certificate, and so

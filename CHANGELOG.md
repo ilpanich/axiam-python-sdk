@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
   new operation.
+- **Contract 1.73 §6.3 — TLS 1.3 minimum (breaking).** Every TLS context the SDK builds sets
+  `minimum_version = TLSv1_3`, per context and never process-globally: REST (including §6.1 mTLS),
+  the JWKS/discovery fetch (now always an SDK-built context rather than `urllib`'s default) and the
+  AMQP reactor dialer. A TLS 1.2-only server, terminator or broker now fails the handshake. An
+  `ssl.SSLContext` passed as `custom_ca` must already carry the floor, or it is refused with
+  `ValueError`. `grpcio` exposes no minimum-version setting, so the gRPC transport is recorded in
+  the README as "floor enforced by the server" (§6.3 rule 4). `CONTRACT.md` re-vendored with §6.3
+  and §34.17 (contract 1.73).
 
 ### Security
 

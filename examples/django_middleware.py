@@ -47,6 +47,7 @@ import os
 from django.conf import settings
 from django.http import HttpRequest, JsonResponse
 from django.urls import path
+from django.views.decorators.http import require_GET, require_POST
 
 from axiam_sdk import AxiamClient
 from axiam_sdk.django.decorators import require_access, require_role
@@ -73,6 +74,7 @@ if not settings.configured:
     )
 
 
+@require_GET
 def protected_view(request: HttpRequest) -> JsonResponse:
     """A view guarded by AxiamAuthMiddleware — reaching this handler means
     the caller's token was verified locally and matched the configured
@@ -95,6 +97,7 @@ authz_client = AxiamClient(
 )
 
 
+@require_GET
 @require_access(authz_client, "documents:read", resource_param="doc_id")
 def get_document(request: HttpRequest, doc_id: str) -> JsonResponse:
     """A view guarded by require_access — reaching this handler means the
@@ -105,6 +108,7 @@ def get_document(request: HttpRequest, doc_id: str) -> JsonResponse:
     return JsonResponse({"message": f"user {user.user_id} may read document {doc_id}"})
 
 
+@require_POST  # state-changing: never reachable by a GET (or a cross-site link)
 @require_role("admin")
 def reset_cache_view(request: HttpRequest) -> JsonResponse:
     """A view guarded by require_role — reaching this handler means the

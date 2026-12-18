@@ -1,0 +1,2 @@
+# Input of scripts/lock-ci.sh; the locked set is ci/requirements-docs.txt.
+pdoc

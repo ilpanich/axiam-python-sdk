@@ -27,7 +27,7 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK (**1.4.0**) conforms to **contract 1.72**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK (**1.4.0**) conforms to **contract 1.73**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -62,6 +62,31 @@ behaviour, and this SDK's follow-up (F-59-03) implements the ones its review nam
 failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ciba_poll` is
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
+
+### Contract 1.73 — TLS 1.3 minimum (§6.3)
+
+This SDK conforms to **contract 1.73 §6.3** (§34.17 (a), (b), (d), and (c) for gRPC below). Every
+TLS context the SDK builds itself sets `minimum_version = ssl.TLSVersion.TLSv1_3`: the REST
+transport (`AxiamClient`, `AsyncAxiamClient`, with or without `custom_ca`, and the §6.1 mTLS
+context), the JWKS/discovery fetch behind `JwksVerifier` and the §12 helpers (now always an
+SDK-built context, never `urllib`'s default), and the AMQP reactor dialer (`aio_pika_dialer`). A
+server, load balancer or broker that offers only TLS 1.2 fails the handshake, surfaced as the
+transport's existing error (`NetworkError` on REST). The floor is set per context; nothing on the
+`ssl` module, `OPENSSL_CONF` or a default context changes. §6.2's hybrid-first group preference
+is unchanged.
+
+- **No opt-out.** No parameter lowers the floor. An `ssl.SSLContext` you pass as `custom_ca` is
+  never modified (§6.2 rule 3), so it must already carry `minimum_version = TLSv1_3`; one that
+  still allows TLS 1.2 is a `ValueError` at construction. **This is a breaking change** for a
+  caller passing `ssl.create_default_context()` unchanged: add
+  `context.minimum_version = ssl.TLSVersion.TLSv1_3`.
+- **gRPC — floor enforced by the server (rule 4).** `grpcio` exposes no minimum-version setting
+  to Python (its bundled BoringSSL's client floor is TLS 1.2 and only the C core can raise it), so
+  `AuthzGrpcClient`/`AsyncAuthzGrpcClient` cannot refuse a TLS 1.2 peer themselves. AXIAM's gRPC
+  listener refuses anything older than TLS 1.3; a TLS-terminating proxy in front of it must be
+  configured the same way.
+- **Caller-owned transports (rule 4).** A channel you open yourself for the §8 consumer or
+  requester, and a custom `ReactorTransport` (§22.11), carry whatever floor you give them.
 
 ### Contract 1.71 — ECDSA P-384 and P-521 keys (§34.15)
 
@@ -2487,12 +2512,14 @@ regeneration from `proto/axiam/v1/`.
 
 `httpx` clients are constructed with `verify=True` hardcoded; the only
 escape hatch is an explicit `custom_ca` parameter (a CA bundle file path, a CA
-directory, inline PEM as `str` or `bytes`, or an `ssl.SSLContext` with `verify_mode=CERT_REQUIRED` and
-`check_hostname=True`; any other value, such as an unverified context, is a
+directory, inline PEM as `str` or `bytes`, or an `ssl.SSLContext` with `verify_mode=CERT_REQUIRED`,
+`check_hostname=True` and `minimum_version=TLSv1_3`; any other value, such as an unverified context, is a
 `ValueError`; a context cannot be combined with `client_cert`) — there is no boolean bypass anywhere in this SDK,
 including the examples. CI enforces this with a dedicated grep gate.
 The JWKS fetch behind local token verification honours `custom_ca` too
 (`JwksVerifier(custom_ca=...)`; the Django middleware reads `AXIAM_CUSTOM_CA`).
+Every TLS connection the SDK builds requires **TLS 1.3** (§6.3); see
+[Contract 1.73](#contract-173--tls-13-minimum-63) for the details and the gRPC exception.
 
 ### mTLS / client certificates (§6.1)
 

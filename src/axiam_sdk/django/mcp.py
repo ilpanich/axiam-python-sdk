@@ -37,9 +37,12 @@ neither and nothing is cross-checked, exactly as passing no ``guard``/
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from typing import cast
 
 from django.http import HttpRequest, HttpResponse
 from django.urls import URLPattern, path
+from django.views.decorators.http import require_safe
 
 from axiam_sdk._mcp import ProtectedResourceMetadata
 from axiam_sdk.management._errors import FieldError, ValidationError
@@ -152,5 +155,8 @@ def serve_protected_resource_metadata(
         response["Access-Control-Allow-Origin"] = "*"
         return response
 
-    urlpatterns.append(path(metadata.metadata_path.lstrip("/"), _view))
+    # The one GET route (§28.3): HEAD rides along, anything else is a 405.
+    # Django ships no type information, so the decorated view is re-typed here.
+    view = cast("Callable[[HttpRequest], HttpResponse]", require_safe(_view))
+    urlpatterns.append(path(metadata.metadata_path.lstrip("/"), view))
     return metadata
