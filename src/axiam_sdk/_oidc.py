@@ -1915,6 +1915,33 @@ class _OidcMixin:
             return "retry"
         return "terminal"
 
+    def _device_poll_absorb(self, exc: BaseException, schedule: PollSchedule) -> bool:
+        """Apply the §14.2 reaction to one failed poll; ``True`` to keep polling.
+
+        ``False`` means the failure is terminal and the caller re-raises it. Pure
+        schedule bookkeeping, shared by the sync and async device-code loops.
+        """
+        outcome = self._device_poll_outcome(exc)
+        if outcome == "pending":
+            return True
+        if outcome == "retry":
+            # §16.1: a 5xx's Retry-After survives a declined in-poll retry; the next
+            # wait is at least that, and tick() ends the grant if it reaches the
+            # deadline (C164-48).
+            retry_after_ms = getattr(exc, "retry_after_ms", None)
+            if retry_after_ms is not None:
+                schedule.rate_limited(retry_after_ms / 1000.0)
+            return True
+        if outcome == "slow_down":
+            schedule.slow_down()
+            return True
+        if outcome == "rate_limited":
+            # §14.2 rule 9: waited out as one interval, interval unchanged.
+            retry_after_ms = getattr(exc, "retry_after_ms", None)
+            schedule.rate_limited(retry_after_ms / 1000.0 if retry_after_ms is not None else None)
+            return True
+        return False
+
     def _handle_device_poll_response(
         self, response: httpx.Response, configuration: OidcConfiguration
     ) -> OidcTokenSet:

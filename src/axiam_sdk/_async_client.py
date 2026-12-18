@@ -972,26 +972,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
                     deadline=schedule.remaining,
                 )
             except Exception as exc:  # noqa: BLE001 - classified by §14.2
-                outcome = self._device_poll_outcome(exc)
-                if outcome == "pending":
-                    continue
-                if outcome == "retry":
-                    # §16.1: a 5xx's Retry-After survives a declined in-poll retry; the next
-                    # wait is at least that, and tick() ends the grant if it reaches the
-                    # deadline (C164-48).
-                    retry_after_ms = getattr(exc, "retry_after_ms", None)
-                    if retry_after_ms is not None:
-                        schedule.rate_limited(retry_after_ms / 1000.0)
-                    continue
-                if outcome == "slow_down":
-                    schedule.slow_down()
-                    continue
-                if outcome == "rate_limited":
-                    # §14.2 rule 9: waited out as one interval, interval unchanged.
-                    retry_after_ms = getattr(exc, "retry_after_ms", None)
-                    schedule.rate_limited(
-                        retry_after_ms / 1000.0 if retry_after_ms is not None else None
-                    )
+                if self._device_poll_absorb(exc, schedule):
                     continue
                 raise
 
