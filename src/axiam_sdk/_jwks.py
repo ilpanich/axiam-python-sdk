@@ -222,6 +222,34 @@ class _Watch:
                 pass
 
 
+def _reporting_connection(base: Any, watch: _Watch) -> Any:
+    """Subclass ``base`` (an ``http.client`` connection class), reporting sockets to ``watch``."""
+
+    class Connection(base):  # type: ignore[misc]
+        """A connection that reports its socket to the watch."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            """Also report the raw socket as soon as it exists (before a proxy tunnel or the
+            TLS handshake, which the deadline must cover too)."""
+            super().__init__(*args, **kwargs)
+            create: Any = self._create_connection  # type: ignore[has-type]
+
+            def reporting(*a: Any, **k: Any) -> Any:
+                """Create the connection, reporting the new socket."""
+                sock = create(*a, **k)
+                watch.attach(sock)
+                return sock
+
+            self._create_connection = reporting
+
+        def connect(self) -> None:
+            """Connect, then report the (possibly TLS-wrapped) socket."""
+            super().connect()
+            watch.attach(self.sock)
+
+    return Connection
+
+
 class _WatchedHTTPHandler(urllib.request.HTTPHandler):
     """``http:`` handler whose connections report their socket to a :class:`_Watch`."""
 
@@ -232,31 +260,7 @@ class _WatchedHTTPHandler(urllib.request.HTTPHandler):
 
     def http_open(self, req: Any) -> Any:
         """Open ``req`` over a connection that reports its socket."""
-        watch = self._watch
-
-        class Connection(http.client.HTTPConnection):
-            """An ``HTTPConnection`` that reports its socket to the watch."""
-
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                """Also report the raw socket as soon as it exists (before a proxy tunnel or the
-                TLS handshake, which the deadline must cover too)."""
-                super().__init__(*args, **kwargs)
-                create: Any = self._create_connection  # type: ignore[has-type]
-
-                def reporting(*a: Any, **k: Any) -> Any:
-                    """Create the connection, reporting the new socket."""
-                    sock = create(*a, **k)
-                    watch.attach(sock)
-                    return sock
-
-                self._create_connection = reporting
-
-            def connect(self) -> None:
-                """Connect, then report the (possibly TLS-wrapped) socket."""
-                super().connect()
-                watch.attach(self.sock)
-
-        return self.do_open(Connection, req)
+        return self.do_open(_reporting_connection(http.client.HTTPConnection, self._watch), req)
 
 
 class _WatchedHTTPSHandler(urllib.request.HTTPSHandler):
@@ -270,31 +274,9 @@ class _WatchedHTTPSHandler(urllib.request.HTTPSHandler):
 
     def https_open(self, req: Any) -> Any:
         """Open ``req`` over a TLS connection that reports its socket."""
-        watch = self._watch
-
-        class Connection(http.client.HTTPSConnection):
-            """An ``HTTPSConnection`` that reports its socket to the watch."""
-
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                """Also report the raw socket as soon as it exists (before a proxy tunnel or the
-                TLS handshake, which the deadline must cover too)."""
-                super().__init__(*args, **kwargs)
-                create: Any = self._create_connection  # type: ignore[has-type]
-
-                def reporting(*a: Any, **k: Any) -> Any:
-                    """Create the connection, reporting the new socket."""
-                    sock = create(*a, **k)
-                    watch.attach(sock)
-                    return sock
-
-                self._create_connection = reporting
-
-            def connect(self) -> None:
-                """Connect, then report the (possibly TLS-wrapped) socket."""
-                super().connect()
-                watch.attach(self.sock)
-
-        return self.do_open(Connection, req, context=self._ctx)
+        return self.do_open(
+            _reporting_connection(http.client.HTTPSConnection, self._watch), req, context=self._ctx
+        )
 
 
 class _JwksFetcher(PyJWKClient):
