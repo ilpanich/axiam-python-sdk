@@ -125,6 +125,20 @@ class _AccountMixin:
             body["opaque"] = opaque
         return body
 
+    @staticmethod
+    def _mfa_confirm_body(
+        totp_code: str, current_password: SecretStr | str | None
+    ) -> dict[str, Any]:
+        """Build the ``POST /api/v1/auth/mfa/confirm`` body (§25.1, §5.2 rule 4).
+
+        ``current_password`` is omitted from the JSON when not given, never sent
+        as ``null``.
+        """
+        body: dict[str, Any] = {"totp_code": totp_code}
+        if current_password is not None:
+            body["current_password"] = _expose(current_password)
+        return body
+
     def _mfa_enrollment(self, response: Any, operation: str) -> MfaEnrollment:
         """Parse an ``MfaEnrollResponse``."""
         from axiam_sdk._errors import error_from_http_status

@@ -255,7 +255,8 @@ def test_a_subject_side_assignment_reads_absent_as_inheriting() -> None:
                 "name": "r",
                 "tenant_id": TENANT_ID,
                 "updated_at": "2026-09-24T00:00:00Z",
-            }
+            },
+            "source": "direct",
         }
         if extra:
             row.update(extra)

@@ -7,7 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Contract 1.74 — security audit 2026-12-16 remediation (§34.18, §38).** `CONTRACT.md`,
+  `openapi.json` and `management-registry.json` re-vendored (206 operations in 29 namespaces).
+  New `users` operations: `list_lock_reports`, `get_lock_report`, `resolve_lock_report` and
+  `invite_provider_link`, with their models. New client operations on `AxiamClient` and
+  `AsyncAxiamClient`: `list_my_provider_links`, `start_provider_link`, `complete_provider_link`
+  and `unlink_provider` (§38 browser link; the native ID-token link is a MAY and is not provided),
+  with `MyProviderLinks`, `LinkedProvider`, `LinkableProvider`, `ProviderLinkStart` and
+  `FederationLinkResult`. Optional `current_password` (secret, sent only when given) on
+  `mfa_confirm`, `webauthn_register_finish`, `users.delete_mfa_method` and `users.reset_mfa`;
+  `UpdateUserRequest.current_password` and `OidcAuthorizeRequest.current_password` are now
+  `SecretStr`. A request carrying `current_password` is not re-sent by the §9 guard after a `401`.
+
 ### Changed
+
+- **Source-breaking (contract 1.74 §27.16 (a)):** `users.list_roles` returns `UserRoleAssignment`
+  (adds the required `source` and optional `group_id`/`group_name`; keeps every field of
+  `RoleAssignment`, including `inherits`) instead of `RoleAssignment`.
+- Contract 1.74 §27.16 (f): `OidcAuthorizeResponse` gains the required `state` and
+  `OidcCallbackResponse` the required `external_account`; a response from an older server that
+  lacks them fails to decode.
 
 - Contract 1.72: re-vendored `CONTRACT.md`. §12.8 now binds the Go SDK's login glue; no new rule, no
   new operation.
