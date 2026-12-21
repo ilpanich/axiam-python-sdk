@@ -323,13 +323,20 @@ class _WebauthnMixin:
         state_token: SecretStr | str,
         credential_name: str,
         response: dict[str, Any] | str,
+        current_password: SecretStr | str | None = None,
     ) -> dict[str, Any]:
-        """Build the ``register/finish`` body — response carried verbatim."""
-        return {
+        """Build the ``register/finish`` body — response carried verbatim.
+
+        ``current_password`` (§5.2 rule 4) is omitted when not given.
+        """
+        body: dict[str, Any] = {
             "state_token": _expose(state_token),
             "credential_name": credential_name,
             "response": coerce_authenticator_response(response, "webauthn_register_finish"),
         }
+        if current_password is not None:
+            body["current_password"] = _expose(current_password)
+        return body
 
     @staticmethod
     def _webauthn_finish_body(

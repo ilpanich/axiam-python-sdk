@@ -1,7 +1,7 @@
 """The one request path every §27 management operation goes through.
 
 §27.8 is explicit that the generated layer MUST sit on the SDK's existing
-request path and MUST NOT build its own. That is what this module is: 202
+request path and MUST NOT build its own. That is what this module is: 206
 generated operations all funnel into :func:`send_management` (or its async
 twin), so they inherit §3 (CSRF), §4 (the cookie jar), §5 (``X-Tenant-ID``),
 §6 (TLS), §9 (the single-flight refresh guard), §16 (retry) and §19 (telemetry)
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
+from pydantic import SecretStr
 
 from axiam_sdk._errors import AuthError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
@@ -64,6 +65,30 @@ class ManagementCall:
     def params(self) -> dict[str, str]:
         """The query parameters actually sent, with the unset ones dropped."""
         return {k: v for k, v in self.query.items() if v is not None}
+
+
+def step_up_body(current_password: SecretStr | str | None) -> dict[str, str] | None:
+    """The nullable ``StepUpRequest`` body of §5.2 rule 4 / §27.16 (d).
+
+    ``None`` -- no body at all, so no ``Content-Type`` either -- when no
+    password is given: the server then applies its own rule for the caller. The
+    secret is unwrapped here, at the point it is handed to the transport.
+    """
+    if current_password is None:
+        return None
+    if isinstance(current_password, SecretStr):
+        return {"current_password": current_password.get_secret_value()}
+    return {"current_password": current_password}
+
+
+def _carries_current_password(call: ManagementCall) -> bool:
+    """Whether the call's body carries a ``current_password`` (§5.2 rule 4).
+
+    Such a request is not re-sent by the §9 guard after a ``401``: the ``401``
+    may be the server refusing the password, which counts toward the account's
+    lockout, and sending it a second time would double that count.
+    """
+    return isinstance(call.body, dict) and "current_password" in call.body
 
 
 def _require_session(client: Any, call: ManagementCall) -> None:
@@ -121,6 +146,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             if (
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
+                and not _carries_current_password(call)
             ):
                 response = client._retry_after_refresh_sync(request)
             span.status = response.status_code
@@ -158,6 +184,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             if (
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
+                and not _carries_current_password(call)
             ):
                 response = await client._retry_after_refresh_async(request)
             span.status = response.status_code

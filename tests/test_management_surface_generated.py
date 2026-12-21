@@ -815,7 +815,8 @@ def test_users_list_roles() -> None:
                         "name": "example",
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "updated_at": "2026-08-26T00:00:00Z",
-                    }
+                    },
+                    "source": "direct",
                 }
             ],
         )
@@ -841,7 +842,8 @@ async def test_users_list_roles_async() -> None:
                         "name": "example",
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "updated_at": "2026-08-26T00:00:00Z",
-                    }
+                    },
+                    "source": "direct",
                 }
             ],
         )
@@ -895,6 +897,242 @@ async def test_users_list_sessions_async() -> None:
             ],
         )
         await client.users.list_sessions(EXAMPLE_ID)
+
+
+def test_users_list_lock_reports() -> None:
+    """``users.list_lock_reports`` -- GET /api/v1/account-lock-reports."""
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/account-lock-reports",
+            200,
+            {
+                "items": [
+                    {
+                        "change_id": "11111111-1111-4111-8111-111111111111",
+                        "changed_at": "2026-08-26T00:00:00Z",
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "lock_incomplete": True,
+                        "new_email": "example",
+                        "old_email": "example",
+                        "previous_address_restored": True,
+                        "reported_at": "2026-08-26T00:00:00Z",
+                        "status": "open",
+                        "tenant_id": "11111111-1111-4111-8111-111111111111",
+                        "user_id": "11111111-1111-4111-8111-111111111111",
+                    }
+                ],
+                "total": 1,
+                "offset": 0,
+                "limit": 50,
+            },
+        )
+        client.users.list_lock_reports(None, PageRequest(limit=50))
+        client.users.list_lock_reports_all(None, PageRequest(limit=50))
+
+
+@pytest.mark.asyncio
+async def test_users_list_lock_reports_async() -> None:
+    """``users.list_lock_reports`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/account-lock-reports",
+            200,
+            {
+                "items": [
+                    {
+                        "change_id": "11111111-1111-4111-8111-111111111111",
+                        "changed_at": "2026-08-26T00:00:00Z",
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "lock_incomplete": True,
+                        "new_email": "example",
+                        "old_email": "example",
+                        "previous_address_restored": True,
+                        "reported_at": "2026-08-26T00:00:00Z",
+                        "status": "open",
+                        "tenant_id": "11111111-1111-4111-8111-111111111111",
+                        "user_id": "11111111-1111-4111-8111-111111111111",
+                    }
+                ],
+                "total": 1,
+                "offset": 0,
+                "limit": 50,
+            },
+        )
+        await client.users.list_lock_reports(None, PageRequest(limit=50))
+        await client.users.list_lock_reports_all(None, PageRequest(limit=50))
+
+
+def test_users_get_lock_report() -> None:
+    """``users.get_lock_report`` -- GET
+    /api/v1/account-lock-reports/{report_id}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/account-lock-reports/{EXAMPLE_ID}",
+            200,
+            {
+                "change_id": "11111111-1111-4111-8111-111111111111",
+                "changed_at": "2026-08-26T00:00:00Z",
+                "id": "11111111-1111-4111-8111-111111111111",
+                "lock_incomplete": True,
+                "new_email": "example",
+                "old_email": "example",
+                "previous_address_restored": True,
+                "reported_at": "2026-08-26T00:00:00Z",
+                "status": "open",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "user_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        client.users.get_lock_report(EXAMPLE_ID)
+
+
+@pytest.mark.asyncio
+async def test_users_get_lock_report_async() -> None:
+    """``users.get_lock_report`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/account-lock-reports/{EXAMPLE_ID}",
+            200,
+            {
+                "change_id": "11111111-1111-4111-8111-111111111111",
+                "changed_at": "2026-08-26T00:00:00Z",
+                "id": "11111111-1111-4111-8111-111111111111",
+                "lock_incomplete": True,
+                "new_email": "example",
+                "old_email": "example",
+                "previous_address_restored": True,
+                "reported_at": "2026-08-26T00:00:00Z",
+                "status": "open",
+                "tenant_id": "11111111-1111-4111-8111-111111111111",
+                "user_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        await client.users.get_lock_report(EXAMPLE_ID)
+
+
+def test_users_resolve_lock_report() -> None:
+    """``users.resolve_lock_report`` -- POST
+    /api/v1/account-lock-reports/{report_id}/unlock.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "POST",
+            f"/api/v1/account-lock-reports/{EXAMPLE_ID}/unlock",
+            200,
+            {
+                "account_status": "Active",
+                "password_reset_sent": True,
+                "report": {
+                    "change_id": "11111111-1111-4111-8111-111111111111",
+                    "changed_at": "2026-08-26T00:00:00Z",
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "lock_incomplete": True,
+                    "new_email": "example",
+                    "old_email": "example",
+                    "previous_address_restored": True,
+                    "reported_at": "2026-08-26T00:00:00Z",
+                    "status": "open",
+                    "tenant_id": "11111111-1111-4111-8111-111111111111",
+                    "user_id": "11111111-1111-4111-8111-111111111111",
+                },
+            },
+        )
+        client.users.resolve_lock_report(
+            EXAMPLE_ID, models.UnlockRequest(outcome="restore_previous")
+        )
+
+
+@pytest.mark.asyncio
+async def test_users_resolve_lock_report_async() -> None:
+    """``users.resolve_lock_report`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "POST",
+            f"/api/v1/account-lock-reports/{EXAMPLE_ID}/unlock",
+            200,
+            {
+                "account_status": "Active",
+                "password_reset_sent": True,
+                "report": {
+                    "change_id": "11111111-1111-4111-8111-111111111111",
+                    "changed_at": "2026-08-26T00:00:00Z",
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "lock_incomplete": True,
+                    "new_email": "example",
+                    "old_email": "example",
+                    "previous_address_restored": True,
+                    "reported_at": "2026-08-26T00:00:00Z",
+                    "status": "open",
+                    "tenant_id": "11111111-1111-4111-8111-111111111111",
+                    "user_id": "11111111-1111-4111-8111-111111111111",
+                },
+            },
+        )
+        await client.users.resolve_lock_report(
+            EXAMPLE_ID, models.UnlockRequest(outcome="restore_previous")
+        )
+
+
+def test_users_invite_provider_link() -> None:
+    """``users.invite_provider_link`` -- POST
+    /api/v1/users/{user_id}/federation-link-invitations.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "POST",
+            f"/api/v1/users/{EXAMPLE_ID}/federation-link-invitations",
+            201,
+            {
+                "expires_at": "2026-08-26T00:00:00Z",
+                "federation_config_id": "11111111-1111-4111-8111-111111111111",
+                "id": "11111111-1111-4111-8111-111111111111",
+                "mail_sent": True,
+                "user_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        client.users.invite_provider_link(
+            EXAMPLE_ID,
+            models.CreateFederationLinkInvitationRequest(
+                federation_config_id="11111111-1111-4111-8111-111111111111"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_users_invite_provider_link_async() -> None:
+    """``users.invite_provider_link`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "POST",
+            f"/api/v1/users/{EXAMPLE_ID}/federation-link-invitations",
+            201,
+            {
+                "expires_at": "2026-08-26T00:00:00Z",
+                "federation_config_id": "11111111-1111-4111-8111-111111111111",
+                "id": "11111111-1111-4111-8111-111111111111",
+                "mail_sent": True,
+                "user_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        await client.users.invite_provider_link(
+            EXAMPLE_ID,
+            models.CreateFederationLinkInvitationRequest(
+                federation_config_id="11111111-1111-4111-8111-111111111111"
+            ),
+        )
 
 
 def test_groups_list() -> None:
@@ -5211,13 +5449,18 @@ async def test_federation_delete_link_async() -> None:
 def test_federation_oidc_authorize() -> None:
     """``federation.oidc_authorize`` -- POST /api/v1/federation/oidc/authorize."""
     with with_client() as (router, client):
-        mount_json(router, "POST", "/api/v1/federation/oidc/authorize", 200, {"url": "example"})
+        mount_json(
+            router,
+            "POST",
+            "/api/v1/federation/oidc/authorize",
+            200,
+            {"state": "example", "url": "example"},
+        )
         client.federation.oidc_authorize(
             models.OidcAuthorizeRequest(
                 config_id="11111111-1111-4111-8111-111111111111",
                 nonce="example",
                 redirect_uri="example",
-                state="example",
             )
         )
 
@@ -5226,13 +5469,18 @@ def test_federation_oidc_authorize() -> None:
 async def test_federation_oidc_authorize_async() -> None:
     """``federation.oidc_authorize`` through the async handle."""
     async with with_async_client() as (router, client):
-        mount_json(router, "POST", "/api/v1/federation/oidc/authorize", 200, {"url": "example"})
+        mount_json(
+            router,
+            "POST",
+            "/api/v1/federation/oidc/authorize",
+            200,
+            {"state": "example", "url": "example"},
+        )
         await client.federation.oidc_authorize(
             models.OidcAuthorizeRequest(
                 config_id="11111111-1111-4111-8111-111111111111",
                 nonce="example",
                 redirect_uri="example",
-                state="example",
             )
         )
 
@@ -5246,6 +5494,7 @@ def test_federation_oidc_callback() -> None:
             "/api/v1/federation/oidc/callback",
             200,
             {
+                "external_account": "example",
                 "federation_link_id": "11111111-1111-4111-8111-111111111111",
                 "newly_provisioned": True,
                 "user_id": "11111111-1111-4111-8111-111111111111",
@@ -5272,6 +5521,7 @@ async def test_federation_oidc_callback_async() -> None:
             "/api/v1/federation/oidc/callback",
             200,
             {
+                "external_account": "example",
                 "federation_link_id": "11111111-1111-4111-8111-111111111111",
                 "newly_provisioned": True,
                 "user_id": "11111111-1111-4111-8111-111111111111",
@@ -9527,11 +9777,15 @@ EXERCISED = [
     "users.delete",
     "users.delete_mfa_method",
     "users.get",
+    "users.get_lock_report",
+    "users.invite_provider_link",
     "users.list",
+    "users.list_lock_reports",
     "users.list_mfa_methods",
     "users.list_roles",
     "users.list_sessions",
     "users.reset_mfa",
+    "users.resolve_lock_report",
     "users.unlock",
     "users.update",
     "webauthn_policy.compliance_report",
@@ -9547,10 +9801,10 @@ EXERCISED = [
 
 
 def test_generated_surface_covers_the_registry() -> None:
-    """§27.9: a partial regeneration must fail here, not ship 195 of 202.
+    """§27.9: a partial regeneration must fail here, not ship 195 of 206.
 
     Asserting the whole set rather than the count catches a regeneration
     that dropped one operation and gained another.
     """
     assert EXERCISED == expected_surface()
-    assert len(EXERCISED) == 202
+    assert len(EXERCISED) == 206

@@ -36,6 +36,13 @@ from axiam_sdk._ciba import (
 )
 from axiam_sdk._client import AxiamClient
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError, OAuthProtocolError
+from axiam_sdk._federation_links import (
+    FederationLinkResult,
+    LinkableProvider,
+    LinkedProvider,
+    MyProviderLinks,
+    ProviderLinkStart,
+)
 from axiam_sdk._mcp import (
     ProtectedResourceMetadata,
     ProtectedResourceMetadataDocument,
@@ -202,7 +209,12 @@ __all__ = [
     "webauthn_error_message",
     "webauthn_request_json",
     # §25 account lifecycle and MFA enrolment.
+    "FederationLinkResult",
+    "LinkableProvider",
+    "LinkedProvider",
     "MfaEnrollment",
+    "MyProviderLinks",
+    "ProviderLinkStart",
     "PasswordResetContext",
     # §26 pushed authorization requests (RFC 9126).
     "PushedAuthorizationRequest",

@@ -27,6 +27,7 @@ from axiam_sdk.management._request import (
     ManagementCall,
     send_management,
     send_management_async,
+    step_up_body,
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
@@ -34,6 +35,8 @@ from axiam_sdk.management._scope import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from pydantic import SecretStr
+
     from axiam_sdk._async_client import AsyncAxiamClient
     from axiam_sdk._client import AxiamClient, _AxiamClientBase
 
@@ -159,6 +162,7 @@ def _call_delete_mfa_method(
     scope: NamespaceScope,
     user_id: str,
     method_id: str,
+    current_password: SecretStr | str | None = None,
 ) -> ManagementCall:
     """Build the ``users.delete_mfa_method`` call.
 
@@ -172,6 +176,7 @@ def _call_delete_mfa_method(
         method="DELETE",
         path_template="/api/v1/users/{user_id}/mfa-methods/{method_id}",
         path=f"/api/v1/users/{user_id}/mfa-methods/{method_id}",
+        body=step_up_body(current_password),
     )
 
 
@@ -179,6 +184,7 @@ def _call_reset_mfa(
     client: _AxiamClientBase,
     scope: NamespaceScope,
     user_id: str,
+    current_password: SecretStr | str | None = None,
 ) -> ManagementCall:
     """Build the ``users.reset_mfa`` call.
 
@@ -191,6 +197,7 @@ def _call_reset_mfa(
         method="POST",
         path_template="/api/v1/users/{user_id}/reset-mfa",
         path=f"/api/v1/users/{user_id}/reset-mfa",
+        body=step_up_body(current_password),
     )
 
 
@@ -248,6 +255,87 @@ def _call_list_sessions(
         method="GET",
         path_template="/api/v1/users/{user_id}/sessions",
         path=f"/api/v1/users/{user_id}/sessions",
+    )
+
+
+def _call_list_lock_reports(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    status: str | None = None,
+    page: PageRequest | None = None,
+) -> ManagementCall:
+    """Build the ``users.list_lock_reports`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    return ManagementCall(
+        operation="users.list_lock_reports",
+        method="GET",
+        path_template="/api/v1/account-lock-reports",
+        path="/api/v1/account-lock-reports",
+        query={**page_query(page), "status": status},
+    )
+
+
+def _call_get_lock_report(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    report_id: str,
+) -> ManagementCall:
+    """Build the ``users.get_lock_report`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    report_id = require_uuid(report_id, "report_id", "users.get_lock_report")
+    return ManagementCall(
+        operation="users.get_lock_report",
+        method="GET",
+        path_template="/api/v1/account-lock-reports/{report_id}",
+        path=f"/api/v1/account-lock-reports/{report_id}",
+    )
+
+
+def _call_resolve_lock_report(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    report_id: str,
+    body: models.UnlockRequest,
+) -> ManagementCall:
+    """Build the ``users.resolve_lock_report`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    report_id = require_uuid(report_id, "report_id", "users.resolve_lock_report")
+    return ManagementCall(
+        operation="users.resolve_lock_report",
+        method="POST",
+        path_template="/api/v1/account-lock-reports/{report_id}/unlock",
+        path=f"/api/v1/account-lock-reports/{report_id}/unlock",
+        body=body.to_wire(),
+    )
+
+
+def _call_invite_provider_link(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    user_id: str,
+    body: models.CreateFederationLinkInvitationRequest,
+) -> ManagementCall:
+    """Build the ``users.invite_provider_link`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    user_id = require_uuid(user_id, "user_id", "users.invite_provider_link")
+    return ManagementCall(
+        operation="users.invite_provider_link",
+        method="POST",
+        path_template="/api/v1/users/{user_id}/federation-link-invitations",
+        path=f"/api/v1/users/{user_id}/federation-link-invitations",
+        body=body.to_wire(),
     )
 
 
@@ -334,7 +422,12 @@ class UsersApi:
         )
         return [models.MfaMethodResponse.model_validate(item) for item in raw or []]
 
-    def delete_mfa_method(self, user_id: str, method_id: str) -> None:
+    def delete_mfa_method(
+        self,
+        user_id: str,
+        method_id: str,
+        current_password: SecretStr | str | None = None,
+    ) -> None:
         """``DELETE /api/v1/users/{user_id}/mfa-methods/{method_id}``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
@@ -342,10 +435,12 @@ class UsersApi:
         """
         send_management(
             self._client,
-            _call_delete_mfa_method(self._client, self._scope, user_id, method_id),
+            _call_delete_mfa_method(
+                self._client, self._scope, user_id, method_id, current_password
+            ),
         )
 
-    def reset_mfa(self, user_id: str) -> None:
+    def reset_mfa(self, user_id: str, current_password: SecretStr | str | None = None) -> None:
         """``POST /api/v1/users/{user_id}/reset-mfa``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
@@ -353,7 +448,7 @@ class UsersApi:
         """
         send_management(
             self._client,
-            _call_reset_mfa(self._client, self._scope, user_id),
+            _call_reset_mfa(self._client, self._scope, user_id, current_password),
         )
 
     def unlock(self, user_id: str) -> models.UserResponse:
@@ -368,13 +463,13 @@ class UsersApi:
         )
         return models.UserResponse.model_validate(raw)
 
-    def list_roles(self, user_id: str) -> builtins.list[models.RoleAssignment]:
+    def list_roles(self, user_id: str) -> builtins.list[models.UserRoleAssignment]:
         """``GET /api/v1/users/{user_id}/roles``"""
         raw = send_management(
             self._client,
             _call_list_roles(self._client, self._scope, user_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return [models.UserRoleAssignment.model_validate(item) for item in raw or []]
 
     def list_sessions(self, user_id: str) -> builtins.list[models.SessionResponse]:
         """``GET /api/v1/users/{user_id}/sessions``"""
@@ -383,6 +478,72 @@ class UsersApi:
             _call_list_sessions(self._client, self._scope, user_id),
         )
         return [models.SessionResponse.model_validate(item) for item in raw or []]
+
+    def list_lock_reports(
+        self,
+        status: str | None = None,
+        page: PageRequest | None = None,
+    ) -> Page[models.AccountLockReport]:
+        """``GET /api/v1/account-lock-reports``"""
+        raw = send_management(
+            self._client,
+            _call_list_lock_reports(self._client, self._scope, status, page),
+        )
+        return page_of(raw, models.AccountLockReport)
+
+    def list_lock_reports_all(
+        self,
+        status: str | None = None,
+        start: PageRequest | None = None,
+    ) -> builtins.list[models.AccountLockReport]:
+        """Walk ``users.list_lock_reports`` to exhaustion, concatenating every
+        page.
+
+        The auto-paging form §27.4 rule 4 requires. It stops on an empty
+        page even if ``total`` disagrees, so a misreporting server costs one
+        wasted request rather than an unbounded loop.
+        """
+        return collect_pages(start, lambda p: self.list_lock_reports(status, p))
+
+    def get_lock_report(self, report_id: str) -> models.AccountLockReport:
+        """``GET /api/v1/account-lock-reports/{report_id}``"""
+        raw = send_management(
+            self._client,
+            _call_get_lock_report(self._client, self._scope, report_id),
+        )
+        return models.AccountLockReport.model_validate(raw)
+
+    def resolve_lock_report(
+        self,
+        report_id: str,
+        body: models.UnlockRequest,
+    ) -> models.UnlockResponse:
+        """``POST /api/v1/account-lock-reports/{report_id}/unlock``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        raw = send_management(
+            self._client,
+            _call_resolve_lock_report(self._client, self._scope, report_id, body),
+        )
+        return models.UnlockResponse.model_validate(raw)
+
+    def invite_provider_link(
+        self,
+        user_id: str,
+        body: models.CreateFederationLinkInvitationRequest,
+    ) -> models.FederationLinkInvitationResponse:
+        """``POST /api/v1/users/{user_id}/federation-link-invitations``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        raw = send_management(
+            self._client,
+            _call_invite_provider_link(self._client, self._scope, user_id, body),
+        )
+        return models.FederationLinkInvitationResponse.model_validate(raw)
 
 
 class AsyncUsersApi:
@@ -471,7 +632,12 @@ class AsyncUsersApi:
         )
         return [models.MfaMethodResponse.model_validate(item) for item in raw or []]
 
-    async def delete_mfa_method(self, user_id: str, method_id: str) -> None:
+    async def delete_mfa_method(
+        self,
+        user_id: str,
+        method_id: str,
+        current_password: SecretStr | str | None = None,
+    ) -> None:
         """``DELETE /api/v1/users/{user_id}/mfa-methods/{method_id}``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
@@ -479,10 +645,16 @@ class AsyncUsersApi:
         """
         await send_management_async(
             self._client,
-            _call_delete_mfa_method(self._client, self._scope, user_id, method_id),
+            _call_delete_mfa_method(
+                self._client, self._scope, user_id, method_id, current_password
+            ),
         )
 
-    async def reset_mfa(self, user_id: str) -> None:
+    async def reset_mfa(
+        self,
+        user_id: str,
+        current_password: SecretStr | str | None = None,
+    ) -> None:
         """``POST /api/v1/users/{user_id}/reset-mfa``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
@@ -490,7 +662,7 @@ class AsyncUsersApi:
         """
         await send_management_async(
             self._client,
-            _call_reset_mfa(self._client, self._scope, user_id),
+            _call_reset_mfa(self._client, self._scope, user_id, current_password),
         )
 
     async def unlock(self, user_id: str) -> models.UserResponse:
@@ -505,13 +677,13 @@ class AsyncUsersApi:
         )
         return models.UserResponse.model_validate(raw)
 
-    async def list_roles(self, user_id: str) -> builtins.list[models.RoleAssignment]:
+    async def list_roles(self, user_id: str) -> builtins.list[models.UserRoleAssignment]:
         """``GET /api/v1/users/{user_id}/roles``"""
         raw = await send_management_async(
             self._client,
             _call_list_roles(self._client, self._scope, user_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return [models.UserRoleAssignment.model_validate(item) for item in raw or []]
 
     async def list_sessions(self, user_id: str) -> builtins.list[models.SessionResponse]:
         """``GET /api/v1/users/{user_id}/sessions``"""
@@ -520,3 +692,69 @@ class AsyncUsersApi:
             _call_list_sessions(self._client, self._scope, user_id),
         )
         return [models.SessionResponse.model_validate(item) for item in raw or []]
+
+    async def list_lock_reports(
+        self,
+        status: str | None = None,
+        page: PageRequest | None = None,
+    ) -> Page[models.AccountLockReport]:
+        """``GET /api/v1/account-lock-reports``"""
+        raw = await send_management_async(
+            self._client,
+            _call_list_lock_reports(self._client, self._scope, status, page),
+        )
+        return page_of(raw, models.AccountLockReport)
+
+    async def list_lock_reports_all(
+        self,
+        status: str | None = None,
+        start: PageRequest | None = None,
+    ) -> builtins.list[models.AccountLockReport]:
+        """Walk ``users.list_lock_reports`` to exhaustion, concatenating every
+        page.
+
+        The auto-paging form §27.4 rule 4 requires. It stops on an empty
+        page even if ``total`` disagrees, so a misreporting server costs one
+        wasted request rather than an unbounded loop.
+        """
+        return await collect_pages_async(start, lambda p: self.list_lock_reports(status, p))
+
+    async def get_lock_report(self, report_id: str) -> models.AccountLockReport:
+        """``GET /api/v1/account-lock-reports/{report_id}``"""
+        raw = await send_management_async(
+            self._client,
+            _call_get_lock_report(self._client, self._scope, report_id),
+        )
+        return models.AccountLockReport.model_validate(raw)
+
+    async def resolve_lock_report(
+        self,
+        report_id: str,
+        body: models.UnlockRequest,
+    ) -> models.UnlockResponse:
+        """``POST /api/v1/account-lock-reports/{report_id}/unlock``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        raw = await send_management_async(
+            self._client,
+            _call_resolve_lock_report(self._client, self._scope, report_id, body),
+        )
+        return models.UnlockResponse.model_validate(raw)
+
+    async def invite_provider_link(
+        self,
+        user_id: str,
+        body: models.CreateFederationLinkInvitationRequest,
+    ) -> models.FederationLinkInvitationResponse:
+        """``POST /api/v1/users/{user_id}/federation-link-invitations``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        raw = await send_management_async(
+            self._client,
+            _call_invite_provider_link(self._client, self._scope, user_id, body),
+        )
+        return models.FederationLinkInvitationResponse.model_validate(raw)

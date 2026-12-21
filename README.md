@@ -27,7 +27,7 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK (**1.4.0**) conforms to **contract 1.73**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK (**1.4.0**) conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -62,6 +62,39 @@ behaviour, and this SDK's follow-up (F-59-03) implements the ones its review nam
 failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ciba_poll` is
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
+
+### Contract 1.74 — security audit 2026-12-16 remediation (§34.18, §38)
+
+This SDK conforms to **contract 1.74** (§34.18 (a), (b), (d), (e), and the §38 rows below).
+`CONTRACT.md`, `openapi.json` and `management-registry.json` are re-vendored (206 operations,
+digest `sha256:95142398…a785`; `proto/` is unchanged) and the §27 layer is regenerated.
+
+- **Own-account step-up (§5.2 rule 4, §27.16 (b), (d)).** `UpdateUserRequest.current_password` is a
+  `SecretStr`; `users.delete_mfa_method(user_id, method_id, current_password=None)` and
+  `users.reset_mfa(user_id, current_password=None)` take it as an optional argument and send
+  `{"current_password": ...}` only when it is given (no body, no `Content-Type` otherwise);
+  `mfa_confirm(..., current_password=None)` and `webauthn_register_finish(..., current_password=None)`
+  likewise. A request carrying `current_password` is sent exactly once: the §9 refresh guard does
+  not re-send it after a `401`.
+- **Account-lock reports (§27.16 (b), (c)).** `users.list_lock_reports`, `get_lock_report` and
+  `resolve_lock_report`, with `AccountLockReport`, `UnlockRequest` and `UnlockResponse`; their
+  `status` and `outcome` are open enumerations.
+- **Role sources (§27.16 (a)).** `users.list_roles` returns `UserRoleAssignment` rows (`source`,
+  `group_id`, `group_name`) instead of `RoleAssignment`. **Source-breaking** for code that
+  annotates the row type by name; every field and the `inherits` property of the old type remain.
+- **Legacy OIDC link pair (§27.16 (f)).** `OidcAuthorizeRequest.current_password` (`SecretStr`),
+  `OidcAuthorizeResponse.state` and `OidcCallbackResponse.external_account`.
+- **§38 provider linking.** `users.invite_provider_link` (generated) and, on both clients,
+  `list_my_provider_links`, `start_provider_link`, `complete_provider_link` and `unlink_provider`;
+  see [Linking a sign-in provider (§38)](#linking-a-sign-in-provider-38).
+- **No code change:** a refused sign-in for an account status is a uniform `401` "invalid
+  credentials" (§34.18 (h)); the SDK never infers an account's status from it.
+
+§38.6 posture row:
+
+| SDK | Row 1 (browser link) | Row 3 (native link) | Row 2 (`users.invite_provider_link`) |
+|---|---|---|---|
+| Python | MUST — implemented | MAY — not implemented | MUST — implemented |
 
 ### Contract 1.73 — TLS 1.3 minimum (§6.3)
 
@@ -337,7 +370,7 @@ plan's C-3 task. Shipped:
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 202 administrative operations across 29 namespaces,
+§27 is the management API — 206 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -1762,6 +1795,37 @@ already-consumed without distinguishing them.
 
 Worked example: [`examples/account_lifecycle.py`](examples/account_lifecycle.py).
 
+## Linking a sign-in provider (§38)
+
+Attach a Google, GitHub or other provider identity to the account of the person who is **signed
+in**. The browser leg is the application's: the SDK never opens the URL, follows a redirect, or
+makes PKCE or a nonce.
+
+```python
+providers = client.list_my_provider_links()  # .links, .providers
+started = client.start_provider_link(
+    federation_config_id=provider.id,
+    redirect_uri="https://app.example/link/callback",  # passed verbatim
+    current_password=password,  # SecretStr or str; never logged
+)
+# Send the browser to started.authorize_url; keep started.state.
+# At redirect_uri, with the state and code the provider returned -- on the SAME client:
+result = client.complete_provider_link(state=state, code=code)
+print(result.link.external_account)  # show the person what was linked
+client.unlink_provider(link_id=result.link.id, current_password=password)
+```
+
+- **Console sign-in only.** A token minted for an OAuth2 client (§12, §14, §33, §37) is refused
+  `403`, and the SDK does not try another credential. An app signed in with §37 cannot link a second
+  provider; send the person to the AXIAM console.
+- **One client, one cookie jar.** `start_provider_link` sets the browser-binding cookie into the
+  client's jar and `complete_provider_link` is refused `401` without it.
+- **No retry, no fallback.** Each call is issued once; `already_linked=True` is a success, and a
+  `409` is never turned into an unlink and re-link. Errors: `400`/`429` `NetworkError`, `401`
+  `AuthError`, `403`/`409` `AuthzError`, `404` `NotFoundError`.
+- The administrator's invitation is `client.users.invite_provider_link(user_id, body)`. The native
+  ID-token link (§38 row 3) is a MAY for this SDK and is not provided.
+
 ## Pushed authorization requests (§26)
 
 PAR (RFC 9126) moves the authorization request off the browser: the client POSTs
@@ -2181,7 +2245,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-202 administrative operations across 29 namespaces, reached as
+206 administrative operations across 29 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2213,7 +2277,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 202 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 206 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |

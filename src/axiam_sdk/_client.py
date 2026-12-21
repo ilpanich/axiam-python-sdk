@@ -53,6 +53,12 @@ from axiam_sdk._errors import (
     error_from_oauth2_response,
     network_error_from_transport,
 )
+from axiam_sdk._federation_links import (
+    FederationLinkResult,
+    MyProviderLinks,
+    ProviderLinkStart,
+    _FederationLinksMixin,
+)
 from axiam_sdk._models import (
     AccessCheck,
     AccessResult,
@@ -226,7 +232,7 @@ def _decode_unverified_claims(token: str) -> dict[str, Any]:
     return claims
 
 
-class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin):
+class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLinksMixin):
     """Shared construction + body-building/response-parsing logic for both
     :class:`AxiamClient` (sync) and :class:`~axiam_sdk._async_client.AsyncAxiamClient`
     (async, SDK-Q08). Not part of the public API (leading underscore) — holds
@@ -3111,6 +3117,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         state_token: SecretStr | str,
         credential_name: str,
         response: dict[str, Any] | str,
+        current_password: SecretStr | str | None = None,
     ) -> WebauthnCredential:
         """``POST /api/v1/auth/webauthn/register/finish`` (CONTRACT.md §24.1).
 
@@ -3122,7 +3129,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_finish")
-        body = self._webauthn_register_finish_body(state_token, credential_name, response)
+        body = self._webauthn_register_finish_body(
+            state_token, credential_name, response, current_password
+        )
         request = self._session.sync_client.build_request(
             "POST", self._WA_REGISTER_FINISH, json=body
         )
@@ -3292,14 +3301,95 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request("POST", self._AC_MFA_ENROLL, json={})
         return self._mfa_enrollment(self._rest_send_sync(request), "mfa_enroll")
 
-    def mfa_confirm(self, *, totp_code: str) -> bool:
+    def mfa_confirm(
+        self, *, totp_code: str, current_password: SecretStr | str | None = None
+    ) -> bool:
         """``POST /api/v1/auth/mfa/confirm`` (CONTRACT.md §25.1) — activate the
-        factor :meth:`mfa_enroll` offered."""
+        factor :meth:`mfa_enroll` offered.
+
+        ``current_password`` (§5.2 rule 4) is the signed-in user's own
+        password, sent only when given. The server requires it (``400``) when
+        the account already has a confirmed second factor, and refuses a wrong
+        one with ``401``, which counts toward the account's lockout; the
+        request is issued exactly once either way.
+        """
         self._ensure_open()
         request = self._session.sync_client.build_request(
-            "POST", self._AC_MFA_CONFIRM, json={"totp_code": totp_code}
+            "POST", self._AC_MFA_CONFIRM, json=self._mfa_confirm_body(totp_code, current_password)
         )
         return self._mfa_confirmed(self._rest_send_sync(request))
+
+    # ------------------------------------------------------------------
+    # §38 — linking a sign-in provider to the signed-in account
+    # ------------------------------------------------------------------
+
+    def list_my_provider_links(self) -> MyProviderLinks:
+        """``GET /api/v1/users/me/federation-links`` (CONTRACT.md §38).
+
+        The caller's linked providers and the providers their tenant offers.
+        Requires a console sign-in (§38.1 rule 9): a token minted for an OAuth2
+        client is refused ``403`` and no other credential is tried.
+        """
+        self._ensure_open()
+        request = self._session.sync_client.build_request("GET", self._FL_LIST)
+        return self._parse_my_links(self._rest_send_sync(request))
+
+    def start_provider_link(
+        self,
+        *,
+        federation_config_id: str,
+        redirect_uri: str,
+        current_password: SecretStr | str,
+        invitation_token: SecretStr | str | None = None,
+    ) -> ProviderLinkStart:
+        """``POST /api/v1/users/me/federation-links/start`` (CONTRACT.md §38).
+
+        Returns the provider's ``authorize_url`` and the ``state`` to bring
+        back. This SDK does not open the URL (§38.1 rule 11): send the browser
+        there, and at ``redirect_uri`` pass the returned ``state`` and ``code``
+        to :meth:`complete_provider_link` **on this same client** -- the start
+        response sets the browser-binding cookie into this client's cookie jar
+        and the completion is refused ``401`` without it (rule 10).
+
+        ``redirect_uri`` is sent verbatim and not validated. ``current_password``
+        is the caller's own password (step-up; ``403`` for an account that has
+        none); it and ``invitation_token`` are never logged. Issued exactly once
+        (rule 12). Requires a console sign-in (rule 9).
+        """
+        self._ensure_open()
+        body = self._link_start_body(
+            federation_config_id, redirect_uri, current_password, invitation_token
+        )
+        request = self._session.sync_client.build_request("POST", self._FL_START, json=body)
+        return self._parse_link_start(self._rest_send_sync(request))
+
+    def complete_provider_link(self, *, state: str, code: SecretStr | str) -> FederationLinkResult:
+        """``POST /api/v1/users/me/federation-links/complete`` (CONTRACT.md §38).
+
+        ``state`` and ``code`` are what the provider returned to the
+        application's ``redirect_uri``. ``already_linked=True`` is a success
+        (§38.1 rule 12); show the person ``result.link.external_account``
+        (rule 13). A ``409`` means the identity is linked to another account and
+        is raised as it is: it is never turned into an unlink and re-link.
+        """
+        self._ensure_open()
+        body = self._link_complete_body(state, code)
+        request = self._session.sync_client.build_request("POST", self._FL_COMPLETE, json=body)
+        return self._parse_link_result(self._rest_send_sync(request), "complete_provider_link")
+
+    def unlink_provider(self, *, link_id: str, current_password: SecretStr | str) -> None:
+        """``DELETE /api/v1/users/me/federation-links/{link_id}`` (CONTRACT.md §38).
+
+        The password travels as a JSON body on the ``DELETE``. ``409`` means
+        removing the link would leave the account with no way to sign in.
+        """
+        self._ensure_open()
+        request = self._session.sync_client.build_request(
+            "DELETE",
+            self._link_path(link_id),
+            json=self._link_unlink_body(current_password),
+        )
+        self._parse_unlinked(self._rest_send_sync(request))
 
     def mfa_setup_enroll(self, *, setup_token: SecretStr | str) -> MfaEnrollment:
         """``POST /api/v1/auth/mfa/setup/enroll`` (CONTRACT.md §25.1) — start

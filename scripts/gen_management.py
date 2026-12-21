@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the CONTRACT §27 management surface for the Python SDK.
 
-Reads ``management-registry.json`` (the 202 operations across 29 namespaces,
+Reads ``management-registry.json`` (the 206 operations across 29 namespaces,
 maintained in ``ilpanich/axiam`` and vendored here) plus ``openapi.json`` for the
 schemas those operations carry, and writes:
 
@@ -10,7 +10,7 @@ schemas those operations carry, and writes:
   namespace, in a sync and an async form;
 - ``src/axiam_sdk/management/ops/__init__.py`` — the accessors the clients mix in;
 - ``tests/test_management_surface_generated.py`` — one conformance case per
-  operation, plus the §27.9 assertion that all 202 are reached.
+  operation, plus the §27.9 assertion that all 206 are reached.
 
 Run with ``--check`` to verify the committed output is current; that is what CI
 runs, so a registry change that is not regenerated fails the build rather than
@@ -312,6 +312,13 @@ PRECHECK_TEST_BODIES: dict[str, str] = {
     "saml.parse_sp_metadata": 'models.ParseSamlSpMetadata.from_url("https://sp.example/metadata")',
 }
 
+#: Operations whose body is the nullable ``StepUpRequest`` (§5.2 rule 4, §27.16
+#: (d)): the registry says ``untyped``, which would otherwise surface as a
+#: required raw ``body`` argument. They take an optional ``current_password``
+#: instead, and send ``{"current_password": ...}`` only when one is given -- no
+#: body and no ``Content-Type`` otherwise.
+STEP_UP_OPS = frozenset({"users.delete_mfa_method", "users.reset_mfa"})
+
 PY_KEYWORDS = {
     "and",
     "as",
@@ -605,6 +612,21 @@ def externally_tagged(schema: Any) -> list[tuple[str, Any, str | None]] | None:
 #: still "absent means true, never false", and that is a *reading* of the
 #: field, not the field's default; the model exposes it as a property so a
 #: caller who reads `.inherits` instead of `.inherit` cannot get it wrong.
+_INHERITS_PROPERTY: list[str] = [
+    "    @property",
+    "    def inherits(self) -> bool:",
+    '        """Whether this assignment reaches the descendants of ``resource_id``',
+    "        as well as the resource itself.",
+    "",
+    "        ``inherit`` is optional on this subject-side listing, and CONTRACT",
+    "        §27.13 S-10 rule 3 requires an absent value to be read as ``True`` --",
+    "        what every assignment meant before the field existed -- never as",
+    "        ``False``. Prefer this over reading :attr:`inherit` directly.",
+    '        """',
+    "        return True if self.inherit is None else self.inherit",
+    "",
+]
+
 EXTRA_METHODS: dict[str, list[str]] = {
     # §29.2: exactly one of the two members. These two constructors are the
     # unrepresentable-otherwise form; the PRECHECK refuses a hand-built body
@@ -623,20 +645,10 @@ EXTRA_METHODS: dict[str, list[str]] = {
         "        return cls(metadata_xml=xml)",
         "",
     ],
-    "RoleAssignment": [
-        "    @property",
-        "    def inherits(self) -> bool:",
-        '        """Whether this assignment reaches the descendants of ``resource_id``',
-        "        as well as the resource itself.",
-        "",
-        "        ``inherit`` is optional on this subject-side listing, and CONTRACT",
-        "        §27.13 S-10 rule 3 requires an absent value to be read as ``True`` --",
-        "        what every assignment meant before the field existed -- never as",
-        "        ``False``. Prefer this over reading :attr:`inherit` directly.",
-        '        """',
-        "        return True if self.inherit is None else self.inherit",
-        "",
-    ],
+    "RoleAssignment": _INHERITS_PROPERTY,
+    # ``UserRoleAssignment`` is ``allOf(RoleAssignment)`` plus the origin of the
+    # row (§27.16 (a)); it keeps the reading rule of the schema it extends.
+    "UserRoleAssignment": _INHERITS_PROPERTY,
 }
 
 
@@ -1281,6 +1293,8 @@ def operation_signature(
         args.append((safe(q["name"]), "int" if is_integer_param(q) else "str", ""))
     if op["request_body"] == "schema":
         args.append(("body", f"models.{pascal(op['request_schema'])}", ""))
+    elif f"{namespace}.{opname}" in STEP_UP_OPS:
+        args.append(("current_password", "SecretStr | str | None", "None"))
     elif op["request_body"] == "untyped":
         args.append(("body", "Any", ""))
     fname = filter_name(namespace, opname, optional_q)
@@ -1338,6 +1352,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
 
     if op["request_body"] == "schema":
         body_expr = "body.to_wire()"
+    elif canonical in STEP_UP_OPS:
+        body_expr = "step_up_body(current_password)"
     elif op["request_body"] == "untyped":
         body_expr = "body"
     else:
@@ -1572,6 +1588,8 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
     ]
     page_types = [n for n in ("PageRequest", "Page") if n in rendered]
     scope_names = [n for n in ("require_uuid", "resolve_org", "resolve_tenant") if n in rendered]
+    needs_secret = "SecretStr" in rendered
+    needs_step_up = "step_up_body(" in rendered
 
     imports = ["from __future__ import annotations", ""]
     typing_names = [n for n in ("Any",) if f": {n}" in rendered or f"[{n}]" in rendered]
@@ -1608,12 +1626,13 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
             + "".join(f"    {n},\n" for n in merged)
             + ")"
         )
+    request_names = ["ManagementCall", "send_management", "send_management_async"]
+    if needs_step_up:
+        request_names.append("step_up_body")
     imports.append(
         "from axiam_sdk.management._request import (\n"
-        "    ManagementCall,\n"
-        "    send_management,\n"
-        "    send_management_async,\n"
-        ")"
+        + "".join(f"    {n},\n" for n in request_names)
+        + ")"
     )
     scope_import = ["NamespaceScope", *scope_names]
     imports.append(
@@ -1623,6 +1642,9 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
     )
     imports.append("")
     imports.append("if TYPE_CHECKING:  # pragma: no cover - typing only")
+    if needs_secret:
+        imports.append("    from pydantic import SecretStr")
+        imports.append("")
     imports.append("    from axiam_sdk._async_client import AsyncAxiamClient")
     imports.append("    from axiam_sdk._client import AxiamClient, _AxiamClientBase")
     imports.append("")
@@ -1642,7 +1664,7 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
 INDEX_DOC = '''"""One handle per §27 namespace, and the accessors that reach them.
 
 §27.2 makes this namespacing normative rather than stylistic: nineteen namespaces
-have a ``list`` and nineteen a ``get``, so flattening 202 operations onto the
+have a ``list`` and nineteen a ``get``, so flattening 206 operations onto the
 client would need a disambiguating prefix invented once per operation -- and
 would bury the eight §1 methods most callers actually want under twenty times
 as many they do not.
@@ -1924,6 +1946,8 @@ def call_arguments(
         args.append(PRECHECK_TEST_BODIES[f"{namespace}.{opname}"])
     elif op["request_body"] == "schema":
         args.append(literal_for(op["request_schema"], secrets.get(op["request_schema"], set())))
+    elif f"{namespace}.{opname}" in STEP_UP_OPS:
+        pass
     elif op["request_body"] == "untyped":
         args.append("{}")
     if filter_name(namespace, opname, optional_q):
@@ -2030,7 +2054,7 @@ def emit_test() -> str:
     out.append("def test_generated_surface_covers_the_registry() -> None:")
     out.extend(
         docstring(
-            "§27.9: a partial regeneration must fail here, not ship 195 of 202.\n\nAsserting "
+            "§27.9: a partial regeneration must fail here, not ship 195 of 206.\n\nAsserting "
             "the whole set rather than the count catches a regeneration that dropped one "
             "operation and gained another.",
             "    ",
