@@ -14,6 +14,13 @@ updates:
         update-types:
           - minor
           - patch
+    # grpcio 1.86.1 cannot sign a TLS handshake with a P-521 client key (contract 1.71
+    # §6.1); pyproject.toml excludes it.
+    ignore:
+      - dependency-name: "grpcio"
+        versions: ["1.86.1"]
+      - dependency-name: "grpcio-tools"
+        versions: ["1.86.1"]
 
   # The hash-locked CI requirement sets (scripts/lock-ci.sh). Kept fresh here so pinning
   # them does not freeze CI on releases with known vulnerabilities.
@@ -26,6 +33,13 @@ updates:
       ci-locks:
         patterns:
           - "*"
+    # grpcio 1.86.1 cannot sign a TLS handshake with a P-521 client key (contract 1.71
+    # §6.1); pyproject.toml excludes it, which this lock directory does not see.
+    ignore:
+      - dependency-name: "grpcio"
+        versions: ["1.86.1"]
+      - dependency-name: "grpcio-tools"
+        versions: ["1.86.1"]
 
   - package-ecosystem: github-actions
     directory: /
