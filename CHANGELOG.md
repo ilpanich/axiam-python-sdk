@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-21
+
 ### Added
 
 - **Contract 1.74 — security audit 2026-12-16 remediation (§34.18, §38).** `CONTRACT.md`,
@@ -20,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mfa_confirm`, `webauthn_register_finish`, `users.delete_mfa_method` and `users.reset_mfa`;
   `UpdateUserRequest.current_password` and `OidcAuthorizeRequest.current_password` are now
   `SecretStr`. A request carrying `current_password` is not re-sent by the §9 guard after a `401`.
+
+- Implement contract 1.74 — provider linking, lock reports, role sources, step-up
 
 ### Changed
 
@@ -40,6 +44,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ValueError`. `grpcio` exposes no minimum-version setting, so the gRPC transport is recorded in
   the README as "floor enforced by the server" (§6.3 rule 4). `CONTRACT.md` re-vendored with §6.3
   and §34.17 (contract 1.73).
+
+- Ignore grpcio and grpcio-tools 1.86.1
+
+- Keep grpcio and grpcio-tools at 1.86.0 in the CI lock
+
+- Share device-poll reaction and reporting-connection helpers
+
+- Leave generated code out of duplication detection
+
+- Bump the ci-locks group in /ci with 2 updates
+
+- Import coverage into SonarQube analysis
+
+- Add SonarQube Cloud analysis with secretless (OIDC) authentication
+
+- re-sync CONTRACT.md to 1.72 (SB-05)
+
+### Fixed
+
+- Type the require_safe-wrapped MCP metadata view for mypy --strict
+
+- TLS 1.3 minimum (contract 1.73 §6.3) and SonarQube findings
+
+- Cygwin and msys load the OPAQUE library by absolute path only (O-5, N26 follow-up)
+
+- wave-7 review follow-ups (SB-31, N26)
+
+- Load the OPAQUE library by absolute path (SB-31, N26/N27)
+
+- Pin attestation verification to the release workflow and tag (SB-26 review, N11)
+
+- Resolve origin/main unambiguously in the tag-on-main gate (SB-23, N9)
 
 ### Security
 
