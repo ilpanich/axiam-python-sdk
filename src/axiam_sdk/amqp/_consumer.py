@@ -348,7 +348,12 @@ async def _on_message(
             await message.nack(requeue=False)
             return
         except Exception:
-            # Transient/retryable handler error: requeue.
+            # Transient/retryable handler error: requeue, and give the nonce back
+            # first, or the redelivery is discarded as a replay. A caller's own
+            # store without ``_forget`` keeps it, as before.
+            forget = getattr(nonce_store, "_forget", None)
+            if forget is not None:
+                forget(event["nonce"])
             await message.nack(requeue=True)
             return
 

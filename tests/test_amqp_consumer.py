@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from axiam_sdk.amqp._consumer import ErrDrop, _on_message
+from axiam_sdk.amqp._replay import NonceStore
 
 #: Fixed HMAC signing key for this file's self-signed v2 test vectors
 #: (mirrors ``tests/conftest.py``'s ``signing_key`` fixture value).
@@ -258,3 +259,40 @@ async def test_validly_signed_unparseable_body_nacks_without_requeue(
 
     log_text = " ".join(handler_records.records)
     assert VALID_SIGNATURE_HEX not in log_text
+
+
+@pytest.mark.parametrize(
+    ("failure", "redelivery_handled"),
+    [
+        # H-058: the SDK requeued it, so the redelivery must reach the handler.
+        (RuntimeError("transient"), True),
+        # Dropped or succeeded: the nonce stays, a second copy is a replay.
+        (ErrDrop("poison"), False),
+        (None, False),
+    ],
+)
+async def test_the_nonce_is_released_only_when_the_delivery_is_requeued(
+    failure: Exception | None, redelivery_handled: bool
+) -> None:
+    store = NonceStore(ttl_seconds=600)
+    calls: list[dict[str, Any]] = []
+
+    async def handler(event: dict[str, Any]) -> None:
+        calls.append(event)
+        if failure is not None and len(calls) == 1:
+            raise failure
+
+    second = RecordingMessage(VALID_BODY)
+    for message in (RecordingMessage(VALID_BODY), second):
+        await _on_message(
+            message,
+            VALID_SIGNING_KEY,
+            handler,
+            logging.getLogger("test"),
+            tenant_id="22222222-2222-2222-2222-222222222222",
+            message_type="authz_request",
+            nonce_store=store,
+        )
+
+    assert len(calls) == (2 if redelivery_handled else 1)
+    assert second.acked is redelivery_handled

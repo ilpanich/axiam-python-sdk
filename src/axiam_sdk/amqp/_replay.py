@@ -82,6 +82,11 @@ class NonceStore:
         self._seen[nonce] = now + self._ttl_seconds
         return True
 
+    def _forget(self, nonce: str) -> None:
+        """Release ``nonce``: its delivery goes back to the broker unprocessed,
+        so the redelivery must not read as a replay."""
+        self._seen.pop(nonce, None)
+
     def _prune(self, now: float) -> None:
         """Drop every entry whose expiry is at or before ``now``. Called
         opportunistically at the start of each :meth:`check_and_record`
