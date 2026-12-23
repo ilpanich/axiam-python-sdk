@@ -67,7 +67,7 @@ from axiam_sdk._models import (
     UmaChallenge,
     VerifiedLogoutToken,
 )
-from axiam_sdk._oidc_idtoken import validate_id_token
+from axiam_sdk._oidc_idtoken import resolve_clock_skew_sec, validate_id_token
 from axiam_sdk._oidc_pkce import (
     CODE_CHALLENGE_METHOD_S256,
     compute_code_challenge,
@@ -2309,7 +2309,7 @@ class _OidcMixin:
             raise AuthError("logout token names neither sid nor sub, so it identifies no session")
 
         now = int(time.time())
-        skew = int(self._oidc_clock_skew_sec or 0)
+        skew = int(resolve_clock_skew_sec(self._oidc_clock_skew_sec))
         exp = claims.get("exp")
         iat = claims.get("iat")
         if not isinstance(exp, int) or exp + skew < now:

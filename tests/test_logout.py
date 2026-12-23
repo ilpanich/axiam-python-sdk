@@ -263,6 +263,45 @@ def test_a_stale_but_unexpired_token_is_rejected(respx_mock: respx.MockRouter) -
         client.verify_logout_token(token)
 
 
+@pytest.mark.parametrize(
+    ("configured", "claims", "expected"),
+    [
+        # H-049: clamped to 60 s, so a large value cannot switch the checks off.
+        (3600.0, {"iat": -1000, "exp": 1200}, "too old"),
+        (3600.0, {"iat": -700, "exp": -600}, "expired"),
+        # A negative value is clamped to zero rather than refusing a fresh token.
+        (-600.0, {"iat": 0, "exp": 120}, None),
+    ],
+)
+def test_the_configured_clock_skew_is_clamped(
+    respx_mock: respx.MockRouter,
+    configured: float,
+    claims: dict[str, int],
+    expected: str | None,
+) -> None:
+    _mock_discovery(respx_mock)
+    private_key, jwk = make_ed25519_keypair_and_jwk("skew-kid")
+    client = AxiamClient(
+        base_url=BASE_URL,
+        tenant_slug="acme",
+        client_id=CLIENT_ID,
+        oidc_clock_skew_sec=configured,
+    )
+    FakeJwksEndpoint([jwk]).bind_to_client(client)
+    now = int(time.time())
+    token = sign_id_token(
+        private_key,
+        "skew-kid",
+        make_logout_token_claims(**{name: now + offset for name, offset in claims.items()}),
+    )
+
+    if expected is None:
+        assert client.verify_logout_token(token).jti == LOGOUT_JTI
+    else:
+        with pytest.raises(AuthError, match=expected):
+            client.verify_logout_token(token)
+
+
 def test_verifying_the_same_token_twice_does_not_raise(respx_mock: respx.MockRouter) -> None:
     # §12.7.3 rule 7. Delivery is at-least-once with retry, so a valid token
     # legitimately arrives twice — that is a retry, not an attack. An SDK that
