@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
   does. A larger value switched the maximum-age check off. When the option is unset, the skew on
   this path is now 60 seconds (it was 0).
+- OPAQUE: a password containing a NUL character is now refused with `NetworkError` before the
+  native library is called. It was silently truncated at the NUL.
 
 ## [1.7.1] - 2026-12-22
 

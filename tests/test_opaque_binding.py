@@ -108,6 +108,43 @@ def test_absent_library_names_the_artifact_not_the_password(absent: None) -> Non
 
 
 # ---------------------------------------------------------------------
+# H-054: the C ABI takes NUL-terminated strings, so a NUL would silently
+# truncate the password
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("start", [_opaque.start_login, _opaque.start_registration])
+def test_start_refuses_a_password_with_a_nul(lib: FakeOpaqueLibrary, start: Any) -> None:
+    secret = f"{PASSWORD}\0{OTHER_PASSWORD}"
+
+    with pytest.raises(NetworkError, match="NUL") as excinfo:
+        start(secret)
+
+    assert PASSWORD not in str(excinfo.value)
+    assert OTHER_PASSWORD not in str(excinfo.value)
+    assert lib.states_alive == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "reply"),
+    [(_opaque.start_login, KE2), (_opaque.start_registration, REGISTRATION_RESPONSE)],
+)
+def test_finish_refuses_a_password_with_a_nul_and_keeps_the_exchange(
+    lib: FakeOpaqueLibrary, start: Any, reply: str
+) -> None:
+    exchange = start(PASSWORD)
+    ksf = _opaque.KsfParams.from_wire(ARGON2ID)
+
+    with pytest.raises(NetworkError, match="NUL") as excinfo:
+        exchange.finish(f"{PASSWORD}\0", reply, ksf)
+
+    assert PASSWORD not in str(excinfo.value)
+    # The library was not called: the state is still unspent and finishes.
+    assert exchange.finish(PASSWORD, reply, ksf)
+    assert lib.ksf_alive == 0
+
+
+# ---------------------------------------------------------------------
 # Loading
 # ---------------------------------------------------------------------
 
