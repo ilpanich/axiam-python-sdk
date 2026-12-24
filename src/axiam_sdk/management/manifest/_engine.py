@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import SecretStr
 
 from axiam_sdk._errors import NetworkError
+from axiam_sdk._send_mark import one_session
 from axiam_sdk.management import models
 from axiam_sdk.management._errors import ConflictError, local_refusal
 from axiam_sdk.management._page import PageRequest
@@ -1156,12 +1157,13 @@ class ManifestApi:
         ``list_profiles``, each walked to exhaustion, and compares every stated member
         with the value as the read returns it (a profile's *effective*, clamped one).
         """
-        validate(manifest)
-        snapshot = self._read(manifest)
-        _no_ambiguous_service_accounts(manifest, snapshot)
-        steps = _compute(manifest, snapshot, Resolved())
-        _needs_password(manifest, steps)
-        return ManagementPlan(tuple(action for action, _ in steps))
+        with one_session():
+            validate(manifest)
+            snapshot = self._read(manifest)
+            _no_ambiguous_service_accounts(manifest, snapshot)
+            steps = _compute(manifest, snapshot, Resolved())
+            _needs_password(manifest, steps)
+            return ManagementPlan(tuple(action for action, _ in steps))
 
     def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure.
@@ -1169,13 +1171,14 @@ class ManifestApi:
         Re-running after fixing the cause is the recovery path, and is safe:
         applying twice converges (§27.6 rule 6).
         """
-        validate(manifest)
-        snapshot = self._read(manifest)
-        _no_ambiguous_service_accounts(manifest, snapshot)
-        resolved = Resolved()
-        steps = _compute(manifest, snapshot, resolved)
-        _needs_password(manifest, steps)
-        return self._execute(steps, resolved)
+        with one_session():
+            validate(manifest)
+            snapshot = self._read(manifest)
+            _no_ambiguous_service_accounts(manifest, snapshot)
+            resolved = Resolved()
+            steps = _compute(manifest, snapshot, resolved)
+            _needs_password(manifest, steps)
+            return self._execute(steps, resolved)
 
     def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""
@@ -1553,22 +1556,24 @@ class AsyncManifestApi:
 
     async def plan(self, manifest: ManagementManifest) -> ManagementPlan:
         """What reconciling ``manifest`` would do. **Issues no writes.**"""
-        validate(manifest)
-        snapshot = await self._read(manifest)
-        _no_ambiguous_service_accounts(manifest, snapshot)
-        steps = _compute(manifest, snapshot, Resolved())
-        _needs_password(manifest, steps)
-        return ManagementPlan(tuple(action for action, _ in steps))
+        with one_session():
+            validate(manifest)
+            snapshot = await self._read(manifest)
+            _no_ambiguous_service_accounts(manifest, snapshot)
+            steps = _compute(manifest, snapshot, Resolved())
+            _needs_password(manifest, steps)
+            return ManagementPlan(tuple(action for action, _ in steps))
 
     async def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure."""
-        validate(manifest)
-        snapshot = await self._read(manifest)
-        _no_ambiguous_service_accounts(manifest, snapshot)
-        resolved = Resolved()
-        steps = _compute(manifest, snapshot, resolved)
-        _needs_password(manifest, steps)
-        return await self._execute(steps, resolved)
+        with one_session():
+            validate(manifest)
+            snapshot = await self._read(manifest)
+            _no_ambiguous_service_accounts(manifest, snapshot)
+            resolved = Resolved()
+            steps = _compute(manifest, snapshot, resolved)
+            _needs_password(manifest, steps)
+            return await self._execute(steps, resolved)
 
     async def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""

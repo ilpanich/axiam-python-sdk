@@ -16,6 +16,8 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
+from axiam_sdk._send_mark import one_session
+
 T = TypeVar("T")
 M = TypeVar("M", bound=BaseModel)
 
@@ -139,17 +141,18 @@ def collect_pages(
     """
     request = start or PageRequest()
     out: list[T] = []
-    while True:
-        page = fetch(request)
-        out.extend(page.items)
-        nxt = page.offset + len(page.items)
-        if not page.items or nxt >= page.total:
-            return out
-        # ``search`` is carried, not dropped (§27.4 rule 4). A walk that
-        # filtered only its first request would concatenate the matches with
-        # the unfiltered remainder, which reads as a server bug from the
-        # caller's side.
-        request = PageRequest(offset=nxt, limit=request.limit, search=request.search)
+    with one_session():
+        while True:
+            page = fetch(request)
+            out.extend(page.items)
+            nxt = page.offset + len(page.items)
+            if not page.items or nxt >= page.total:
+                return out
+            # ``search`` is carried, not dropped (§27.4 rule 4). A walk that
+            # filtered only its first request would concatenate the matches with
+            # the unfiltered remainder, which reads as a server bug from the
+            # caller's side.
+            request = PageRequest(offset=nxt, limit=request.limit, search=request.search)
 
 
 async def collect_pages_async(
@@ -159,14 +162,15 @@ async def collect_pages_async(
     """Async twin of :func:`collect_pages`, with identical stopping rules."""
     request = start or PageRequest()
     out: list[T] = []
-    while True:
-        page = await fetch(request)
-        out.extend(page.items)
-        nxt = page.offset + len(page.items)
-        if not page.items or nxt >= page.total:
-            return out
-        # ``search`` is carried, not dropped (§27.4 rule 4). A walk that
-        # filtered only its first request would concatenate the matches with
-        # the unfiltered remainder, which reads as a server bug from the
-        # caller's side.
-        request = PageRequest(offset=nxt, limit=request.limit, search=request.search)
+    with one_session():
+        while True:
+            page = await fetch(request)
+            out.extend(page.items)
+            nxt = page.offset + len(page.items)
+            if not page.items or nxt >= page.total:
+                return out
+            # ``search`` is carried, not dropped (§27.4 rule 4). A walk that
+            # filtered only its first request would concatenate the matches with
+            # the unfiltered remainder, which reads as a server bug from the
+            # caller's side.
+            request = PageRequest(offset=nxt, limit=request.limit, search=request.search)
