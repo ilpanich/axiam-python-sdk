@@ -58,7 +58,10 @@ tenant_slug = getenv("AXIAM_TENANT_SLUG", "acme")
 
 # JwksVerifier is the same local-verification primitive the Django
 # middleware example uses, bound to {base_url}/oauth2/jwks (§10, D-16).
-verifier = JwksVerifier(base_url)
+# A guard has to say which audience it admits (§10.1 "Rule 6 at start-up"): "axiam:user" for a
+# resource server that serves people, "axiam:m2m" for one that serves machines. Without it (or the
+# accept_any_tenant_audience=True opt-out) the require_* factories below raise ValidationError.
+verifier = JwksVerifier(base_url, expected_audience=getenv("AXIAM_EXPECTED_AUDIENCE", "axiam:user"))
 
 # The declarative require_access(...) helper takes an AsyncAxiamClient
 # (async-native, matching FastAPI's own async handlers) used solely to

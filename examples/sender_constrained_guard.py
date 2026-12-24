@@ -50,7 +50,12 @@ def guard(request: object, token: str) -> str:
     ACCEPT a token whose sender constraint this connection can actually
     prove.
     """
-    verifier = JwksVerifier(os.environ.get("AXIAM_BASE_URL", "https://axiam.example.com"))
+    # Both people (DPoP-bound) and devices (certificate-bound) call this service, so it names
+    # both audiences: a token must carry one of them (§10.1 rule 6).
+    verifier = JwksVerifier(
+        os.environ.get("AXIAM_BASE_URL", "https://axiam.example.com"),
+        expected_audience=["axiam:user", "axiam:m2m"],
+    )
 
     # The thumbprint must come from the connection, never a header the caller
     # can set: a forgeable input makes the mechanism decorative.

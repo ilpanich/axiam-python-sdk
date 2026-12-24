@@ -71,6 +71,9 @@ if not settings.configured:
         # Settings AxiamAuthMiddleware reads at construction time (§10):
         AXIAM_JWKS_BASE_URL=getenv("AXIAM_BASE_URL", "https://localhost:8443"),
         AXIAM_TENANT_SLUG=getenv("AXIAM_TENANT_SLUG", "acme"),
+        # Required unless AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True (§10.1 "Rule 6 at start-up"):
+        # "axiam:user" for people, "axiam:m2m" for machines; a list admits any one of them.
+        AXIAM_EXPECTED_AUDIENCE=getenv("AXIAM_EXPECTED_AUDIENCE", "axiam:user"),
     )
 
 

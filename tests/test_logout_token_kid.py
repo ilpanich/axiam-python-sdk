@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient
+from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._oidc_idtoken import verify_id_token_signature
 from tests._oidc_testkit import (
     BASE_URL,
@@ -157,8 +158,10 @@ def test_a_bad_signature_is_invalid_signature_not_unknown_kid(
 def test_rules_10_and_11_do_not_apply_to_the_logout_and_id_token_paths(
     keys: dict[str, Any], respx_mock: respx.MockRouter
 ) -> None:
-    client, _endpoint = _client(keys["two_key_jwks"], respx_mock)
-    verifier = client._verifier_for(JWKS_URI)
+    client, endpoint = _client(keys["two_key_jwks"], respx_mock)
+    verifier = JwksVerifier(JWKS_URI, jwks_url=JWKS_URI, accept_any_tenant_audience=True)
+    verifier._client.fetch_data = endpoint._fetch_data  # type: ignore[method-assign]
+    client._jwks_verifiers[JWKS_URI] = verifier
 
     # A server-shaped logout token (typ logout+jwt) verifies on its own path ...
     logout = server_shaped_logout_token(keys["signing_key"], "signing-kid")

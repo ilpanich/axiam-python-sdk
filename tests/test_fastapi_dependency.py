@@ -84,7 +84,7 @@ def eddsa_keypair() -> tuple[Ed25519PrivateKey, dict[str, Any]]:
 @pytest.fixture
 def verifier_and_endpoint(eddsa_keypair) -> tuple[JwksVerifier, _FakeJwksEndpoint]:
     _private_key, jwk_dict = eddsa_keypair
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     endpoint = _FakeJwksEndpoint([jwk_dict])
     endpoint.bind(verifier)
     return verifier, endpoint

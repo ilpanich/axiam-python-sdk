@@ -43,6 +43,7 @@ if not django_settings.configured:
     django_settings.configure(
         DEBUG=True,
         USE_TZ=True,
+        AXIAM_ACCEPT_ANY_TENANT_AUDIENCE=True,
         AXIAM_JWKS_BASE_URL="https://axiam.example.test",
         AXIAM_TENANT_SLUG="acme",
     )
@@ -142,6 +143,8 @@ def valid_claims() -> dict[str, Any]:
 
 def _verifier(jwk_dict: dict[str, Any], **kwargs: Any) -> tuple[JwksVerifier, _FakeJwksEndpoint]:
     """Build a verifier bound to a fake JWKS endpoint serving ``jwk_dict``."""
+    if "expected_audience" not in kwargs:
+        kwargs.setdefault("accept_any_tenant_audience", True)
     verifier = JwksVerifier("https://axiam.example.test", **kwargs)
     endpoint = _FakeJwksEndpoint([jwk_dict])
     endpoint.bind(verifier)
@@ -610,6 +613,7 @@ def test_django_middleware_honours_configured_issuer_and_audience(
         endpoint.bind(self)
 
     monkeypatch.setattr(JwksVerifier, "__init__", patched_init)
+    monkeypatch.setattr(django_settings, "AXIAM_ACCEPT_ANY_TENANT_AUDIENCE", False, raising=False)
     monkeypatch.setattr(
         django_settings, "AXIAM_EXPECTED_ISSUER", "https://axiam.example.test", raising=False
     )

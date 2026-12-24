@@ -15,6 +15,11 @@ What this shows, in order:
 3. Guard a route with ``require_access(..., uma_challenge=...)``, so a denial
    carries ``WWW-Authenticate: UMA`` with a fresh ticket.
 
+A caller who redeemed the ticket comes back with a permission token (RPT). The guards refuse one by
+default (§10.1 rule 14), so this service opts in with ``accept_permission_tokens=True`` and looks at
+``user.permissions``: ``require_access`` refuses a pair the RPT does not name before asking the
+engine, and a handler behind the bare guard has to check the list itself.
+
 Its counterpart is ``examples/uma_client.py``, which consumes that header.
 
 Run: ``uvicorn examples.uma_resource_server:app --port 8081`` — ``GET
@@ -35,7 +40,7 @@ from axiam_sdk import (
     UmaChallenger,
 )
 from axiam_sdk._jwks import JwksVerifier
-from axiam_sdk.fastapi import AxiamUser, require_access
+from axiam_sdk.fastapi import AxiamUser, require_access, require_authenticated_user
 
 BASE_URL = os.environ.get("AXIAM_BASE_URL", "https://localhost:8443")
 TENANT = os.environ.get("AXIAM_TENANT_SLUG", "acme")
@@ -101,7 +106,9 @@ print(f"registered invoice-7 as {invoice_id}")
 print(f"try:  curl -i http://127.0.0.1:8081/invoices/{invoice_id}")
 
 app = FastAPI()
-verifier = JwksVerifier(BASE_URL)
+# A UMA resource server opts in to permission tokens by name. It still states its audience: the
+# opt-in does not replace it.
+verifier = JwksVerifier(BASE_URL, expected_audience="axiam:user", accept_permission_tokens=True)
 
 # The load-bearing argument is `uma_challenge`. Without it this is an ordinary
 # §11 dependency and a denial is a bare 403. With it, the denial carries a ticket
@@ -132,3 +139,15 @@ async def read_invoice(invoice_id: str, user: AxiamUser = guard) -> dict[str, ob
         "currency": "EUR",
         "reader": user.user_id,
     }
+
+
+signed_in = Depends(require_authenticated_user(verifier, TENANT))
+
+
+@app.get("/me/permissions")
+async def my_permissions(user: AxiamUser = signed_in) -> dict[str, object]:
+    """The bare guard only proves the token is genuine. ``permissions`` is ``None`` for an ordinary
+    sign-in and a list (possibly empty) for an RPT, which grants nothing outside it."""
+    if user.permissions is None:
+        return {"rpt": False}
+    return {"rpt": True, "resources": [p.resource_id for p in user.permissions]}

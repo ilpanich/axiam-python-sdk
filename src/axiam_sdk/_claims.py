@@ -11,8 +11,16 @@ never mapped onto roles; the granted scopes are a separate member (``scopes``) t
 
 from __future__ import annotations
 
+import re
+import uuid
 from collections.abc import Mapping
 from typing import Any
+
+from axiam_sdk._models import RptPermission
+
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
 
 
 def roles_from_claims(claims: Mapping[str, Any]) -> list[str] | None:
@@ -33,3 +41,49 @@ def scopes_from_claims(claims: Mapping[str, Any]) -> list[str]:
     if isinstance(value, str):
         return [scope for scope in value.split(" ") if scope]
     return []
+
+
+def parse_rpt_permissions(value: object) -> tuple[RptPermission, ...] | None:
+    """A ``permissions`` claim as RPT entries, or ``None`` when it is not well-formed (§10.1 rule
+    14 item 3): an array of objects with a UUID string ``resource_id``, an array of strings
+    ``resource_scopes`` and an integer ``exp``. ``[]`` is well-formed and grants nothing."""
+    if not isinstance(value, list):
+        return None
+    entries: list[RptPermission] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return None
+        resource_id = item.get("resource_id")
+        scopes = item.get("resource_scopes")
+        exp = item.get("exp")
+        if not (
+            isinstance(resource_id, str)
+            and _UUID_RE.fullmatch(resource_id)
+            and isinstance(scopes, list)
+            and all(isinstance(scope, str) for scope in scopes)
+            and type(exp) is int  # not a bool
+        ):
+            return None
+        entries.append(RptPermission(resource_id=resource_id, resource_scopes=scopes, exp=exp))
+    return tuple(entries)
+
+
+def rpt_permissions_from_claims(
+    claims: Mapping[str, Any], *, now: float, leeway: float
+) -> tuple[RptPermission, ...] | None:
+    """The identity's permission list for verified ``claims``: ``None`` for an ordinary token,
+    and for an RPT its entries that have not expired (§10.1 rule 14 item 4), possibly none."""
+    if "permissions" not in claims:
+        return None
+    entries = parse_rpt_permissions(claims["permissions"]) or ()
+    return tuple(entry for entry in entries if entry.exp + leeway > now)
+
+
+def rpt_covers(permissions: tuple[RptPermission, ...], action: str, resource_id: str) -> bool:
+    """Whether an RPT's entries name ``action`` on ``resource_id`` (§11.2 rule 12), the resource
+    compared as a UUID value rather than as text."""
+    wanted = uuid.UUID(resource_id)
+    return any(
+        action in entry.resource_scopes and uuid.UUID(entry.resource_id) == wanted
+        for entry in permissions
+    )

@@ -51,8 +51,10 @@ from asgiref.sync import iscoroutinefunction
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
+from axiam_sdk._claims import rpt_covers
 from axiam_sdk._client import AxiamClient
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError
+from axiam_sdk._jwks import expected_audiences
 from axiam_sdk._mcp import (
     McpGuardChallenges,
     challenge_for_401,
@@ -84,7 +86,7 @@ def _settings_mcp_challenges(operation: str, scope: str | None = None) -> McpGua
     ``AXIAM_EXPECTED_AUDIENCE``. ``None`` when §28 is not configured, which
     is how it stays byte-for-byte off."""
     return mcp_guard_challenges(
-        getattr(settings, "AXIAM_EXPECTED_AUDIENCE", None),
+        expected_audiences(getattr(settings, "AXIAM_EXPECTED_AUDIENCE", None)),
         getattr(settings, "AXIAM_RESOURCE_METADATA_URL", None),
         operation,
         scope,
@@ -322,6 +324,13 @@ def require_access(
                 )
             resource_id = str(raw)
 
+            # §11.2 rule 12: an RPT reaches no further than its own permissions, and is not
+            # even checked outside them.
+            if user.permissions is not None and not rpt_covers(
+                user.permissions, action, resource_id
+            ):
+                return _denied(action, resource_id, uma_challenge, challenges, None)
+
             try:
                 result = client.check_access(
                     action, resource_id, scope=scope, subject_id=user.user_id
@@ -394,7 +403,7 @@ def require_role(*roles: str) -> Callable[[_View], _View]:
             user = _authenticated_user(request)
             if user is None:
                 return _missing_middleware_response(request, challenges)
-            if not any(role in user.roles for role in roles):
+            if user.permissions is not None or not any(role in user.roles for role in roles):
                 return JsonResponse(
                     {
                         "error": "authorization_denied",
@@ -436,7 +445,7 @@ def require_scope(*scopes: str) -> Callable[[_View], _View]:
             user = _authenticated_user(request)
             if user is None:
                 return _missing_middleware_response(request, challenges)
-            if not any(scope in user.scopes for scope in scopes):
+            if user.permissions is not None or not any(scope in user.scopes for scope in scopes):
                 return JsonResponse(
                     {
                         "error": "authorization_denied",

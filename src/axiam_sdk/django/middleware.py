@@ -52,6 +52,7 @@ applied to the Spring integration.
 from __future__ import annotations
 
 import hmac
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -59,9 +60,10 @@ from asgiref.sync import iscoroutinefunction, markcoroutinefunction, sync_to_asy
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
-from axiam_sdk._claims import roles_from_claims, scopes_from_claims
+from axiam_sdk._claims import roles_from_claims, rpt_permissions_from_claims, scopes_from_claims
 from axiam_sdk._jwks import DEFAULT_CLOCK_SKEW_SECONDS, JwksVerifier
 from axiam_sdk._mcp import McpGuardChallenges, challenge_for_401, is_metadata_document_request
+from axiam_sdk._models import RptPermission
 
 #: Standardized 401 JSON error body shape (CONTRACT.md §10), no raw token
 #: value ever included — mirrors nethttp.go's errorBody{Error, Message}.
@@ -98,6 +100,10 @@ class AxiamUser:
     #: ``True`` when the token carried a ``roles`` claim (possibly ``[]``: "no roles"),
     #: ``False`` when it carried none — "ask for the ``roles`` scope" (§11.2 rule 11 (b)).
     roles_claim_present: bool = False
+    #: ``None`` for an ordinary token. For a UMA permission token (RPT, admitted only under
+    #: ``AXIAM_ACCEPT_PERMISSION_TOKENS``) its unexpired entries, possibly none: reaching a view
+    #: then proves only that the token is genuine, so look at this list.
+    permissions: tuple[RptPermission, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -158,12 +164,13 @@ class _MalformedClaims(Exception):
     (WR-02, CONTRACT.md §10)."""
 
 
-def _build_user(claims: dict[str, Any]) -> AxiamUser:
+def _build_user(claims: dict[str, Any], leeway: float = 0.0) -> AxiamUser:
     """Build the :class:`AxiamUser` attached to ``request.axiam_user`` from
     verified token claims.
 
     Args:
         claims: The decoded, signature-verified access token claims.
+        leeway: The verifier's clock skew, applied to each RPT entry's ``exp``.
 
     Returns:
         An ``AxiamUser`` with ``user_id`` from ``sub``, ``tenant_id`` from
@@ -193,6 +200,7 @@ def _build_user(claims: dict[str, Any]) -> AxiamUser:
         roles=roles,
         scopes=scopes,
         roles_claim_present=claimed_roles is not None,
+        permissions=rpt_permissions_from_claims(claims, now=time.time(), leeway=leeway),
     )
 
 
@@ -250,11 +258,19 @@ class AxiamAuthMiddleware:
         every token's ``iss`` claim must equal it (CONTRACT.md §10.1 rule 5,
         conditional: no configuration means no check). Never defaulted to a
         guessed issuer.
-      - ``AXIAM_EXPECTED_AUDIENCE`` — *optional*, unset by default. When set,
-        every token's ``aud`` claim must contain it (§10.1 rule 6). A
-        user-facing resource server should set it to
-        ``axiam_sdk._jwks.RECOMMENDED_RESOURCE_SERVER_AUDIENCE``
-        (``"axiam:user"``).
+      - ``AXIAM_EXPECTED_AUDIENCE`` — a string or a list: every token's ``aud``
+        claim must contain one of the values (§10.1 rule 6). **Required unless**
+        ``AXIAM_ACCEPT_ANY_TENANT_AUDIENCE`` is set: with neither, or with a
+        blank value, the middleware raises ``ValidationError`` when Django loads
+        it. A user-facing resource server sets ``"axiam:user"``, one serving
+        machines ``"axiam:m2m"``.
+      - ``AXIAM_ACCEPT_ANY_TENANT_AUDIENCE`` — ``False`` by default. ``True``
+        admits a token of this tenant whatever it was issued for; every other
+        rule still applies. Cannot be combined with an expected audience or
+        ``AXIAM_RESOURCE_METADATA_URL``.
+      - ``AXIAM_ACCEPT_PERMISSION_TOKENS`` — ``False`` by default. ``True`` is
+        for a UMA resource server: a permission token (RPT) is admitted and
+        ``request.axiam_user.permissions`` lists what it names (§10.1 rule 14).
       - ``AXIAM_CLOCK_SKEW_SECONDS`` — *optional*, defaults to the
         RECOMMENDED :data:`~axiam_sdk._jwks.DEFAULT_CLOCK_SKEW_SECONDS`
         (60 s) and bounded by
@@ -296,6 +312,8 @@ class AxiamAuthMiddleware:
                 ``settings.AXIAM_TENANT_SLUG`` is not configured, or if
                 ``settings.AXIAM_CLOCK_SKEW_SECONDS`` is outside the bound
                 CONTRACT.md §10.1 rule 7 places on it.
+            ValidationError: if the audience settings do not satisfy CONTRACT.md §10.1
+                "Rule 6 at start-up".
         """
         self.get_response = get_response
         if iscoroutinefunction(self.get_response):
@@ -311,14 +329,15 @@ class AxiamAuthMiddleware:
             raise ValueError(
                 "AxiamAuthMiddleware requires settings.AXIAM_TENANT_SLUG to be configured"
             )
-        # CONTRACT.md §10.1 rules 5-7: iss/aud are CONDITIONAL — optional,
-        # defaulting to unset, and never given a guessed default. The skew
-        # defaults to the RECOMMENDED named constant and is bounded by
-        # JwksVerifier itself.
+        # CONTRACT.md §10.1 rules 5-7: the issuer is optional; an audience or the opt-out is
+        # required (`mcp_challenges` below refuses to start without). Neither is ever given a
+        # guessed default. The skew is bounded by JwksVerifier itself.
         self._verifier = JwksVerifier(
             base_url,
             expected_issuer=getattr(settings, "AXIAM_EXPECTED_ISSUER", None),
             expected_audience=getattr(settings, "AXIAM_EXPECTED_AUDIENCE", None),
+            accept_any_tenant_audience=getattr(settings, "AXIAM_ACCEPT_ANY_TENANT_AUDIENCE", False),
+            accept_permission_tokens=getattr(settings, "AXIAM_ACCEPT_PERMISSION_TOKENS", False),
             clock_skew_seconds=getattr(
                 settings, "AXIAM_CLOCK_SKEW_SECONDS", DEFAULT_CLOCK_SKEW_SECONDS
             ),
@@ -421,7 +440,7 @@ class AxiamAuthMiddleware:
         # WR-02: a malformed-but-signed claim shape (e.g. scope: null) must
         # degrade to the standardized 401, never an unhandled 500.
         try:
-            request.axiam_user = _build_user(claims)
+            request.axiam_user = _build_user(claims, self._verifier._clock_skew_seconds)
         except _MalformedClaims:
             return _error_response(
                 "invalid or expired token", self._mcp_challenges, credential_presented=True

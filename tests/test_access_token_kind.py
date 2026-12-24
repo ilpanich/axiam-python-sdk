@@ -60,7 +60,7 @@ def keypair() -> tuple[Ed25519PrivateKey, dict[str, Any]]:
 @pytest.fixture
 def verifier(keypair: tuple[Ed25519PrivateKey, dict[str, Any]]) -> JwksVerifier:
     # No expected audience, no expected issuer: the default configuration N14 is about.
-    v = JwksVerifier(BASE_URL)
+    v = JwksVerifier(BASE_URL, accept_any_tenant_audience=True)
     v._client.fetch_data = lambda: {"keys": [keypair[1]]}  # type: ignore[method-assign]
     return v
 

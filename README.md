@@ -913,12 +913,14 @@ the single entry point `JwksVerifier.verify_access_token(...)`:
 | 3 | `nbf` | Honoured when present; absent is valid |
 | 4 | `tenant_id` | **Required** and asserted against the configured tenant; no configured tenant fails closed |
 | 5 | `iss` | Checked **only** when `expected_issuer` is configured (optional, unset by default — no issuer is ever assumed) |
-| 6 | `aud` | Checked **only** when `expected_audience` is configured; a user-facing resource server should pass `RECOMMENDED_RESOURCE_SERVER_AUDIENCE` (`"axiam:user"`) |
+| 6 | `aud` | Must contain an `expected_audience` value (one or several). **A guard needs it or the named opt-out**, see [below](#the-expected-audience-is-required-101-rule-6-at-start-up) |
 | 7 | clock skew | `DEFAULT_CLOCK_SKEW_SECONDS` (60 s), bounded by `MAX_CLOCK_SKEW_SECONDS` — never settable to an unbounded value |
 | 9 | `cnf` (sender-constrained tokens, contract 1.51) | A token carrying `cnf` is refused: this entry point has no transport evidence to accept a certificate- or DPoP-bound token with. `JwksVerifier.verify_with_proofs(token, expected_tenant_id=, certificate_thumbprint=, dpop_thumbprint=)` is the entry point that CAN accept one, given the evidence; `verify_sender_constrained(...)` is its certificate-only shape. An unbound token is unaffected either way — rule 9 constrains tokens that claim a constraint, not every token |
 | 10 | `typ` (contract 1.68) | When the header carries `typ` it must be `at+jwt` (ASCII case-insensitive, with or without `application/`); `JWT`, `logout+jwt`, `secevent+jwt` and the `axiam-…+jwt` purpose types are refused. A header with no `typ` passes this rule. **Upgrade note:** a pre-1.67 server's access token carries `typ: JWT` and is refused until the holder refreshes |
 | 11 | `purpose` (contract 1.68) | A token whose claims contain a `purpose` member — an MFA challenge, an MFA setup token, the WebAuthn state token — is refused whatever its value and whatever `typ` says |
 | 12 | `kid` (contract 1.68) | Required: the key is selected by `kid`, never by "the only key in the set". A token with no `kid` is refused (PyJWT's key client already behaves this way; `tests/test_access_token_kind.py` pins it) |
+| 13 | `sub` | Required and a non-empty string |
+| 14 | `permissions` (UMA RPT) | A token carrying this member is refused unless the guard accepts permission tokens, see [below](#uma-permission-tokens-are-refused-by-default-101-rule-14) |
 
 Rules 10 – 12 apply on the **access-token path only** — the ID token, the back-channel logout token and the SSF event token are verified by their own routines.
 
@@ -932,10 +934,34 @@ from axiam_sdk._jwks import (
 verifier = JwksVerifier(
     base_url,
     expected_issuer="https://axiam.example.com",  # optional
-    expected_audience=RECOMMENDED_RESOURCE_SERVER_AUDIENCE,  # optional
+    expected_audience=RECOMMENDED_RESOURCE_SERVER_AUDIENCE,  # required by every guard
     clock_skew_seconds=DEFAULT_CLOCK_SKEW_SECONDS,  # bounded
 )
 ```
+
+#### The expected audience is required (§10.1 "Rule 6 at start-up")
+
+A guard built without an expected audience raises `ValidationError` when it is built: from the
+FastAPI `require_*` factories, from the Django middleware when Django loads it, and from the
+`verify_access_token` / `verify_with_proofs` / `verify_sender_constrained` calls. Set
+`"axiam:user"` for a resource server that serves people, `"axiam:m2m"` for one that serves
+machines, a list to admit any of several, or your own resource URI. Nothing is filled in for you,
+and an empty string or list (an unset environment variable) counts as not set.
+
+To keep admitting every access token of the tenant, whatever it was issued for, say so by name:
+`JwksVerifier(..., accept_any_tenant_audience=True)` (Django:
+`AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True`). Every other rule still applies. It cannot be combined
+with an expected audience or `resource_metadata_url`. The ID token, logout token and discovery
+paths do not ask for an audience.
+
+#### UMA permission tokens are refused by default (§10.1 rule 14)
+
+An RPT is not a sign-in: a guard answers it with 401. A UMA resource server opts in with
+`accept_permission_tokens=True` (Django: `AXIAM_ACCEPT_PERMISSION_TOKENS = True`). The identity
+then has `permissions`: `None` for an ordinary token, otherwise the RPT's unexpired entries,
+possibly none. `require_access` refuses a resource and action no entry names (403, no authz check),
+`require_role` and `require_scope` refuse every RPT, and a handler behind the bare guard must look
+at `permissions` itself. See [`examples/uma_resource_server.py`](./examples/uma_resource_server.py).
 
 `JwksVerifier.verify_signature_only_unchecked(...)` is the raw signature-only
 primitive §10.1 permits for integrators implementing their own policy. Its
@@ -1003,7 +1029,7 @@ should poll once between them rather than once each.
 from fastapi import Depends, FastAPI
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_authenticated_user
 
-verifier = JwksVerifier(base_url)
+verifier = JwksVerifier(base_url, expected_audience="axiam:user")
 authenticated_user = require_authenticated_user(verifier, "acme")
 
 app = FastAPI()
@@ -1033,9 +1059,11 @@ MIDDLEWARE = [..., "axiam_sdk.django.middleware.AxiamAuthMiddleware"]
 AXIAM_JWKS_BASE_URL = "https://localhost:8443"
 AXIAM_TENANT_SLUG = "acme"
 
-# Optional §10.1 rule 5-7 settings; all default to unset / the recommended value.
+# Required: a string or a list (or AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True).
+AXIAM_EXPECTED_AUDIENCE = "axiam:user"
+# Optional settings.
 AXIAM_EXPECTED_ISSUER = "https://localhost:8443"  # unset -> iss not checked
-AXIAM_EXPECTED_AUDIENCE = "axiam:user"  # unset -> aud not checked
+# AXIAM_ACCEPT_PERMISSION_TOKENS = True  # UMA resource servers only
 AXIAM_CLOCK_SKEW_SECONDS = 60  # bounded by MAX_CLOCK_SKEW_SECONDS
 ```
 
@@ -1093,7 +1121,7 @@ from fastapi import Depends, FastAPI
 from axiam_sdk import AsyncAxiamClient
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_access, require_role
 
-verifier = JwksVerifier(base_url)
+verifier = JwksVerifier(base_url, expected_audience="axiam:user")
 authz_client = AsyncAxiamClient(base_url=base_url, tenant_slug="acme")
 
 app = FastAPI()

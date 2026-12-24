@@ -69,7 +69,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 
 def _verifier(endpoint: Endpoint) -> JwksVerifier:
-    verifier = JwksVerifier(BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks")
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", accept_any_tenant_audience=True
+    )
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     return verifier
 
@@ -200,6 +202,7 @@ def test_a_configured_ttl_above_300_is_clamped_and_reported_once(clock: Clock) -
         jwks_url=f"{BASE_URL}/oauth2/jwks",
         lifespan=3600,
         telemetry_hook=events.append,
+        accept_any_tenant_audience=True,
     )
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     clamps = [e for e in events if isinstance(e, ConfigClamped)]
@@ -222,7 +225,11 @@ def test_a_smaller_configured_ttl_is_honoured_and_reports_nothing(clock: Clock) 
     key, jwk = make_ed25519_keypair_and_jwk("held")
     endpoint = Endpoint([jwk])
     verifier = JwksVerifier(
-        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", lifespan=60, telemetry_hook=events.append
+        BASE_URL,
+        jwks_url=f"{BASE_URL}/oauth2/jwks",
+        lifespan=60,
+        telemetry_hook=events.append,
+        accept_any_tenant_audience=True,
     )
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     assert events == []
@@ -320,7 +327,9 @@ def test_an_advertised_max_age_above_300_is_clamped_silently(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     events: list[TelemetryEvent] = []
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, telemetry_hook=events.append)
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=srv.url, telemetry_hook=events.append, accept_any_tenant_audience=True
+    )
     held = _token(key, "held")
     assert _accepted(verifier, held)
     assert events == [], "clamping an advertised max-age emits nothing"
@@ -337,7 +346,7 @@ def test_a_smaller_advertised_max_age_is_honoured(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     srv.max_age = "30"
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     held = _token(key, "held")
     assert _accepted(verifier, held)
     clock.at(31)
@@ -353,7 +362,7 @@ def test_a_304_to_the_conditional_request_is_a_success_that_moves_the_anchor(
 ) -> None:
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     held = _token(key, "held")
     assert _accepted(verifier, held)
     clock.at(TTL + 1)
@@ -372,7 +381,7 @@ def test_another_status_is_a_failed_refresh(
 ) -> None:
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     held = _token(key, "held")
     assert _accepted(verifier, held)
     srv.status_override = 500
@@ -430,7 +439,7 @@ def test_only_a_200_is_a_successful_fetch_and_a_hostile_etag_is_not_stored(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     srv.status_override = 204
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     assert not _accepted(verifier, _token(key, "held")), "a 204 is not a JWKS fetch"
 
     from axiam_sdk._jwks import _JwksFetcher
@@ -495,7 +504,7 @@ def test_a_203_with_keys_is_a_failed_refresh(
     srv = server(jwk)
     srv.status_override = 203
     srv.override_with_body = True
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     assert not _accepted(verifier, _token(key, "held"))
 
 
@@ -505,7 +514,7 @@ def test_a_304_re_reads_its_max_age_and_without_one_keeps_the_previous_ttl(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     srv.max_age = "30"
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     held = _token(key, "held")
     assert _accepted(verifier, held)  # TTL 30
     srv.max_age = "200"
@@ -534,7 +543,7 @@ def test_max_age_zero_costs_one_fetch_per_window_not_one_per_verification(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     srv.max_age = "0"
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     held = _token(key, "held")
     for _ in range(100):
         assert _accepted(verifier, held)
@@ -616,7 +625,7 @@ def test_a_3xx_is_refused_not_followed(
     key, jwk = make_ed25519_keypair_and_jwk("held")
     srv = server(jwk)
     srv.redirect = True
-    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url)
+    verifier = JwksVerifier(BASE_URL, jwks_url=srv.url, accept_any_tenant_audience=True)
     assert not _accepted(verifier, _token(key, "held"))
     assert [r["path"] for r in srv.requests] == ["/oauth2/jwks"], "the Location was not fetched"
 
@@ -625,7 +634,9 @@ def test_a_3xx_is_refused_not_followed(
 def test_a_forced_or_failed_attempt_also_closes_the_ttl_window(clock: Clock, second: str) -> None:
     key, jwk = make_ed25519_keypair_and_jwk("held")
     endpoint = Endpoint([jwk])
-    verifier = JwksVerifier(BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", lifespan=30)
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", lifespan=30, accept_any_tenant_audience=True
+    )
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     held = _token(key, "held")
     assert _accepted(verifier, held)  # t0: filled, TTL 30
@@ -787,7 +798,9 @@ def test_a_declared_length_over_the_cap_is_refused_before_the_body_is_read(
 def test_a_forced_refresh_closes_the_ttl_window_even_past_the_ttl(clock: Clock) -> None:
     key, jwk = make_ed25519_keypair_and_jwk("held")
     endpoint = Endpoint([jwk])
-    verifier = JwksVerifier(BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", lifespan=30)
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", lifespan=30, accept_any_tenant_audience=True
+    )
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     held = _token(key, "held")
     assert _accepted(verifier, held)  # t0: filled, TTL 30
@@ -840,7 +853,7 @@ def test_a_header_dripping_endpoint_is_abandoned_at_the_deadline(
     threading.Thread(target=serve, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{listener.getsockname()[1]}/oauth2/jwks"
-        verifier = JwksVerifier(BASE_URL, jwks_url=url)
+        verifier = JwksVerifier(BASE_URL, jwks_url=url, accept_any_tenant_audience=True)
         key, _jwk = make_ed25519_keypair_and_jwk("held")
         begun = time.perf_counter()
         assert not _accepted(verifier, _token(key, "held"))

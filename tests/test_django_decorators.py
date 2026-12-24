@@ -53,6 +53,7 @@ if not django_settings.configured:
     django_settings.configure(
         DEBUG=True,
         USE_TZ=True,
+        AXIAM_ACCEPT_ANY_TENANT_AUDIENCE=True,
         AXIAM_JWKS_BASE_URL="https://axiam.example.test",
         AXIAM_TENANT_SLUG="acme",
     )

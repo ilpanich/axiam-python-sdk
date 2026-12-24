@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -105,7 +106,12 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from axiam_sdk._async_client import AsyncAxiamClient
-from axiam_sdk._claims import roles_from_claims, scopes_from_claims
+from axiam_sdk._claims import (
+    roles_from_claims,
+    rpt_covers,
+    rpt_permissions_from_claims,
+    scopes_from_claims,
+)
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._mcp import (
@@ -114,7 +120,7 @@ from axiam_sdk._mcp import (
     challenge_for_401,
     challenge_for_403,
 )
-from axiam_sdk._models import OidcTokenSet, RequestedPermission
+from axiam_sdk._models import OidcTokenSet, RequestedPermission, RptPermission
 from axiam_sdk._oidc import UmaChallenger, uma_challenge_header
 from axiam_sdk._oidc_binding import (
     BINDING_COOKIE_MAX_AGE_SECONDS,
@@ -173,6 +179,10 @@ class AxiamUser:
     #: ``True`` when the token carried a ``roles`` claim (possibly ``[]``: "no roles"),
     #: ``False`` when it carried none — "ask for the ``roles`` scope" (§11.2 rule 11 (b)).
     roles_claim_present: bool = False
+    #: ``None`` for an ordinary token. For a UMA permission token (RPT, admitted only under
+    #: ``accept_permission_tokens``) its unexpired entries, possibly none: reaching a handler then
+    #: proves only that the token is genuine, so look at this list.
+    permissions: tuple[RptPermission, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +349,9 @@ async def _authenticate(
         roles=roles,
         scopes=scopes,
         roles_claim_present=claimed_roles is not None,
+        permissions=rpt_permissions_from_claims(
+            claims, now=time.time(), leeway=verifier._clock_skew_seconds
+        ),
     )
 
 
@@ -529,6 +542,13 @@ def require_access(
             resolver=resolver,
         )
 
+        # §11.2 rule 12: an RPT reaches no further than its own permissions, and is not even
+        # checked outside them.
+        if user.permissions is not None and not rpt_covers(
+            user.permissions, action, target_resource_id
+        ):
+            raise await _denied(action, target_resource_id, uma_challenge, challenges, None)
+
         try:
             result = await client.check_access(
                 action, target_resource_id, scope=scope, subject_id=user.user_id
@@ -664,7 +684,7 @@ def require_role(
         then check the verified identity's roles locally (see
         :func:`require_role`'s docstring)."""
         user = await _authenticate(request, verifier, configured_tenant, challenges)
-        if not any(role in user.roles for role in roles):
+        if user.permissions is not None or not any(role in user.roles for role in roles):
             raise HTTPException(
                 status_code=_AUTHZ_DENIED_STATUS,
                 detail={
@@ -703,7 +723,7 @@ def require_scope(
     async def _dependency(request: Request) -> AxiamUser:
         """Authenticate, then check the verified token's scopes locally."""
         user = await _authenticate(request, verifier, configured_tenant, challenges)
-        if not any(scope in user.scopes for scope in scopes):
+        if user.permissions is not None or not any(scope in user.scopes for scope in scopes):
             raise HTTPException(
                 status_code=_AUTHZ_DENIED_STATUS,
                 detail={
@@ -795,11 +815,11 @@ def serve_protected_resource_metadata(
                     )
                 ],
             )
-        if verifier.expected_audience != metadata.document.resource:
+        if verifier.expected_audiences != (metadata.document.resource,):
             raise ValidationError(
                 "serve_protected_resource_metadata",
                 400,
-                f"expected_audience: is {verifier.expected_audience!r} but this document "
+                f"expected_audience: is {verifier.expected_audiences!r} but this document "
                 f"announces {metadata.document.resource!r} — the document would announce one "
                 "identifier while the guard checked aud against another, so every token the "
                 "flow produced would be refused (CONTRACT.md §28)",

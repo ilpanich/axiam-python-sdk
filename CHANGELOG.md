@@ -7,7 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **A route guard now needs an expected audience.** Without one, the FastAPI `require_*`
+  factories, the Django middleware and `verify_access_token` / `verify_with_proofs` /
+  `verify_sender_constrained` raise `ValidationError`. Set `expected_audience=` (Django:
+  `AXIAM_EXPECTED_AUDIENCE`) to `"axiam:user"` for a resource server that serves people,
+  `"axiam:m2m"` for one that serves machines, a list, or your own resource URI. To keep the old
+  behaviour, set `accept_any_tenant_audience=True` (Django: `AXIAM_ACCEPT_ANY_TENANT_AUDIENCE`).
+- **UMA permission tokens are refused by the guards.** A UMA resource server sets
+  `accept_permission_tokens=True` (Django: `AXIAM_ACCEPT_PERMISSION_TOKENS`) and reads
+  `user.permissions`.
+
+### Added
+
+- `JwksVerifier(accept_any_tenant_audience=, accept_permission_tokens=)`, several values for
+  `expected_audience`, `JwksVerifier.expected_audiences`, and `AxiamUser.permissions`.
+  `expected_audience` (the property) is `None` when more than one value is configured.
+
 ### Fixed
+
+- A guard with no expected audience admitted any access token of the tenant, whatever it was
+  issued for.
+- A UMA permission token (RPT) was accepted as a sign-in.
+- A token with an empty `sub` was accepted by the verifier.
 
 - `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
   does. A larger value switched the maximum-age check off. When the option is unset, the skew on

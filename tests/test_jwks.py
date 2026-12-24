@@ -93,7 +93,7 @@ class _FakeJwksEndpoint:
 
 
 def _make_verifier(jwk_dicts: list[dict[str, Any]]) -> tuple[JwksVerifier, _FakeJwksEndpoint]:
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     endpoint = _FakeJwksEndpoint(jwk_dicts)
     endpoint.bind(verifier)
     return verifier, endpoint

@@ -37,6 +37,7 @@ if not django_settings.configured:
     django_settings.configure(
         DEBUG=True,
         USE_TZ=True,
+        AXIAM_ACCEPT_ANY_TENANT_AUDIENCE=True,
         AXIAM_JWKS_BASE_URL="https://axiam.example.test",
         AXIAM_TENANT_SLUG="acme",
     )
@@ -134,7 +135,7 @@ def test_fastapi_accepts_matching_tenant_and_rejects_mismatched_tenant(
     _private_key, jwk_dict = eddsa_keypair
     matching_token, mismatched_token = matching_and_mismatched_tokens
 
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     endpoint = _FakeJwksEndpoint([jwk_dict])
     endpoint.bind(verifier)
 

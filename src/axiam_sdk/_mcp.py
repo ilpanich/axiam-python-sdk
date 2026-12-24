@@ -569,7 +569,7 @@ class McpGuardChallenges:
 
 
 def mcp_guard_challenges(
-    expected_audience: str | None,
+    expected_audience: str | Sequence[str] | None,
     resource_metadata_url: str | None,
     operation: str,
     scope: str | None = None,

@@ -190,18 +190,22 @@ async def test_rest_async_refuses_tls12_and_reaches_tls13(
 
 
 def test_jwks_fetch_floor_is_tls13_even_without_a_custom_ca() -> None:
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     assert verifier._client.ssl_context.minimum_version == _TLS13
 
 
 def test_jwks_fetch_refuses_a_tls12_server(pki: _MtlsPki, tls12_server: _HttpsServer) -> None:
-    verifier = JwksVerifier(tls12_server.base_url, custom_ca=pki.ca_pem)
+    verifier = JwksVerifier(
+        tls12_server.base_url, custom_ca=pki.ca_pem, accept_any_tenant_audience=True
+    )
     with pytest.raises(PyJWKClientConnectionError):
         verifier._client.fetch_data()
 
 
 def test_jwks_fetch_reaches_a_tls13_server(pki: _MtlsPki, tls13_server: _HttpsServer) -> None:
-    verifier = JwksVerifier(tls13_server.base_url, custom_ca=pki.ca_pem)
+    verifier = JwksVerifier(
+        tls13_server.base_url, custom_ca=pki.ca_pem, accept_any_tenant_audience=True
+    )
     assert verifier._client.fetch_data() == {"keys": []}
 
 
@@ -239,7 +243,9 @@ def test_a_caller_context_that_allows_tls12_is_refused() -> None:
     with pytest.raises(ValueError, match="TLSv1_3"):
         AxiamClient(base_url="https://axiam.example.test", tenant_slug="acme", custom_ca=context)
     with pytest.raises(ValueError, match="TLSv1_3"):
-        JwksVerifier("https://axiam.example.test", custom_ca=context)
+        JwksVerifier(
+            "https://axiam.example.test", custom_ca=context, accept_any_tenant_audience=True
+        )
     assert context.minimum_version < _TLS13  # refused, not modified
 
 
@@ -261,7 +267,7 @@ def test_the_floor_is_never_process_global(pki: _MtlsPki) -> None:
     before = ssl.create_default_context().minimum_version
     httpx_before = httpx.create_ssl_context().minimum_version
     AxiamClient(base_url="https://axiam.example.test", tenant_slug="acme", custom_ca=pki.ca_pem)
-    JwksVerifier("https://axiam.example.test")
+    JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     reactor_tls_context()
     assert ssl.create_default_context().minimum_version == before
     assert httpx.create_ssl_context().minimum_version == httpx_before
