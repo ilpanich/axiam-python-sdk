@@ -186,9 +186,10 @@ def test_logout_clears_a_held_device_credential() -> None:
             client.logout()  # N4 rule 3: logout itself is sent WITH the device credential
             assert logout_route.calls.last.request.headers["Authorization"].startswith("Bearer ")
 
-            client.check_access("read", RESOURCE_ID)
-            sent = check_route.calls.last.request
-            assert "Authorization" not in sent.headers, "logout must release the device credential"
+            # §9 rule 8: nothing is left to send, so the call is refused without a wire call.
+            with pytest.raises(AuthError):
+                client.check_access("read", RESOURCE_ID)
+            assert check_route.call_count == 0, "logout must release the device credential"
 
 
 async def test_logout_clears_a_held_device_credential_async() -> None:
@@ -207,9 +208,9 @@ async def test_logout_clears_a_held_device_credential_async() -> None:
             await client.logout()
             assert logout_route.calls.last.request.headers["Authorization"].startswith("Bearer ")
 
-            await client.check_access("read", RESOURCE_ID)
-            sent = check_route.calls.last.request
-            assert "Authorization" not in sent.headers
+            with pytest.raises(AuthError):
+                await client.check_access("read", RESOURCE_ID)
+            assert check_route.call_count == 0
 
 
 # ---------------------------------------------------------------------------

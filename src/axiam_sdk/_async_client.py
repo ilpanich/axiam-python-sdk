@@ -46,6 +46,7 @@ from axiam_sdk._client import (
     BATCH_CHECK_PATH,
     CHECK_PATH,
     DEVICE_AUTH_PATH,
+    EPOCH_EXTENSION,
     LOGIN_PATH,
     LOGOUT_PATH,
     MFA_VERIFY_PATH,
@@ -54,6 +55,7 @@ from axiam_sdk._client import (
     OPAQUE_REGISTER_START_PATH,
     _AxiamClientBase,
     _expose_token,
+    changes_credentials,
 )
 from axiam_sdk._decision_memo import memo_key
 from axiam_sdk._errors import (
@@ -201,6 +203,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     # mTLS device login (CONTRACT.md §6.1 rules 6-10, contract 1.51)
     # ------------------------------------------------------------------
 
+    @changes_credentials
     async def authenticate_device(self) -> DeviceToken:
         """``POST /api/v1/auth/device`` (CONTRACT.md §6.1) — the mTLS device
         login. See :meth:`axiam_sdk.AxiamClient.authenticate_device` for the
@@ -219,6 +222,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     # login / verify_mfa
     # ------------------------------------------------------------------
 
+    @changes_credentials
     async def login(self, email: str, password: str) -> LoginResult:
         """``POST /api/v1/auth/login`` (CONTRACT.md §1). Returns a typed
         :class:`LoginResult`; check ``mfa_required`` before assuming the
@@ -231,6 +235,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_login_response(response)
 
+    @changes_credentials
     async def login_opaque(self, username_or_email: str, password: str) -> LoginResult:
         """OPAQUE login (CONTRACT.md §23) — the password never leaves this process.
 
@@ -333,6 +338,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             ),
         }
 
+    @changes_credentials
     async def verify_mfa(self, mfa_token: Any, code: str) -> LoginResult:
         """``POST /api/v1/auth/mfa/verify`` (CONTRACT.md §1) — completes the
         two-phase flow started by :meth:`login` when ``mfa_required`` was
@@ -357,6 +363,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         itself is ``AuthError`` with no retry (§9.3, Pitfall 4)."""
         self._ensure_open()
         self._on_credential_change()
+        epoch = self._session.refresh_epoch()
         observed_access = self._session.cookie_value(ACCESS_COOKIE)
         if not observed_access:
             raise AuthError("no access token to refresh — call login() first")
@@ -366,10 +373,10 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         # (NullHandler); integrates with the consuming app's logging config.
         self._logger.debug("axiam_sdk: token refresh triggered")
         await self._session.refresh_guard.refresh_if_needed_async(
-            observed_access, lambda: self._do_refresh_async(tenant_id, org_id)
+            observed_access, lambda: self._do_refresh_async(tenant_id, org_id, epoch)
         )
 
-    async def _do_refresh_async(self, tenant_id: str, org_id: str) -> dict[str, Any]:
+    async def _do_refresh_async(self, tenant_id: str, org_id: str, epoch: int) -> dict[str, Any]:
         """Perform the actual ``POST /api/v1/auth/refresh`` call — the
         ``do_refresh`` closure passed to
         :meth:`~axiam_sdk.token.refresh_guard.RefreshGuard.refresh_if_needed_async`
@@ -381,13 +388,21 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         request = self._session.async_client.build_request(
             "POST", "/api/v1/auth/refresh", json=self._refresh_body(tenant_id, org_id)
         )
-        response = await self._rest_send_async(request)
-        return self._handle_refresh_response(response)
+        self._session.require_current(epoch)
+        self._apply_acting_tenant(request)
+        self._apply_bearer_credential(request)
+        try:
+            response = await self._session.send_refresh_async(request)
+        except httpx.TransportError:
+            self._session.require_current(epoch)
+            raise
+        return self._commit_refresh(epoch, response)
 
     # ------------------------------------------------------------------
     # logout
     # ------------------------------------------------------------------
 
+    @changes_credentials
     async def logout(self) -> None:
         """``POST /api/v1/auth/logout`` (CONTRACT.md §1)."""
         self._ensure_open()
@@ -399,10 +414,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         if response.status_code >= 300:
             raise error_from_http_status(response.status_code, "logout failed", response=response)
-        self._session.refresh_guard = type(self._session.refresh_guard)()
-        # CONTRACT.md §6.1 rule 4 / CONTRACT 1.52 N4.4: logout clears a
-        # held device credential, same as it clears the cookie session.
-        self._session.clear_bearer_credential()
+        # §9 rule 8, §6.1 rule 4: nothing of the session stays, whatever the server cleared.
+        self._session.forget_session()
+        self._session.signed_out = True
         # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
         self._principal_scope = None
 
@@ -485,6 +499,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self, path: str, body: dict[str, Any], operation: str, attempt: int
     ) -> dict[str, Any]:
         """One §16 attempt, with its §19 request pair."""
+        self._require_signed_in()
         request = self._session.async_client.build_request("POST", path, json=body)
         with self._telemetry.request(operation, "POST", path, attempt) as span:
             response = await self._rest_send_async(request)
@@ -514,7 +529,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         guard) then retry the failed authz call exactly once. A second
         failure propagates through the caller's own status check (§9.3, no
         retry loop)."""
+        # §9 rule 8: a request of an earlier session is never replayed under the next one.
+        epoch = original_request.extensions.get(EPOCH_EXTENSION, self._session.credential_epoch)
+        self._session.require_current(epoch)
         await self.refresh()
+        self._session.require_current(epoch)
         retry_request = self._session.async_client.build_request(
             original_request.method,
             original_request.url,
@@ -1515,6 +1534,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_sso_start_response(response)
 
+    @changes_credentials
     async def sso_complete(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oidc/callback`` (CONTRACT.md
         §12.1) — step 2 of upstream SSO: consumes the single-use ``state``,
@@ -1603,6 +1623,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_sso_start_oauth2_response(response)
 
+    @changes_credentials
     async def sso_complete_oauth2(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oauth2/callback`` (CONTRACT.md
         §12.1) — step 2 of a plain-OAuth2 login.
@@ -1623,6 +1644,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_federation_session_response(response, "ssoCompleteOauth2")
 
+    @changes_credentials
     async def sso_complete_handoff(self, *, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/handoff`` (CONTRACT.md §12.1) —
         redeem the single-use code the SAML and Apple flows deliver.
@@ -1771,6 +1793,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             self._WA_DISCOVERABLE_FINISH, state_token, response, "webauthn_discoverable_finish"
         )
 
+    @changes_credentials
     async def _webauthn_finish_async(
         self,
         path: str,
@@ -1816,6 +1839,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._session._send_async_credential_free(request)
         return self._webauthn_challenge(response, "webauthn_setup_register_start")
 
+    @changes_credentials
     async def webauthn_setup_register_finish(
         self,
         *,
@@ -1980,6 +2004,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         return self._mfa_enrollment(await self._rest_send_async(request), "mfa_setup_enroll")
 
+    @changes_credentials
     async def mfa_setup_confirm(
         self, *, setup_token: SecretStr | str, totp_code: str
     ) -> LoginResult:

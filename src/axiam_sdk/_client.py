@@ -16,12 +16,14 @@ from __future__ import annotations
 import base64
 import copy
 import dataclasses
+import functools
+import inspect
 import json
 import logging
 import ssl
 import time
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
 from pydantic import SecretStr
@@ -136,6 +138,8 @@ CHECK_PATH = "/api/v1/authz/check"
 BATCH_CHECK_PATH = "/api/v1/authz/check/batch"
 
 ACCESS_COOKIE = "axiam_access"
+#: Request extension recording the credential epoch a request was sent under (§9 rule 8).
+EPOCH_EXTENSION = "axiam_credential_epoch"
 REFRESH_COOKIE = "axiam_refresh"
 
 #: The header an organization-level principal names its acting tenant in —
@@ -230,6 +234,31 @@ def _decode_unverified_claims(token: str) -> dict[str, Any]:
     if not isinstance(claims, dict):
         raise AuthError("access token payload is not a JSON object")
     return claims
+
+
+_Method = TypeVar("_Method", bound=Callable[..., Any])
+
+
+def changes_credentials(method: _Method) -> _Method:
+    """Mark an operation that replaces or ends the session: a refresh it overtakes is discarded
+    (CONTRACT.md §9 rule 8)."""
+    if inspect.iscoroutinefunction(method):
+
+        @functools.wraps(method)
+        async def run_async(self: Any, *args: Any, **kwargs: Any) -> Any:
+            """``method`` inside the session's credential change."""
+            with self._session.credential_change():
+                return await method(self, *args, **kwargs)
+
+        return cast(_Method, run_async)
+
+    @functools.wraps(method)
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        """``method`` inside the session's credential change."""
+        with self._session.credential_change():
+            return method(self, *args, **kwargs)
+
+    return cast(_Method, run)
 
 
 class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLinksMixin):
@@ -767,6 +796,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             self._resolved_tenant_id = tenant_id_claim
 
         self._session.refresh_guard.seed(access, refresh, claims.get("exp"))
+        self._session.signed_out = False
 
         # CONTRACT.md §6.1 rule 6 / CONTRACT 1.52 N4.4 — this is a
         # session-establishing call (login, verify_mfa, OPAQUE finish, MFA
@@ -932,6 +962,16 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         if self._closed or self._session.closed:
             raise NetworkError("client is closed: this client was shut down with close()")
 
+    def _require_signed_in(self) -> None:
+        """After a logout an authenticated call is refused without a wire call."""
+        if self._session.signed_out:
+            raise AuthError("logged out; call login() first")
+
+    def _commit_refresh(self, epoch: int, response: httpx.Response) -> dict[str, Any]:
+        """Adopt a refresh response, unless a login, logout or close overtook it."""
+        self._session.commit_refresh(epoch, response)
+        return self._handle_refresh_response(response)
+
     def _on_credential_change(self) -> None:
         """Drop memoized decisions (§17.1 rule 9).
 
@@ -1052,12 +1092,14 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         (``X-Tenant-ID``, CSRF — §5, §3)."""
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
+        request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
         return self._session._send_sync(request)
 
     async def _rest_send_async(self, request: httpx.Request) -> httpx.Response:
         """Async twin of :meth:`_rest_send_sync`."""
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
+        request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
         return await self._session._send_async(request)
 
     def _check_acting_tenant_gate(self, tenant_id: str) -> str:
@@ -1305,6 +1347,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
     # mTLS device login (CONTRACT.md §6.1 rules 6-10, contract 1.51)
     # ------------------------------------------------------------------
 
+    @changes_credentials
     def authenticate_device(self) -> DeviceToken:
         """``POST /api/v1/auth/device`` (CONTRACT.md §6.1) — the mTLS device
         login. No request body; returns a typed :class:`DeviceToken` and
@@ -1348,6 +1391,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
     # login / verify_mfa
     # ------------------------------------------------------------------
 
+    @changes_credentials
     def login(self, email: str, password: str) -> LoginResult:
         """``POST /api/v1/auth/login`` (CONTRACT.md §1). Returns a typed
         :class:`LoginResult`; check ``mfa_required`` before assuming the
@@ -1360,6 +1404,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         return self._handle_login_response(response)
 
+    @changes_credentials
     def login_opaque(self, username_or_email: str, password: str) -> LoginResult:
         """OPAQUE login (CONTRACT.md §23) — the password never leaves this process.
 
@@ -1544,6 +1589,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             ),
         }
 
+    @changes_credentials
     def verify_mfa(self, mfa_token: Any, code: str) -> LoginResult:
         """``POST /api/v1/auth/mfa/verify`` (CONTRACT.md §1) — completes the
         two-phase flow started by :meth:`login` when ``mfa_required`` was
@@ -1567,6 +1613,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         itself is ``AuthError`` with no retry (§9.3, Pitfall 4)."""
         self._ensure_open()
         self._on_credential_change()
+        epoch = self._session.refresh_epoch()
         observed_access = self._session.cookie_value(ACCESS_COOKIE)
         if not observed_access:
             raise AuthError("no access token to refresh — call login() first")
@@ -1576,10 +1623,10 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         # (NullHandler); integrates with the consuming app's logging config.
         self._logger.debug("axiam_sdk: token refresh triggered")
         self._session.refresh_guard.refresh_if_needed_sync(
-            observed_access, lambda: self._do_refresh_sync(tenant_id, org_id)
+            observed_access, lambda: self._do_refresh_sync(tenant_id, org_id, epoch)
         )
 
-    def _do_refresh_sync(self, tenant_id: str, org_id: str) -> dict[str, Any]:
+    def _do_refresh_sync(self, tenant_id: str, org_id: str, epoch: int) -> dict[str, Any]:
         """Perform the actual ``POST /api/v1/auth/refresh`` call — the
         ``do_refresh`` closure passed to
         :meth:`~axiam_sdk.token.refresh_guard.RefreshGuard.refresh_if_needed_sync`
@@ -1591,13 +1638,21 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "POST", "/api/v1/auth/refresh", json=self._refresh_body(tenant_id, org_id)
         )
-        response = self._rest_send_sync(request)
-        return self._handle_refresh_response(response)
+        self._session.require_current(epoch)
+        self._apply_acting_tenant(request)
+        self._apply_bearer_credential(request)
+        try:
+            response = self._session.send_refresh_sync(request)
+        except httpx.TransportError:
+            self._session.require_current(epoch)
+            raise
+        return self._commit_refresh(epoch, response)
 
     # ------------------------------------------------------------------
     # logout
     # ------------------------------------------------------------------
 
+    @changes_credentials
     def logout(self) -> None:
         """``POST /api/v1/auth/logout`` (CONTRACT.md §1)."""
         self._ensure_open()
@@ -1609,10 +1664,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         if response.status_code >= 300:
             raise error_from_http_status(response.status_code, "logout failed", response=response)
-        self._session.refresh_guard = type(self._session.refresh_guard)()
-        # CONTRACT.md §6.1 rule 4 / CONTRACT 1.52 N4.4: logout clears a
-        # held device credential, same as it clears the cookie session.
-        self._session.clear_bearer_credential()
+        # §9 rule 8, §6.1 rule 4: nothing of the session stays, whatever the server cleared.
+        self._session.forget_session()
+        self._session.signed_out = True
         # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
         self._principal_scope = None
 
@@ -1694,6 +1748,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self, path: str, body: dict[str, Any], operation: str, attempt: int
     ) -> dict[str, Any]:
         """One §16 attempt, with its §19 request pair."""
+        self._require_signed_in()
         request = self._session.sync_client.build_request("POST", path, json=body)
         with self._telemetry.request(operation, "POST", path, attempt) as span:
             response = self._rest_send_sync(request)
@@ -1723,7 +1778,11 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         guard) then retry the failed authz call exactly once. A second
         failure propagates through the caller's own status check (§9.3, no
         retry loop)."""
+        # §9 rule 8: a request of an earlier session is never replayed under the next one.
+        epoch = original_request.extensions.get(EPOCH_EXTENSION, self._session.credential_epoch)
+        self._session.require_current(epoch)
         self.refresh()
+        self._session.require_current(epoch)
         retry_request = self._session.sync_client.build_request(
             original_request.method,
             original_request.url,
@@ -2948,6 +3007,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         return self._handle_sso_start_response(response)
 
+    @changes_credentials
     def sso_complete(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oidc/callback`` (CONTRACT.md
         §12.1) — step 2 of upstream SSO: consumes the single-use ``state``,
@@ -3036,6 +3096,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         return self._handle_sso_start_oauth2_response(response)
 
+    @changes_credentials
     def sso_complete_oauth2(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oauth2/callback`` (CONTRACT.md
         §12.1) — step 2 of a plain-OAuth2 login.
@@ -3056,6 +3117,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         return self._handle_federation_session_response(response, "ssoCompleteOauth2")
 
+    @changes_credentials
     def sso_complete_handoff(self, *, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/handoff`` (CONTRACT.md §12.1) —
         redeem the single-use code the SAML and Apple flows deliver.
@@ -3202,6 +3264,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             self._WA_DISCOVERABLE_FINISH, state_token, response, "webauthn_discoverable_finish"
         )
 
+    @changes_credentials
     def _webauthn_finish_sync(
         self,
         path: str,
@@ -3245,6 +3308,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._session._send_sync_credential_free(request)
         return self._webauthn_challenge(response, "webauthn_setup_register_start")
 
+    @changes_credentials
     def webauthn_setup_register_finish(
         self,
         *,
@@ -3405,6 +3469,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         )
         return self._mfa_enrollment(self._rest_send_sync(request), "mfa_setup_enroll")
 
+    @changes_credentials
     def mfa_setup_confirm(self, *, setup_token: SecretStr | str, totp_code: str) -> LoginResult:
         """``POST /api/v1/auth/mfa/setup/confirm`` (CONTRACT.md §25.1) — finish
         forced enrolment and, with it, the login that was interrupted.

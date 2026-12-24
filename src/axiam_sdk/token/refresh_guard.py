@@ -89,6 +89,21 @@ class RefreshGuard:
             if self._flight is flight:
                 self._flight = None
 
+    def detach(self) -> None:
+        """Let no further caller join the refresh in progress: the session it belongs to is
+        being replaced. Its own callers still receive its outcome (§9 rule 8)."""
+        with self._lock:
+            self._flight = None
+
+    def reset(self) -> None:
+        """Forget every cached token, and detach the refresh in progress."""
+        with self._lock:
+            self._flight = None
+            self._cached_access = None
+            self._cached_refresh = None
+            self._cached_exp = None
+            self._has_any = False
+
     async def refresh_if_needed_async(
         self,
         observed_access: str | None,

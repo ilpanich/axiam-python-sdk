@@ -129,8 +129,11 @@ async def test_async_logout_success_resets_refresh_guard(respx_mock: respx.MockR
     assert logout_route.called
     sent = json.loads(logout_route.calls.last.request.content)
     assert sent["session_id"] == "session-uuid-1"
-    # A fresh guard instance replaces the old one after logout.
-    assert client._session.refresh_guard is not guard_before
+    # The guard forgets the session's tokens (it stays the same object, so an accessor bound
+    # to it, a gRPC token_fn for one, keeps reading the current session).
+    assert client._session.refresh_guard is guard_before
+    assert guard_before.cached_access_token() is None
+    assert guard_before.cached_refresh_token() is None
 
 
 @pytest.mark.asyncio

@@ -27,11 +27,14 @@ import os
 import ssl
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk._errors import AuthError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
@@ -281,6 +284,16 @@ class _Session:
         # both the sync and async REST call paths on this session.
         self.refresh_guard = RefreshGuard()
 
+        # CONTRACT.md §9 rule 8: a refresh may write the session only if no login, logout or
+        # close has happened since it began. The epoch moves when such a change starts and when
+        # it ends; `_changing` counts the ones still in progress.
+        self._epoch_lock = threading.Lock()
+        self.credential_epoch = 0
+        self._changing = 0
+        #: Set by a logout, cleared by the next credential: authenticated calls are then
+        #: refused without a wire call.
+        self.signed_out = False
+
         self._logger = logger
 
         #: CONTRACT.md §6.2 rule 5 — the key-exchange group of the most recent REST response's
@@ -328,8 +341,69 @@ class _Session:
         refresh against.
         """
         self._cookies.jar.clear()
-        self.refresh_guard = RefreshGuard()
+        self.refresh_guard.reset()
         self.bearer_token = token
+        self.signed_out = False
+
+    @contextmanager
+    def credential_change(self) -> Iterator[None]:
+        """Surround an operation that replaces or ends the session (§9 rule 8). A refresh in
+        flight when it starts, or started while it runs, is discarded."""
+        with self._epoch_lock:
+            self.credential_epoch += 1
+            self._changing += 1
+            self.refresh_guard.detach()
+        try:
+            yield
+        finally:
+            with self._epoch_lock:
+                self.credential_epoch += 1
+                self._changing -= 1
+                self.refresh_guard.detach()
+
+    def refresh_epoch(self) -> int:
+        """The epoch a refresh starting now belongs to.
+
+        Raises:
+            AuthError: while a login or logout is in progress.
+        """
+        with self._epoch_lock:
+            if self._changing:
+                raise AuthError("the session is changing; the refresh was not sent")
+            return self.credential_epoch
+
+    def require_current(self, epoch: int) -> None:
+        """Raise ``AuthError`` if the session changed, or closed, since ``epoch``."""
+        if epoch != self.credential_epoch or self.closed:
+            raise AuthError("the session changed while the request was in flight")
+
+    def commit_refresh(self, epoch: int, response: httpx.Response) -> None:
+        """Take a refresh response's cookies and CSRF token into the session, unless it is
+        late, in which case nothing of it is kept."""
+        with self._epoch_lock:
+            self.require_current(epoch)
+            self._cookies.extract_cookies(response)
+            self._capture_csrf(response)
+
+    def send_refresh_sync(self, request: httpx.Request) -> httpx.Response:
+        """Send the refresh on the transport that stores no cookie: httpx stores a response's
+        cookies as soon as it arrives, and this one may turn out to be late."""
+        self._prepare_request(request)
+        return self.bare_sync_client.send(request)
+
+    async def send_refresh_async(self, request: httpx.Request) -> httpx.Response:
+        """Async twin of :meth:`send_refresh_sync`."""
+        self._prepare_request(request)
+        return await self.bare_async_client.send(request)
+
+    def forget_session(self) -> None:
+        """Drop the cookies, the CSRF token, the cached tokens and any device credential."""
+        with self._epoch_lock:
+            self._cookies.jar.clear()
+            with self._csrf_lock:
+                self._csrf_token = None
+            self.refresh_guard.reset()
+            self.bearer_token = None
 
     def clear_bearer_credential(self) -> None:
         """Forget the adopted device credential, if any."""
@@ -679,6 +753,7 @@ class _Session:
         """Close the sync httpx client, if constructed (D-19). Never
         constructs a client merely to close it."""
         self.closed = True
+        self.forget_session()
         if self._sync_client is not None:
             self._sync_client.close()
         if self._bare_sync_client is not None:
@@ -688,6 +763,7 @@ class _Session:
         """Close the async httpx client, if constructed (D-19). Never
         constructs a client merely to close it."""
         self.closed = True
+        self.forget_session()
         if self._async_client is not None:
             await self._async_client.aclose()
         if self._bare_async_client is not None:
