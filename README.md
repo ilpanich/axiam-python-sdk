@@ -370,7 +370,7 @@ plan's C-3 task. Shipped:
 | §1.1.1 / §10.3 — gRPC `validate_token` / `introspect_token` | `AuthzGrpcClient.validate_token()`/`.introspect_token()` and the `AsyncAuthzGrpcClient` twins, on the same channel `check_access`/`get_user_info` already use |
 | §10.1 rule 9 at the default entry point | **Fixed, breaking.** `JwksVerifier.verify_access_token` now refuses any `cnf`-bearing token; the new `verify_with_proofs` is the accept-with-evidence path. See [Local token verification (§10.1)](#local-token-verification-101) |
 | §27.6.1 — `resources[].metadata` | Shipped: `ResourceSpec(metadata=...)` |
-| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`) |
+| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`). One role on several scopes: the listed scopes are the complete list (`remove` entries); needs a 1.75 server |
 | §27.6.1 — `service_accounts` in the manifest | Shipped: `ServiceAccountSpec`, `ManagementManifest(service_accounts=...)`, `axiam_service_account` |
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
@@ -2453,13 +2453,10 @@ shape = ManagementManifest(
             name="Staff",
             description="Everyone",
             roles=(
-                "editor",  # the plain shape -- unchanged, no resource, no inheritance question
-                # a DIFFERENT role: the server keys a binding on (subject, role) with no
-                # resource component, so binding "editor" a second time here -- plain,
-                # scoped, or one of each -- describes a state the server cannot hold, and
-                # `plan()`/`apply()` refuse it client-side before any request (CONTRACT.md
-                # §27.6.1).
+                "editor",  # the plain shape -- tenant-wide, no inheritance question
+                # One role may sit on several scopes. These two are ALL of "reviewer":
                 ScopedRoleBinding(role="reviewer", resource="docs", inherit=False),
+                ScopedRoleBinding(role="reviewer", resource="archive"),
             ),
         ),
     ],
@@ -2479,14 +2476,25 @@ if secret is not None:
   `ResourceSpec` that never mentions `metadata` is silent about it, never a
   request to clear it.
 - **A `RoleBinding`** (`GroupSpec.roles`, `UserSpec.roles`,
-  `ServiceAccountSpec.roles`) **is a role key or a `ScopedRoleBinding`.** A
-  subject holds one role at most once — binding the same role twice, plain
-  and scoped included, is rejected by `plan()`/`apply()` before any request.
+  `ServiceAccountSpec.roles`) **is a role key or a `ScopedRoleBinding`.**
+- **One role on several scopes.** A binding is keyed on `(subject, role, resource)`, so one role
+  may be bound to one subject at several resources and tenant-wide besides; the same scope twice
+  is rejected before any request. For a subject and role the manifest names, the listed scopes are
+  the **complete list**: `apply` removes a direct assignment of that role on any other scope, one
+  made by hand included, so run `plan` first and read the `remove` entries. A role the subject's
+  `roles` does not name is left alone. Moving a role is a `create` and a `remove`, the assign
+  first: if it is refused nothing changed, and if the unassign fails both assignments remain and
+  re-running removes the old one. A new scope carries the `tenant_scope` the subject's other
+  assignments of the role share; when they differ, `plan` fails and that one assignment is made
+  with `roles.assign_to_*`. A subject that does not hold the role yet gets no `tenant_scope`,
+  which in an organization's scope reaches every tenant of it. **Several scopes, and moving a
+  role, need a server that implements contract 1.75**: an older one answers `409` to the new
+  assignment, and nothing is unassigned.
   **A role the manifest declares `RoleSpec(is_global=True, ...)` also refuses
   a `ScopedRoleBinding(..., inherit=False)`** client-side, before any request:
   the server answers `400` to a non-inheriting binding of a global role, so
-  this SDK checks it up front rather than failing mid-`apply`. Changing a
-  binding's resource is an unassign then an assign; if the assign fails, the
+  this SDK checks it up front rather than failing mid-`apply`. Changing
+  `inherit` on one scope is an unassign then an assign; if the assign fails, the
   previous binding is re-assigned and the step's outcome names both, as
   data, not only a message: `StepOutcome.restore_succeeded` (`True`/`False`,
   `None` for every other step) and `StepOutcome.restore_error` (the restore

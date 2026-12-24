@@ -301,9 +301,9 @@ def test_the_same_binding_with_inherit_omitted_sends_no_inherit_key() -> None:
         assert set(sent) == {"group_id", "resource_id"}, "no inherit key when it is not stated"
 
 
-def test_changing_a_bindings_resource_is_unassign_then_assign_in_order() -> None:
-    """Changing a binding's resource is an unassign followed by an assign,
-    in that order, and the server's tenant_scope survives the change."""
+def test_changing_a_bindings_resource_is_assign_then_unassign_in_order() -> None:
+    """Changing a binding's resource is a Create and a Remove, the assign first
+    (contract 1.75), and the server's tenant_scope survives the change."""
     with with_client() as (router, client):
         _tenant_with_one_role_group_and_resource(router)
         router.get(f"{BASE_URL}/api/v1/roles/{ROLE_ID}/groups").mock(
@@ -329,12 +329,15 @@ def test_changing_a_bindings_resource_is_unassign_then_assign_in_order() -> None
         # resource "docs" (RESOURCE_ID) != the server's OTHER_RESOURCE_ID.
         manifest = _manifest_with_scoped_binding(inherit=None)
         plan = client.manifest.plan(manifest)
-        assert [(a.change, a.target) for a in plan.changes()] == [("update", "group-role")]
+        assert [(a.change, a.target) for a in plan.changes()] == [
+            ("create", "group-role"),
+            ("remove", "group-role"),
+        ]
 
         report = client.manifest.apply(manifest)
         assert report.is_complete()
         assert unassign_route.called and assign_route.called
-        # Ordering: the DELETE happened before the POST, in the global call
+        # Ordering: the POST happened before the DELETE, in the global call
         # sequence restricted to the two routes under test (not merely
         # within each route's own call list, and not confused by the
         # unrelated POST /auth/login the with_client() fixture makes first).
@@ -347,7 +350,8 @@ def test_changing_a_bindings_resource_is_unassign_then_assign_in_order() -> None
                 or call.request.url.path.endswith(f"/roles/{ROLE_ID}/groups/{GROUP_ID}")
             )
         ]
-        assert relevant == ["DELETE", "POST"]
+        assert relevant == ["POST", "DELETE"]
+        assert unassign_route.calls[-1].request.url.params["resource_id"] == OTHER_RESOURCE_ID
         sent = json.loads(assign_route.calls[-1].request.content)
         assert sent["resource_id"] == RESOURCE_ID
         assert sent["tenant_scope"] == ["99999999-9999-4999-8999-999999999999"]
@@ -362,7 +366,7 @@ def test_a_failed_rebind_restores_the_previous_binding_and_reports_both_outcomes
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -378,7 +382,7 @@ def test_a_failed_rebind_restores_the_previous_binding_and_reports_both_outcomes
             httpx.Response(204),  # the restore succeeds
         ]
 
-        manifest = _manifest_with_scoped_binding(inherit=None)
+        manifest = _manifest_with_scoped_binding(inherit=False)
         report = client.manifest.apply(manifest)
         assert not report.is_complete()
         failure = report.failure()
@@ -386,7 +390,7 @@ def test_a_failed_rebind_restores_the_previous_binding_and_reports_both_outcomes
         assert "restored" in failure.message
         assert assign_route.call_count == 2
         restore_body = json.loads(assign_route.calls[1].request.content)
-        assert restore_body["resource_id"] == OTHER_RESOURCE_ID
+        assert restore_body["resource_id"] == RESOURCE_ID
 
 
 def _failed_step(report: object) -> object:
@@ -413,7 +417,7 @@ def test_a_failed_rebind_reports_restore_succeeded_as_a_structured_field() -> No
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -429,7 +433,7 @@ def test_a_failed_rebind_reports_restore_succeeded_as_a_structured_field() -> No
             httpx.Response(204),  # the restore succeeds
         ]
 
-        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert not report.is_complete()
         failed = _failed_step(report)
         assert failed.outcome.restore_succeeded is True  # type: ignore[attr-defined]
@@ -459,7 +463,7 @@ def test_a_failed_rebind_whose_restore_also_fails_reports_restore_error() -> Non
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -475,7 +479,7 @@ def test_a_failed_rebind_whose_restore_also_fails_reports_restore_error() -> Non
             httpx.Response(500, json={"error": "internal, second"}),
         ]
 
-        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert not report.is_complete()
         failed = _failed_step(report)
         assert failed.outcome.restore_succeeded is False  # type: ignore[attr-defined]
@@ -494,7 +498,7 @@ async def test_a_failed_rebind_reports_restore_succeeded_as_a_structured_field_a
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -510,14 +514,14 @@ async def test_a_failed_rebind_reports_restore_succeeded_as_a_structured_field_a
             httpx.Response(204),
         ]
 
-        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert not report.is_complete()
         failed = _failed_step(report)
         assert failed.outcome.restore_succeeded is True  # type: ignore[attr-defined]
         assert failed.outcome.restore_error is None  # type: ignore[attr-defined]
 
 
-def test_a_manifest_binding_one_role_to_one_subject_twice_is_rejected_before_any_request() -> None:
+def test_a_manifest_binding_one_role_at_one_scope_twice_is_rejected_before_any_request() -> None:
     manifest = ManagementManifest(
         resources=(ResourceSpec(key="docs", name="documents", resource_type="collection"),),
         roles=(RoleSpec(key="editor", name="Editor", description="Edits"),),
@@ -526,12 +530,12 @@ def test_a_manifest_binding_one_role_to_one_subject_twice_is_rejected_before_any
                 key="staff",
                 name="Staff",
                 description="Everyone",
-                roles=("editor", ScopedRoleBinding(role="editor", resource="docs")),
+                roles=("editor", "editor"),
             ),
         ),
     )
     with with_client() as (router, client):
-        with pytest.raises(NetworkError, match="at most once"):
+        with pytest.raises(NetworkError, match="at most once per scope"):
             client.manifest.plan(manifest)
         assert len(router.calls) == 1, "only the with_client() fixture's own login call"
 
@@ -922,7 +926,7 @@ def test_rebind_of_a_user_binding_succeeds() -> None:
                 json=[
                     {
                         "user": _user(USER_ID, "alice", "alice@example.test"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -936,7 +940,7 @@ def test_rebind_of_a_user_binding_succeeds() -> None:
             return_value=httpx.Response(204)
         )
 
-        report = client.manifest.apply(_manifest_with_scoped_user_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_user_binding(inherit=False))
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
@@ -953,7 +957,7 @@ def test_a_failed_user_rebind_restores_the_previous_binding() -> None:
                 json=[
                     {
                         "user": _user(USER_ID, "alice", "alice@example.test"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -969,14 +973,14 @@ def test_a_failed_user_rebind_restores_the_previous_binding() -> None:
             httpx.Response(204),
         ]
 
-        report = client.manifest.apply(_manifest_with_scoped_user_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_user_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
         assert "restored" in failure.message
         assert assign_route.call_count == 2
         restore_body = json.loads(assign_route.calls[1].request.content)
-        assert restore_body["resource_id"] == OTHER_RESOURCE_ID
+        assert restore_body["resource_id"] == RESOURCE_ID
 
 
 def _tenant_with_one_role_service_account_and_resource(router: respx.MockRouter) -> None:
@@ -1030,7 +1034,7 @@ def test_rebind_of_a_service_account_binding_succeeds() -> None:
                 json=[
                     {
                         "service_account": _service_account(SA_ID, "ci-bot", "CI"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1044,7 +1048,7 @@ def test_rebind_of_a_service_account_binding_succeeds() -> None:
             return_value=httpx.Response(204)
         )
 
-        report = client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=False))
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
@@ -1061,7 +1065,7 @@ def test_a_failed_service_account_rebind_restores_the_previous_binding() -> None
                 json=[
                     {
                         "service_account": _service_account(SA_ID, "ci-bot", "CI"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1077,7 +1081,7 @@ def test_a_failed_service_account_rebind_restores_the_previous_binding() -> None
             httpx.Response(204),
         ]
 
-        report = client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
@@ -1096,7 +1100,7 @@ def test_a_group_rebind_that_also_fails_to_restore_reports_it_was_not_restored()
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1112,7 +1116,7 @@ def test_a_group_rebind_that_also_fails_to_restore_reports_it_was_not_restored()
             httpx.Response(500, json={"error": "internal"}),
         ]
 
-        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
@@ -1129,7 +1133,7 @@ async def test_rebind_of_a_group_binding_succeeds_on_the_async_path() -> None:
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": ["99999999-9999-4999-8999-999999999999"],
                     }
@@ -1143,7 +1147,7 @@ async def test_rebind_of_a_group_binding_succeeds_on_the_async_path() -> None:
             return_value=httpx.Response(204)
         )
 
-        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
@@ -1160,7 +1164,7 @@ async def test_a_failed_rebind_restores_the_previous_binding_on_the_async_path()
                 json=[
                     {
                         "group": _group(GROUP_ID, "Staff", "Everyone"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1176,7 +1180,7 @@ async def test_a_failed_rebind_restores_the_previous_binding_on_the_async_path()
             httpx.Response(204),
         ]
 
-        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
@@ -1221,7 +1225,7 @@ async def test_rebind_of_a_user_binding_succeeds_on_the_async_path() -> None:
                 json=[
                     {
                         "user": _user(USER_ID, "alice", "alice@example.test"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1235,7 +1239,7 @@ async def test_rebind_of_a_user_binding_succeeds_on_the_async_path() -> None:
             return_value=httpx.Response(204)
         )
 
-        report = await client.manifest.apply(_manifest_with_scoped_user_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_user_binding(inherit=False))
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
@@ -1252,7 +1256,7 @@ async def test_a_failed_user_rebind_restores_the_previous_binding_on_the_async_p
                 json=[
                     {
                         "user": _user(USER_ID, "alice", "alice@example.test"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1268,7 +1272,7 @@ async def test_a_failed_user_rebind_restores_the_previous_binding_on_the_async_p
             httpx.Response(204),
         ]
 
-        report = await client.manifest.apply(_manifest_with_scoped_user_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_user_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
@@ -1285,7 +1289,7 @@ async def test_rebind_of_a_service_account_binding_succeeds_on_the_async_path() 
                 json=[
                     {
                         "service_account": _service_account(SA_ID, "ci-bot", "CI"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1299,7 +1303,7 @@ async def test_rebind_of_a_service_account_binding_succeeds_on_the_async_path() 
             return_value=httpx.Response(204)
         )
 
-        report = await client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=False))
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
@@ -1316,7 +1320,7 @@ async def test_a_failed_sa_rebind_restores_the_previous_binding_on_the_async_pat
                 json=[
                     {
                         "service_account": _service_account(SA_ID, "ci-bot", "CI"),
-                        "resource_id": OTHER_RESOURCE_ID,
+                        "resource_id": RESOURCE_ID,
                         "inherit": True,
                         "tenant_scope": None,
                     }
@@ -1332,7 +1336,7 @@ async def test_a_failed_sa_rebind_restores_the_previous_binding_on_the_async_pat
             httpx.Response(204),
         ]
 
-        report = await client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=None))
+        report = await client.manifest.apply(_manifest_with_scoped_sa_binding(inherit=False))
         assert not report.is_complete()
         failure = report.failure()
         assert failure is not None
@@ -1421,12 +1425,10 @@ def test_the_same_global_role_bound_plainly_has_no_such_refusal() -> None:
         assert assign_route.called
 
 
-def test_a_plain_binding_over_a_scoped_assignment_is_an_update() -> None:
-    """A manifest's plain (unscoped) binding over a server assignment that
-    carries a ``resource_id`` is an ``Update``, not ``NoChange``: the plain
-    shape states "no resource", so the next apply unassigns and re-assigns
-    it tenant-wide -- mirroring the Rust reference's
-    ``a_plain_binding_over_a_scoped_assignment_is_an_update``."""
+def test_a_plain_binding_over_a_scoped_assignment_adds_and_removes() -> None:
+    """A manifest's plain (unscoped) binding over a server assignment that carries a
+    ``resource_id`` states another scope: the tenant-wide one is created and the
+    scoped one, which the manifest does not list, is removed (contract 1.75)."""
     manifest = ManagementManifest(
         resources=(ResourceSpec(key="docs", name="documents", resource_type="collection"),),
         roles=(RoleSpec(key="editor", name="Editor", description="Edits"),),
@@ -1455,10 +1457,13 @@ def test_a_plain_binding_over_a_scoped_assignment_is_an_update() -> None:
         )
 
         plan = client.manifest.plan(manifest)
-        assert [(a.change, a.target) for a in plan.changes()] == [("update", "group-role")]
+        assert [(a.change, a.target) for a in plan.changes()] == [
+            ("create", "group-role"),
+            ("remove", "group-role"),
+        ]
 
         report = client.manifest.apply(manifest)
         assert report.is_complete()
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
-        assert set(sent) == {"group_id"}, "the plain shape rebinds with no resource_id at all"
+        assert set(sent) == {"group_id"}, "the plain shape assigns with no resource_id at all"

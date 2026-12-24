@@ -69,7 +69,7 @@ class _RebindFailed(NetworkError):
         self.restore_error = restore_error
 
 
-def _failed_outcome(err: Exception) -> StepOutcome:
+def _failed_outcome(err: Exception, step: Step) -> StepOutcome:
     """The ``StepOutcome`` for a step that raised ``err``. A
     :class:`_RebindFailed` additionally carries its restore attempt's
     outcome as structured fields (§27.6.1); every other failure leaves them
@@ -84,7 +84,18 @@ def _failed_outcome(err: Exception) -> StepOutcome:
     if isinstance(err, ConflictError):
         # §27.6.2 item 5: a 409 is that action's failure, and its sub-code is data on
         # the outcome -- a caller branches on it, never on the message.
-        return StepOutcome("failed", str(err), reason_code=err.reason_code)
+        message = str(err)
+        if step.payload.get("holds_role"):
+            message += (
+                " (holding one role on several scopes needs an AXIAM server that implements "
+                "contract 1.75; nothing was unassigned)"
+            )
+        return StepOutcome("failed", message, reason_code=err.reason_code)
+    if step.kind.startswith("remove-role"):
+        p = step.payload
+        return StepOutcome(
+            "failed", f"{err}; the assignment of role {p['role']!r} {p['where']} remains"
+        )
     return StepOutcome("failed", str(err))
 
 
@@ -233,99 +244,126 @@ def _binding_resource_and_inherit(
     return None, True
 
 
-def _existing_binding(bindings: list[Any], subject_id: str | None, attr: str) -> Any | None:
-    """The one existing assignment naming ``subject_id`` on ``attr`` (e.g.
-    ``"group"``/``"user"``/``"service_account"``), or ``None``. At most one
-    can exist: the server keys assignments on ``(subject, role)`` with no
-    resource component (``has_role`` is ``UNIQUE(in, out)``)."""
-    if subject_id is None:
-        return None
-    for assignment in bindings:
-        subject = getattr(assignment, attr)
-        if subject.id == subject_id:
-            return assignment
-    return None
+def _scope_name(resolved: Resolved, resource_id: str | None) -> str:
+    """How a plan names a scope: the manifest key of a declared resource, else the id."""
+    if resource_id is None:
+        return "tenant-wide"
+    keys = (key for key, known in resolved.resources.items() if known == resource_id)
+    return next((f"on resource {key!r}" for key in keys), f"on resource {resource_id}")
 
 
-def _plan_role_binding(
+def _common_tenant_scope(held: list[Any], summary: str) -> list[str] | None:
+    """The ``tenant_scope`` a new assignment of a role the subject already holds carries: the one
+    all of those assignments have (§27.6.1). Being silent about it must not widen anybody's reach,
+    so differing ones leave no value to carry.
+
+    Raises:
+        ValidationError: the assignments do not all have the same ``tenant_scope``.
+    """
+    distinct = {None if a.tenant_scope is None else frozenset(a.tenant_scope) for a in held}
+    if len(distinct) > 1:
+        raise local_refusal(
+            "manifest.plan",
+            "tenant_scope",
+            f"{summary}: the existing assignments have different tenant_scope values, so there "
+            "is none to give a new one. Make that assignment with roles.assign_to_*",
+        )
+    return held[0].tenant_scope if held else None
+
+
+def _plan_role_bindings(
     push: Any,
     subject_kind: str,
     subject_key: str,
     subject_id: str | None,
     subject_name: str,
-    binding: RoleBinding,
+    role: str,
+    bindings: list[RoleBinding],
     resolved: Resolved,
-    existing_bindings: list[Any],
+    role_side_listing: list[Any],
     subject_attr: str,
     target: Target,
 ) -> None:
-    """The reconciliation :func:`_compute` shares for a group/user/service-
-    account's one role binding (CONTRACT §27.6.1 addition 2, contract 1.51).
+    """Reconcile every scope of one subject and role (CONTRACT §27.6.1, contract 1.75).
 
-    The natural key is ``(subject, role)``; the resource and ``inherit`` are
-    fields on it. ``NoChange`` when the server's assignment of that role
-    names the same resource (``None`` for the plain shape) and the same
-    ``inherit``; ``Update`` (an unassign-then-assign, with restore on
-    failure — carried out by the ``rebind-role`` step) otherwise; ``Create``
-    (``assign-role-to-<kind>``) when no such assignment exists yet — which
-    is also the case while the subject or the role is itself still pending
-    creation earlier in this same ``apply``.
+    The natural key is ``(subject, role, resource)`` and the manifest's scopes are the complete
+    list. A scope listed and held is ``NoChange``, or an ``Update`` when ``inherit`` differs; one
+    listed and not held is a ``Create``; one held and not listed is a ``Remove``. The steps run
+    creates first, then updates, then removes (tenant-wide first, then by resource id), so that
+    access both states give is never lost in between.
     """
-    rk = role_key(binding)
-    role_id = resolved.roles.get(rk)
-    resource_k = resource_key(binding)
-    stated_resource_id, stated_inherit = _binding_resource_and_inherit(binding, resolved)
-    summary = f"role {rk!r} on {subject_kind} {subject_name!r}"
-
-    existing = (
-        _existing_binding(existing_bindings, subject_id, subject_attr)
-        if role_id is not None
-        else None
-    )
-
-    if existing is None:
-        push(
-            "create",
-            target,
-            subject_key,
-            summary,
-            Step(
-                f"assign-role-to-{subject_kind}",
-                subject_key,
-                {
-                    "role": rk,
-                    "subject": subject_key,
-                    "resource": resource_k,
-                    "inherit": stated_inherit,
-                },
-            ),
-        )
-        return
-
-    if existing.resource_id == stated_resource_id and existing.inherit == stated_inherit:
-        push("no-change", target, subject_key, summary, Step("noop", subject_key))
-        return
-
-    push(
-        "update",
-        target,
-        subject_key,
-        summary,
-        Step(
-            "rebind-role",
-            subject_key,
-            {
+    role_id = resolved.roles.get(role)
+    held = {
+        a.resource_id: a
+        for a in role_side_listing
+        if role_id and getattr(a, subject_attr).id == subject_id
+    }
+    assignments = list(held.values())
+    summary = f"role {role!r} on {subject_kind} {subject_name!r}"
+    creates: list[tuple[str, Step]] = []
+    updates: list[tuple[str, Step]] = []
+    for binding in bindings:
+        resource_k = resource_key(binding)
+        resource_id, inherit = _binding_resource_and_inherit(binding, resolved)
+        # A resource still to be created holds nothing yet; it is not the tenant-wide scope.
+        pending = resource_k is not None and resource_id is None
+        existing = None if pending else held.pop(resource_id, None)
+        where = f"on resource {resource_k!r}" if resource_k is not None else "tenant-wide"
+        payload = {
+            "role": role,
+            "subject": subject_key,
+            "resource": resource_k,
+            "inherit": inherit,
+        }
+        if existing is None:
+            step = Step(f"assign-role-to-{subject_kind}", subject_key, payload)
+            creates.append((f"{summary} {where}", step))
+        elif existing.inherit == inherit:
+            push("no-change", target, subject_key, f"{summary} {where}", Step("noop", subject_key))
+        else:
+            payload |= {
                 "subject_kind": subject_kind,
-                "role": rk,
-                "subject": subject_key,
-                "resource": resource_k,
-                "inherit": stated_inherit,
                 "previous_resource_id": existing.resource_id,
                 "previous_inherit": existing.inherit,
                 "tenant_scope": existing.tenant_scope,
-            },
-        ),
-    )
+            }
+            updates.append((f"{summary} {where}", Step("rebind-role", subject_key, payload)))
+
+    carried = _common_tenant_scope(assignments, summary) if creates else None
+    for text, step in creates:
+        step.payload["tenant_scope"] = carried
+        # A 409 on such a create is what a server older than contract 1.75 answers.
+        step.payload["holds_role"] = bool(assignments)
+        note = "" if carried is None else f" (tenant_scope {', '.join(sorted(carried))})"
+        push("create", target, subject_key, text + note, step)
+    for text, step in updates:
+        push("update", target, subject_key, text, step)
+    for resource_id in sorted(held, key=lambda r: (r is not None, r or "")):
+        where = _scope_name(resolved, resource_id)
+        push(
+            "remove",
+            target,
+            subject_key,
+            f"{summary} {where}",
+            Step(
+                f"remove-role-from-{subject_kind}",
+                subject_key,
+                {
+                    "role": role,
+                    "subject": subject_key,
+                    "resource_id": resource_id,
+                    "where": where,
+                },
+            ),
+        )
+
+
+def _by_role(bindings: tuple[RoleBinding, ...]) -> dict[str, list[RoleBinding]]:
+    """A subject's bindings grouped by role, in the manifest's order."""
+    grouped: dict[str, list[RoleBinding]] = {}
+    for binding in bindings:
+        grouped.setdefault(role_key(binding), []).append(binding)
+    return grouped
 
 
 def _compute(
@@ -552,18 +590,19 @@ def _compute(
 
     for group in manifest.groups:
         group_id = resolved.groups.get(group.key)
-        for binding in group.roles:
-            role_id = resolved.roles.get(role_key(binding))
+        for role_ref, bindings in _by_role(group.roles).items():
+            role_id = resolved.roles.get(role_ref)
             group_bindings: list[Any] = (
                 snapshot.role_group_bindings.get(role_id, []) if role_id else []
             )
-            _plan_role_binding(
+            _plan_role_bindings(
                 push,
                 "group",
                 group.key,
                 group_id,
                 group.name,
-                binding,
+                role_ref,
+                bindings,
                 resolved,
                 group_bindings,
                 "group",
@@ -604,18 +643,19 @@ def _compute(
 
     for user in manifest.users:
         user_id = resolved.users.get(user.key)
-        for binding in user.roles:
-            role_id = resolved.roles.get(role_key(binding))
+        for role_ref, bindings in _by_role(user.roles).items():
+            role_id = resolved.roles.get(role_ref)
             user_bindings: list[Any] = (
                 snapshot.role_user_bindings.get(role_id, []) if role_id else []
             )
-            _plan_role_binding(
+            _plan_role_bindings(
                 push,
                 "user",
                 user.key,
                 user_id,
                 user.username,
-                binding,
+                role_ref,
+                bindings,
                 resolved,
                 user_bindings,
                 "user",
@@ -666,18 +706,19 @@ def _compute(
 
     for service_account in manifest.service_accounts:
         service_account_id = resolved.service_accounts.get(service_account.key)
-        for binding in service_account.roles:
-            role_id = resolved.roles.get(role_key(binding))
+        for role_ref, bindings in _by_role(service_account.roles).items():
+            role_id = resolved.roles.get(role_ref)
             sa_bindings: list[Any] = (
                 snapshot.role_service_account_bindings.get(role_id, []) if role_id else []
             )
-            _plan_role_binding(
+            _plan_role_bindings(
                 push,
                 "service_account",
                 service_account.key,
                 service_account_id,
                 service_account.name,
-                binding,
+                role_ref,
+                bindings,
                 resolved,
                 sa_bindings,
                 "service_account",
@@ -1040,9 +1081,11 @@ def _wanted_group_ids(manifest: ManagementManifest, snapshot: Snapshot) -> list[
 
 
 def _status_of(step: Step) -> str:
-    """``created``/``updated``/``unchanged``, from the step's own kind."""
+    """``created``/``updated``/``removed``, from the step's own kind."""
     if step.kind.startswith(("update", "replace")) or step.kind == "rebind-role":
         return "updated"
+    if step.kind.startswith("remove-role"):
+        return "removed"
     return "created"
 
 
@@ -1186,7 +1229,7 @@ class ManifestApi:
             try:
                 secret = self._run(step, resolved)
             except Exception as err:  # noqa: BLE001 — reported, not swallowed.
-                applied.append(AppliedStep(action, _failed_outcome(err)))
+                applied.append(AppliedStep(action, _failed_outcome(err, step)))
                 stopped = True
                 continue
             applied.append(
@@ -1270,6 +1313,16 @@ class ManifestApi:
                 r.service_accounts[step.key],
                 models.UpdateServiceAccount(description=p["description"]),
             )
+        elif step.kind == "remove-role-from-group":
+            c.roles.unassign_from_group(
+                r.roles[p["role"]], r.groups[p["subject"]], p["resource_id"]
+            )
+        elif step.kind == "remove-role-from-user":
+            c.roles.unassign_from_user(r.roles[p["role"]], r.users[p["subject"]], p["resource_id"])
+        elif step.kind == "remove-role-from-service_account":
+            c.roles.unassign_from_service_account(
+                r.roles[p["role"]], r.service_accounts[p["subject"]], p["resource_id"]
+            )
         elif step.kind == "assign-role-to-group":
             c.roles.assign_to_group(
                 r.roles[p["role"]],
@@ -1279,7 +1332,7 @@ class ManifestApi:
                         r.groups[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )
@@ -1292,7 +1345,7 @@ class ManifestApi:
                         r.users[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )
@@ -1305,7 +1358,7 @@ class ManifestApi:
                         r.service_accounts[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )
@@ -1352,8 +1405,8 @@ class ManifestApi:
         return None
 
     def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
-        """``rebind-role``: unassign, then assign the new shape — CONTRACT
-        §27.6.1's "there is no update endpoint" rule. If the assign fails,
+        """``rebind-role``: one scope's ``inherit`` changes, so unassign, then assign —
+        CONTRACT §27.6.1, "there is no update endpoint". If the assign fails,
         re-assign the previous binding (same resource, same ``inherit``) and
         report both outcomes; ``tenant_scope`` is carried across unchanged
         either way, so a re-assignment never silently widens an
@@ -1571,7 +1624,7 @@ class AsyncManifestApi:
             try:
                 secret = await self._run(step, resolved)
             except Exception as err:  # noqa: BLE001 — reported, not swallowed.
-                applied.append(AppliedStep(action, _failed_outcome(err)))
+                applied.append(AppliedStep(action, _failed_outcome(err, step)))
                 stopped = True
                 continue
             applied.append(
@@ -1657,6 +1710,18 @@ class AsyncManifestApi:
                 r.service_accounts[step.key],
                 models.UpdateServiceAccount(description=p["description"]),
             )
+        elif step.kind == "remove-role-from-group":
+            await c.roles.unassign_from_group(
+                r.roles[p["role"]], r.groups[p["subject"]], p["resource_id"]
+            )
+        elif step.kind == "remove-role-from-user":
+            await c.roles.unassign_from_user(
+                r.roles[p["role"]], r.users[p["subject"]], p["resource_id"]
+            )
+        elif step.kind == "remove-role-from-service_account":
+            await c.roles.unassign_from_service_account(
+                r.roles[p["role"]], r.service_accounts[p["subject"]], p["resource_id"]
+            )
         elif step.kind == "assign-role-to-group":
             await c.roles.assign_to_group(
                 r.roles[p["role"]],
@@ -1666,7 +1731,7 @@ class AsyncManifestApi:
                         r.groups[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )
@@ -1679,7 +1744,7 @@ class AsyncManifestApi:
                         r.users[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )
@@ -1692,7 +1757,7 @@ class AsyncManifestApi:
                         r.service_accounts[p["subject"]],
                         _resource_step_id(r, p["resource"]),
                         _inherit_wire(p["inherit"]),
-                        None,
+                        p["tenant_scope"],
                     )
                 ),
             )

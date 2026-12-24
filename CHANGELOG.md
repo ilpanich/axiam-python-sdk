@@ -23,12 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more than 300 s ahead of the clock, is `invalid_request`: keep the host clock synchronized. A
   custom `ReplayStore` is now asked to keep a `jti` for the window plus 600 s.
 
+- **`manifest.apply` removes assignments the manifest does not list.** For each subject and role
+  a manifest names, the scopes it lists are now the complete list: a direct assignment of that
+  role on any other scope, one made by hand included, is unassigned. Run `plan` first and read the
+  `remove` entries. Moving a role, or giving one a second scope, needs a server that implements
+  contract 1.75; against an older one `apply` stops at the `409` and unassigns nothing, so keep
+  the previous SDK until the server is upgraded if you move roles with a manifest.
+
 - **Empty secrets and NaN tolerances are refused.** An empty AMQP signing key raises `ValueError`,
   an empty webhook secret `WebhookVerifyError`, and a NaN `skew_seconds` or
   `oidc_clock_skew_sec` `ValueError`.
 
 ### Added
 
+- Manifests: one role on several scopes for one subject. New plan change `"remove"` and outcome
+  status `"removed"` (`Change` and `Status` each gain a value: exhaustive matches need it). Moving
+  a role is now a `create` then a `remove`, not an `update`.
 - Key exchange: on Python 3.15+ with OpenSSL 3.5+, the REST, JWKS and AMQP connections also offer
   `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` after `X25519MLKEM768`. Older Pythons and gRPC are
   unchanged.

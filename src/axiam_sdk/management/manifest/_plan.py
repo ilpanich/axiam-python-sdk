@@ -26,8 +26,9 @@ __all__ = [
     "StepOutcome",
 ]
 
-Change = Literal["create", "update", "no-change"]
-"""Whether reconciling one spec would create, update, or do nothing."""
+Change = Literal["create", "update", "remove", "no-change"]
+"""Whether reconciling one spec would create, update, or do nothing. ``remove`` exists for role
+bindings only: an assignment of a role the manifest names, on a scope it does not list."""
 
 Target = Literal[
     "resource",
@@ -48,7 +49,7 @@ Target = Literal[
 ]
 """Which part of the manifest an action came from."""
 
-Status = Literal["created", "updated", "unchanged", "failed", "not-attempted"]
+Status = Literal["created", "updated", "removed", "unchanged", "failed", "not-attempted"]
 """What actually became of one planned step."""
 
 
@@ -57,7 +58,7 @@ class PlannedAction:
     """One step of a plan."""
 
     change: Change
-    """Whether this step creates, updates, or does nothing."""
+    """Whether this step creates, updates, removes, or does nothing."""
 
     target: Target
     """What kind of thing it acts on."""
@@ -104,7 +105,7 @@ class StepOutcome:
     """What actually happened to one planned step."""
 
     status: Status
-    """``created``, ``updated``, ``unchanged``, ``failed`` or ``not-attempted``."""
+    """``created``, ``updated``, ``removed``, ``unchanged``, ``failed`` or ``not-attempted``."""
 
     message: str | None = None
     """The error the server or transport gave, on a ``failed`` step only."""
@@ -203,7 +204,7 @@ class ApplyReport:
 
     def changed_count(self) -> int:
         """How many steps actually changed something."""
-        return sum(1 for s in self.steps if s.outcome.status in ("created", "updated"))
+        return sum(1 for s in self.steps if s.outcome.status in ("created", "updated", "removed"))
 
     def client_secret(self, manifest_key: str) -> SecretStr | None:
         """The one-time ``client_secret`` an ``apply`` minted for the
@@ -391,29 +392,28 @@ def _validate_role_bindings(
     service accounts (CONTRACT §27.6.1, contract 1.51):
 
     - every named role and resource actually exists in the manifest;
-    - **a subject holds a role at most once** (§27.6.1: the server keys
-      assignments on ``(subject, role)`` with no resource component, so a
-      manifest binding one role to one subject twice — plain, scoped, or
-      one of each — describes a state the server cannot hold, and is
-      rejected before any request);
+    - **a subject holds a role at most once per scope** (§27.6.1, contract 1.75): the same
+      role on the same resource twice, or tenant-wide twice, describes a state the server cannot
+      hold and is rejected before any request;
     - a global role bound with ``inherit: false`` is refused by the server
       with 400 (§27.6.1 addition 2's last rule); this SDK checks it
       client-side, matching the Rust reference's choice among the two the
       contract leaves open (MAY).
     """
-    seen_roles: set[str] = set()
+    seen: set[tuple[str, str | None]] = set()
     for binding in bindings:
         rk = role_key(binding)
         rname = f"{kind} {subject_key!r}"
         if rk not in role_keys:
             problems.append(f"{rname} is assigned role {rk!r}, which no role declares")
-        if rk in seen_roles:
+        resource = resource_key(binding)
+        if (rk, resource) in seen:
+            where = "tenant-wide" if resource is None else f"at resource {resource!r}"
             problems.append(
-                f"{rname} binds role {rk!r} more than once — a subject holds a role at "
-                f"most once (CONTRACT §27.6.1); the server keys assignments on "
-                f"(subject, role) with no resource component"
+                f"{rname} binds role {rk!r} {where} more than once: a subject holds a role at "
+                f"most once per scope (CONTRACT §27.6.1)"
             )
-        seen_roles.add(rk)
+        seen.add((rk, resource))
 
         if isinstance(binding, ScopedRoleBinding):
             if binding.resource not in resource_keys:
