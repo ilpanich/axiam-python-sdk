@@ -344,7 +344,7 @@ async def _on_message(
     nack and one security event, and the caller goes on to the next delivery.
     """
     if nonce_store is None:
-        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds)
+        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds + 1)
 
     async with message.process(ignore_processed=True):
         # Verification MUST happen before anything else touches the body — the handler must
@@ -411,7 +411,7 @@ async def consume(
     ``issued_at`` may drift from wall-clock now (default 300s / 5 minutes)
     before a message is rejected as stale. ``nonce_store`` is an optional
     injectable :class:`axiam_sdk.amqp._replay.NonceStore`; if omitted, a
-    single store with TTL ``2 * skew_seconds`` is created here — once, for
+    single store with TTL ``2 * skew_seconds + 1`` is created here — once, for
     the lifetime of this ``consume()`` call — and threaded through every
     delivery's ``_on_message`` invocation so nonce replay detection
     persists across the whole consumer loop rather than resetting per
@@ -432,7 +432,7 @@ async def consume(
     if logger is None:
         logger = _DEFAULT_LOGGER
     if nonce_store is None:
-        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds)
+        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds + 1)
 
     await channel.set_qos(prefetch_count=prefetch)
     queue = await channel.declare_queue(queue_name, durable=True, passive=True)

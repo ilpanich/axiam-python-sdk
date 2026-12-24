@@ -63,7 +63,8 @@ class NonceStore:
     def __init__(self, ttl_seconds: float) -> None:
         """Build an empty store with entries expiring ``ttl_seconds`` after
         they are recorded. Callers should size this to cover the freshness
-        window with margin — :func:`consume` uses ``2 * skew_seconds``."""
+        window with margin — :func:`consume` uses ``2 * skew_seconds + 1``, since the window
+        is closed at both ends."""
         self._ttl_seconds = ttl_seconds
         self._seen: dict[str, float] = {}
 

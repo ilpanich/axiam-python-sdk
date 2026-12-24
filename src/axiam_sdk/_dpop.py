@@ -388,7 +388,8 @@ def verify_dpop_proof(
     jti = claims.get("jti")
     if not isinstance(jti, str) or not jti:
         raise AuthError("DPoP proof is missing a non-empty jti")
-    if not jti_store.claim(jti, float(iat) + leeway_seconds):
+    # One second past the window, which includes its far end.
+    if not jti_store.claim(jti, float(iat) + leeway_seconds + 1):
         raise AuthError("DPoP proof jti has already been used (replay)")
 
     return jkt

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: replay stores
+
+- **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
+  the last instant its message is still accepted. A caller's `JtiStore` is handed the later time.
+  A `NonceStore` you build yourself should use `2 * skew_seconds + 1`.
+
 ### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
 
 - **A request is not repeated under another session.** The gRPC clients' retry after
