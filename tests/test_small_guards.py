@@ -223,3 +223,34 @@ def test_an_infinite_replay_skew_is_stale() -> None:
 def test_an_infinite_reactor_skew_is_stale() -> None:
     assert not is_fresh(AT, LATER, INF)
     assert not is_fresh(AT, AT, INF)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_ack_keeps_the_nonce() -> None:
+    """Only the consumer's own requeue releases a nonce: the handler ran, so it must not again."""
+
+    class AckFails(RecordingMessage):
+        async def ack(self, multiple: bool = False) -> None:
+            raise ConnectionError("channel closed")
+
+    handled: list[dict[str, Any]] = []
+
+    async def handler(event: dict[str, Any]) -> None:
+        handled.append(event)
+
+    store = NonceStore(ttl_seconds=600)
+    for message in (AckFails(VALID_BODY), RecordingMessage(VALID_BODY)):
+        try:
+            await _on_message(
+                message,
+                VALID_SIGNING_KEY,
+                handler,
+                logging.getLogger("t"),
+                tenant_id=VALID_MESSAGE["tenant_id"],
+                message_type="authz_request",
+                nonce_store=store,
+                now=datetime.fromisoformat(VALID_MESSAGE["issued_at"].replace("Z", "+00:00")),
+            )
+        except ConnectionError:
+            pass
+    assert len(handled) == 1
