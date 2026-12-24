@@ -11,12 +11,14 @@ never mapped onto roles; the granted scopes are a separate member (``scopes``) t
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from collections.abc import Mapping
 from typing import Any
 
 from axiam_sdk._models import RptPermission
+from axiam_sdk._time_claims import is_numeric_date
 
 _UUID_RE = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -46,7 +48,9 @@ def scopes_from_claims(claims: Mapping[str, Any]) -> list[str]:
 def parse_rpt_permissions(value: object) -> tuple[RptPermission, ...] | None:
     """A ``permissions`` claim as RPT entries, or ``None`` when it is not well-formed (§10.1 rule
     14 item 3): an array of objects with a UUID string ``resource_id``, an array of strings
-    ``resource_scopes`` and an integer ``exp``. ``[]`` is well-formed and grants nothing."""
+    ``resource_scopes`` and a numeric ``exp``
+    (``5.0``, ``1e10`` and fractions included; whole seconds are rounded down). ``[]`` is
+    well-formed and grants nothing."""
     if not isinstance(value, list):
         return None
     entries: list[RptPermission] = []
@@ -61,10 +65,12 @@ def parse_rpt_permissions(value: object) -> tuple[RptPermission, ...] | None:
             and _UUID_RE.fullmatch(resource_id)
             and isinstance(scopes, list)
             and all(isinstance(scope, str) for scope in scopes)
-            and type(exp) is int  # not a bool
+            and is_numeric_date(exp)
         ):
             return None
-        entries.append(RptPermission(resource_id=resource_id, resource_scopes=scopes, exp=exp))
+        entries.append(
+            RptPermission(resource_id=resource_id, resource_scopes=scopes, exp=math.floor(exp))
+        )
     return tuple(entries)
 
 

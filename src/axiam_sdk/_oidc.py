@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import threading
 import time
@@ -2313,9 +2314,9 @@ class _OidcMixin:
         skew = int(resolve_clock_skew_sec(self._oidc_clock_skew_sec))
         exp = claims.get("exp")
         iat = claims.get("iat")
-        if not isinstance(exp, int) or exp + skew < now:
+        if exp is None or math.floor(exp) + skew < now:
             raise AuthError("logout token has expired")
-        if not isinstance(iat, int) or iat - skew > now:
+        if iat is None or math.ceil(iat) - skew > now:
             raise AuthError("logout token was issued in the future")
         if now - iat > MAX_LOGOUT_TOKEN_AGE_SECONDS + skew:
             raise AuthError("logout token is too old to be a live delivery")

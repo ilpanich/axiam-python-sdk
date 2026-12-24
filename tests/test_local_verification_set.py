@@ -59,6 +59,7 @@ from axiam_sdk._jwks import (  # noqa: E402
     verify_certificate_binding,
     verify_token_binding,
 )
+from axiam_sdk._time_claims import invalid_time_claim
 from axiam_sdk.django.middleware import AxiamAuthMiddleware  # noqa: E402
 from axiam_sdk.fastapi import AxiamUser, require_authenticated_user  # noqa: E402
 
@@ -138,7 +139,7 @@ def keypair() -> tuple[Ed25519PrivateKey, dict[str, Any]]:
 def valid_claims() -> dict[str, Any]:
     """A fully §10.1-conformant claim set: numeric ``exp`` in the future,
     matching ``tenant_id``, and a ``sub``."""
-    return {"sub": "user-1", "tenant_id": _TENANT, "exp": time.time() + 3600}
+    return {"sub": "user-1", "tenant_id": _TENANT, "exp": int(time.time()) + 3600}
 
 
 def _verifier(jwk_dict: dict[str, Any], **kwargs: Any) -> tuple[JwksVerifier, _FakeJwksEndpoint]:
@@ -239,7 +240,7 @@ def test_expired_token_is_rejected(keypair, valid_claims) -> None:
     """§10.1 rule 2: an ``exp`` in the past (beyond the skew) MUST be rejected."""
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict)
-    token = _sign(private_key, {**valid_claims, "exp": time.time() - 3600})
+    token = _sign(private_key, {**valid_claims, "exp": int(time.time()) - 3600})
     with pytest.raises(AuthError):
         verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
@@ -288,7 +289,7 @@ def test_future_nbf_is_rejected(keypair, valid_claims) -> None:
     MUST be rejected."""
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict)
-    token = _sign(private_key, {**valid_claims, "nbf": time.time() + 3600})
+    token = _sign(private_key, {**valid_claims, "nbf": int(time.time()) + 3600})
     with pytest.raises(AuthError):
         verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
@@ -449,7 +450,7 @@ def test_clock_skew_absorbs_a_just_expired_token(keypair, valid_claims) -> None:
     """§10.1 rule 7: the leeway applies to ``exp``."""
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict)
-    token = _sign(private_key, {**valid_claims, "exp": time.time() - 10})
+    token = _sign(private_key, {**valid_claims, "exp": int(time.time()) - 10})
     assert verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
 
@@ -457,7 +458,7 @@ def test_clock_skew_absorbs_a_just_future_nbf(keypair, valid_claims) -> None:
     """§10.1 rule 7: the same leeway applies to ``nbf``."""
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict)
-    token = _sign(private_key, {**valid_claims, "nbf": time.time() + 10})
+    token = _sign(private_key, {**valid_claims, "nbf": int(time.time()) + 10})
     assert verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
 
@@ -474,7 +475,7 @@ def test_clock_skew_may_be_tightened_to_zero(keypair, valid_claims) -> None:
     to zero, and a just-expired token is then rejected."""
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict, clock_skew_seconds=0)
-    token = _sign(private_key, {**valid_claims, "exp": time.time() - 10})
+    token = _sign(private_key, {**valid_claims, "exp": int(time.time()) - 10})
     with pytest.raises(AuthError):
         verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
@@ -495,17 +496,15 @@ def test_signature_only_primitive_is_named_to_advertise_its_omission(keypair, va
 
 
 def test_numeric_claim_assertion_is_independent_of_pyjwt() -> None:
-    """The ``exp``/``nbf`` JSON-type assertion is a defence-in-depth layer that
-    does NOT delegate to PyJWT's ``require``/``verify_exp``: the SEC-071/SEC-080
-    lesson is that each layer looked complete in isolation. Exercised directly
-    so the layer is proven on its own, not merely via the paths PyJWT happens
-    to reject first."""
-    assert JwksVerifier._assert_numeric_claim({"exp": 1}, "exp", required=True) is None
-    assert JwksVerifier._assert_numeric_claim({}, "nbf", required=False) is None
-    with pytest.raises(AuthError, match="missing the required exp claim"):
-        JwksVerifier._assert_numeric_claim({}, "exp", required=True)
-    with pytest.raises(AuthError, match="not a JSON number"):
-        JwksVerifier._assert_numeric_claim({"exp": "1"}, "exp", required=True)
+    """The time-claim check is a defence-in-depth layer that does NOT delegate to PyJWT's
+    ``require``/``verify_exp``: the SEC-071/SEC-080 lesson is that each layer looked complete in
+    isolation. Exercised directly so the layer is proven on its own, not merely via the paths
+    PyJWT happens to reject first. A missing required ``exp`` is PyJWT's ``require``, pinned by
+    the negative set below."""
+    assert invalid_time_claim({"exp": 1}) is None
+    assert invalid_time_claim({}) is None
+    assert invalid_time_claim({"exp": "1"}) == "exp"
+    assert invalid_time_claim({"exp": 1, "nbf": None}) == "nbf"
 
 
 # --- The same set, enforced through the two framework guards ---------------
@@ -516,11 +515,11 @@ def _negative_tokens(
 ) -> dict[str, str]:
     """The §10.1 required negative set, as signed/assembled tokens."""
     return {
-        "expired": _sign(private_key, {**valid_claims, "exp": time.time() - 3600}),
+        "expired": _sign(private_key, {**valid_claims, "exp": int(time.time()) - 3600}),
         "no_exp": _sign(private_key, {k: v for k, v in valid_claims.items() if k != "exp"}),
         "non_numeric_exp": _sign(private_key, {**valid_claims, "exp": "not-a-number"}),
         "numeric_string_exp": _sign(private_key, {**valid_claims, "exp": "9999999999"}),
-        "future_nbf": _sign(private_key, {**valid_claims, "nbf": time.time() + 3600}),
+        "future_nbf": _sign(private_key, {**valid_claims, "nbf": int(time.time()) + 3600}),
         "other_tenant": _sign(private_key, {**valid_claims, "tenant_id": _OTHER_TENANT}),
         "no_tenant_id": _sign(
             private_key, {k: v for k, v in valid_claims.items() if k != "tenant_id"}
@@ -765,7 +764,7 @@ def test_the_guard_verifies_the_caller_token_and_no_other(keypair, valid_claims)
     private_key, jwk_dict = keypair
     verifier, _endpoint = _verifier(jwk_dict)
 
-    expired = _sign(private_key, {**valid_claims, "exp": time.time() - 3600})
+    expired = _sign(private_key, {**valid_claims, "exp": int(time.time()) - 3600})
     healthy = _sign(private_key, valid_claims)
 
     seen: list[str] = []

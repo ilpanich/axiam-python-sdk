@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups, roles or service accounts with one `name`, under different keys now fail `plan` and
   `apply` before any request. Merge them into one spec.
 
+- **Time claims are range-checked.** A token whose `exp`, `nbf` or `iat` is not a number from 0
+  to 253402300799 is refused.
+
 - **A route guard now needs an expected audience.** Without one, the FastAPI `require_*`
   factories, the Django middleware and `verify_access_token` / `verify_with_proofs` /
   `verify_sender_constrained` raise `ValidationError`. Set `expected_audience=` (Django:
@@ -57,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A manifest with two specs of one natural name made each `apply` remove what the other listed.
 - An infinite tolerance switched the webhook, DPoP, AMQP and reactor freshness checks off.
+- A huge or infinite `exp`, `nbf` or `iat` raised `OverflowError` (a 500 instead of a 401) on the
+  token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
+  now be written `5.0`, `1e10` or with a fraction.
 - A guard with no expected audience admitted any access token of the tenant, whatever it was
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.

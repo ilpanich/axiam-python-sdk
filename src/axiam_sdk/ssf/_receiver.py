@@ -32,6 +32,7 @@ from axiam_sdk._errors import AuthError, AuthzError, NetworkError, network_error
 from axiam_sdk._jwks import ACCEPTED_ALGORITHMS, is_usable_jwk
 from axiam_sdk._retry import retry_async, retry_sync, status_is_retryable
 from axiam_sdk._telemetry import SsfUnjudged, TelemetryDispatcher, UnjudgedCategory
+from axiam_sdk._time_claims import invalid_time_claim
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._async_client import AsyncAxiamClient
@@ -620,11 +621,15 @@ class _ReceiverCore:
         jti = claims.get("jti")
         if not isinstance(jti, str) or not jti:
             raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "no jti")
+        if (name := invalid_time_claim(claims)) is not None:
+            raise SetVerificationError(
+                SetFailureReason.INVALID_REQUEST,
+                f"{name} is not a JSON number in the accepted range",
+            )
         iat = claims.get("iat")
-        if isinstance(iat, bool) or not isinstance(iat, int | float):
+        if iat is None:
             raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "no numeric iat")
         now = self.wall_clock()
-        # Written as one chain so that a NaN or infinite `iat` is refused too.
         if not now - self.replay_window <= iat <= now + _MAX_IAT_AHEAD_SECONDS:
             raise SetVerificationError(
                 SetFailureReason.INVALID_REQUEST, "iat is older than the replay window or too new"

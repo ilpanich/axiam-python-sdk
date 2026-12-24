@@ -29,6 +29,7 @@ from jwt.exceptions import PyJWTError
 from axiam_sdk._errors import AuthError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import IdTokenClaims
+from axiam_sdk._time_claims import invalid_time_claim
 
 #: Reject the JOSE header ``alg`` unless it is exactly this value (rule 1).
 ID_TOKEN_ALG = "EdDSA"
@@ -177,6 +178,11 @@ def check_id_token_claims(
     # as REQUIRED: a token with no expiry could never satisfy "exp must be
     # in the future", so its absence is an expiry failure rather than a
     # free pass (port-brief-addendum item 11).
+    if (name := invalid_time_claim(claims)) is not None:
+        raise id_token_auth_error(
+            "token_expired", f"{name} claim is not a JSON number in the accepted range"
+        )
+
     exp = claims.get("exp")
     if not isinstance(exp, (int, float)):
         raise id_token_auth_error("token_expired", "exp claim is missing or not a number")
@@ -190,7 +196,7 @@ def check_id_token_claims(
         raise id_token_auth_error("token_expired", "iat is in the future")
 
     nbf = claims.get("nbf")
-    if isinstance(nbf, (int, float)) and nbf - skew > now_sec:
+    if nbf is not None and nbf - skew > now_sec:
         raise id_token_auth_error("token_expired", "nbf is in the future")
 
     # Rule 6 — mandatory for oidc_exchange, skipped when the caller supplied
@@ -202,7 +208,11 @@ def check_id_token_claims(
                 "nonce_mismatch", "nonce claim is absent or does not match the request nonce"
             )
 
-    return IdTokenClaims.model_validate(claims)
+    # The model holds whole seconds; round so that the token never lives longer.
+    rounded = {**claims, "exp": math.floor(exp), "iat": math.ceil(iat)}
+    if nbf is not None:
+        rounded["nbf"] = math.ceil(nbf)
+    return IdTokenClaims.model_validate(rounded)
 
 
 def validate_id_token(

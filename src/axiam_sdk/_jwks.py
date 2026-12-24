@@ -67,6 +67,7 @@ from urllib.error import HTTPError
 import jwt
 from jwt import PyJWK, PyJWKClient
 from jwt.exceptions import (
+    DecodeError,
     ExpiredSignatureError,
     ImmatureSignatureError,
     InvalidIssuedAtError,
@@ -83,6 +84,7 @@ from axiam_sdk._mcp import McpGuardChallenges, mcp_guard_challenges
 from axiam_sdk._revocation_feed import RevocationFeed
 from axiam_sdk._session import build_trust_context, validate_custom_ca
 from axiam_sdk._telemetry import ConfigClamped, TelemetryDispatcher, TelemetryHook
+from axiam_sdk._time_claims import starts_in_the_future, unverified_invalid_time_claim
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -689,6 +691,8 @@ class JwksVerifier:
             raise ValueError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
 
         signing_key = self._get_signing_key(token)
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise DecodeError(f"token {name} claim is not a usable JSON number")
 
         return jwt.decode(
             token,
@@ -758,8 +762,15 @@ class JwksVerifier:
                 reason="unknown_kid",
             ) from exc
 
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise AuthError(
+                f"logout token validation failed (token_expired): {name} is not a "
+                "JSON number in the accepted range",
+                reason="token_expired",
+            )
+
         try:
-            return jwt.decode(
+            claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
                 algorithms=list(ACCEPTED_ALGORITHMS),
@@ -779,6 +790,7 @@ class JwksVerifier:
                 "logout token validation failed (invalid_signature): the token is not valid",
                 reason="invalid_signature",
             ) from exc
+        return claims
 
     def _verify_claims(self, token: str, *, expected_tenant_id: str | None) -> dict[str, Any]:
         """CONTRACT.md §10.1 rules **1-8** — everything except the sender
@@ -876,6 +888,10 @@ class JwksVerifier:
             "require": required,
         }
 
+        # Before any time check: PyJWT would overflow on a huge or infinite value.
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise AuthError(f"token {name} claim is not a JSON number in the accepted range")
+
         try:
             claims: dict[str, Any] = jwt.decode(
                 token,
@@ -897,6 +913,9 @@ class JwksVerifier:
             # letting it surface as an unhandled 500 in a caller's guard.
             raise AuthError("token claims are malformed") from exc
 
+        if (name := starts_in_the_future(claims, self._clock_skew_seconds)) is not None:
+            raise AuthError(f"token {name} is in the future")
+
         # Rule 11 (contract 1.68, N14): a ``purpose`` member marks an MFA
         # challenge, MFA setup or WebAuthn state token, which AXIAM signs with
         # this same key. Read from the verified payload itself, whatever its
@@ -914,12 +933,6 @@ class JwksVerifier:
                 raise AuthError("token is a UMA permission token, not a sign-in")
             if parse_rpt_permissions(claims["permissions"]) is None:
                 raise AuthError("token carries an unreadable permissions claim")
-
-        # Rules 2/3, JSON-type half. PyJWT coerces `exp`/`nbf` with `int()`,
-        # so a string "9999999999" passes its own check; §10.1 requires the
-        # claim to be a JSON number, and a bool is not one either.
-        self._assert_numeric_claim(claims, "exp", required=True)
-        self._assert_numeric_claim(claims, "nbf", required=False)
 
         # Rule 4, assertion half.
         tenant_id = claims.get("tenant_id")
@@ -1115,29 +1128,6 @@ class JwksVerifier:
             "does not affect the rejection itself.)",
             expected,
         )
-
-    @staticmethod
-    def _assert_numeric_claim(claims: dict[str, Any], name: str, *, required: bool) -> None:
-        """Assert ``claims[name]`` is a real JSON number (CONTRACT.md §10.1
-        "wrong JSON type MUST cause rejection").
-
-        Args:
-            claims: The decoded claims dict.
-            name: The claim to type-check (``exp`` or ``nbf``).
-            required: When ``True``, an absent claim is itself a rejection.
-
-        Raises:
-            AuthError: if the claim is absent while required, or present with
-                a non-numeric type (``bool`` included — ``isinstance(True,
-                int)`` is ``True`` in Python, so it is excluded explicitly).
-        """
-        value = claims.get(name)
-        if value is None:
-            if required:
-                raise AuthError(f"token is missing the required {name} claim")
-            return
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise AuthError(f"token {name} claim is not a JSON number")
 
     def get_signing_key(self, token: str) -> Any:
         """Public wrapper around :meth:`_get_signing_key` (CONTRACT.md
