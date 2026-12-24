@@ -98,6 +98,8 @@ transmitter can still re-send, so one is refused at construction."""
 
 #: §32.7 step 8: how far ahead of the receiver's clock a SET's ``iat`` may be. Not an option.
 _MAX_IAT_AHEAD_SECONDS = 300
+#: How far ahead of now a SET's ``nbf``, if it carries one, may be (§32.7).
+_MAX_NBF_AHEAD_SECONDS = 300
 
 #: How long a fetched JWKS is used before it is fetched again unprompted.
 _JWKS_LIFESPAN_SECONDS = 300.0
@@ -634,6 +636,9 @@ class _ReceiverCore:
             raise SetVerificationError(
                 SetFailureReason.INVALID_REQUEST, "iat is older than the replay window or too new"
             )
+        nbf = claims.get("nbf")
+        if nbf is not None and nbf > now + _MAX_NBF_AHEAD_SECONDS:
+            raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "nbf is in the future")
         sub_id = claims.get("sub_id")
         if not isinstance(sub_id, dict):
             raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "no sub_id object")
