@@ -28,7 +28,6 @@ Run: ``uvicorn examples.uma_resource_server:app --port 8081`` — ``GET
 
 from __future__ import annotations
 
-import asyncio
 import os
 
 from fastapi import Depends, FastAPI
@@ -36,6 +35,7 @@ from fastapi import Depends, FastAPI
 from axiam_sdk import (
     UMA_PROTECTION_SCOPE,
     AsyncAxiamClient,
+    AxiamClient,
     ResourceSet,
     UmaChallenger,
 )
@@ -49,7 +49,7 @@ CLIENT_ID = os.environ.get("AXIAM_OIDC_CLIENT_ID", "invoices-resource-server")
 CLIENT_SECRET = os.environ.get("AXIAM_OIDC_CLIENT_SECRET", "resource-server-secret")
 
 
-async def _bootstrap(client: AsyncAxiamClient) -> tuple[str, UmaChallenger]:
+def _bootstrap(setup: AxiamClient) -> tuple[str, UmaChallenger]:
     """Mint the PAT, register the resource, and build the challenger.
 
     Returns the registered resource id and the challenger the guard uses.
@@ -59,7 +59,7 @@ async def _bootstrap(client: AsyncAxiamClient) -> tuple[str, UmaChallenger]:
     # §20.2 rule 1: a client-credentials token carrying `uma_protection`. Not a
     # user token, and not this client's ambient session — the SDK will not
     # substitute either, and the Protection API would refuse them anyway.
-    session = await client.login_client_credentials(scope=UMA_PROTECTION_SCOPE)
+    session = setup.login_client_credentials(scope=UMA_PROTECTION_SCOPE, tenant_id=TENANT_ID)
     pat = session.access_token
 
     # ---- 2. Registration ----
@@ -68,7 +68,7 @@ async def _bootstrap(client: AsyncAxiamClient) -> tuple[str, UmaChallenger]:
     # registers once at provisioning time and stores the id, or reconciles by
     # listing. Inline here because it is the step that shows the id is the AXIAM
     # resource id.
-    registered = await client.uma_register_resource(
+    registered = setup.uma_register_resource(
         pat,
         ResourceSet(
             name="invoice-7",
@@ -86,7 +86,7 @@ async def _bootstrap(client: AsyncAxiamClient) -> tuple[str, UmaChallenger]:
     # discovery document rather than assembling it by hand — a deployment is
     # free to move its endpoints, which is why §12.3 rule 6 forbids hardcoding
     # them.
-    configuration = await client.oidc_discover()
+    configuration = setup.oidc_discover()
     challenger = UmaChallenger(
         realm="invoices", as_uri=configuration.issuer, pat=pat, client=client
     )
@@ -97,11 +97,14 @@ async def _bootstrap(client: AsyncAxiamClient) -> tuple[str, UmaChallenger]:
 client = AsyncAxiamClient(
     base_url=BASE_URL,
     tenant_slug=TENANT,
-    oidc_client_id=CLIENT_ID,
-    oidc_client_secret=CLIENT_SECRET,
-    oidc_tenant_id=TENANT_ID,
+    client_id=CLIENT_ID,
+    client_secret=CLIENT_SECRET,
 )
-invoice_id, challenger = asyncio.get_event_loop().run_until_complete(_bootstrap(client))
+# Bootstrap with the sync client: uvicorn imports this module inside its running event loop.
+with AxiamClient(
+    base_url=BASE_URL, tenant_slug=TENANT, client_id=CLIENT_ID, client_secret=CLIENT_SECRET
+) as setup:
+    invoice_id, challenger = _bootstrap(setup)
 print(f"registered invoice-7 as {invoice_id}")
 print(f"try:  curl -i http://127.0.0.1:8081/invoices/{invoice_id}")
 
