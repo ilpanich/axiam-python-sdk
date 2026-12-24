@@ -20,6 +20,9 @@ import httpx
 
 _clock = itertools.count(1)
 
+#: Request extension naming the credential epoch a request was built under.
+EPOCH_EXTENSION = "axiam_credential_epoch"
+
 
 def tick() -> int:
     """Advance the process-wide logical clock."""
@@ -58,6 +61,8 @@ class SignIn:
     session: Any
     #: How often the session had been ended (logout, close) when the sign-in began.
     ended: int
+    #: Its place in the order sign-ins were started.
+    started: int
     #: The latest answer received for this sign-in; nothing of it is stored yet.
     response: httpx.Response | None = None
 

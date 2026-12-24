@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: sign-ins, late answers and the signed-in account
+
+- **Sign-ins are ordered by their start** (contract §9): one that completes after a later-started one
+  was adopted raises `AuthError`. A later sign-in that fails does not block an earlier one.
+- **An answer is committed under the session whose cookies the request carried**, also when another
+  thread or task signs in between the request being built and being sent.
+- **The signed-in account's own tenant is forgotten at `logout()`** and at a sign-in that names none,
+  so `opaque_enrollment_for_self` does not use an earlier account's.
+- **A gRPC `UNAUTHENTICATED` for a call sent before the last refresh is repeated once without a
+  second refresh.**
+
+### Fixed: a code exchange without an `id_token` is refused
+
+- **`oidc_exchange` raises `AuthError`, reason `id_token_missing`**, and returns none of the other
+  tokens (§12.4). Upgrade note: a caller using the exchange for plain OAuth2 without an ID token must
+  stop; `oidc_refresh` is unchanged.
+
+### Fixed: two manifest entries for one resource
+
+- **A manifest with two resource entries of one name under one parent is refused before any request**
+  (§27.6 rule 2). Upgrade note: merge the entries.
+
 ### Fixed: manifest resources with a duplicate name under one parent
 
 - **`manifest.plan` and `apply` refuse, before any write, when the server holds two resources with a

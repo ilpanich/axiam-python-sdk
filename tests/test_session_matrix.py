@@ -25,6 +25,7 @@ from pydantic import SecretStr
 from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient, _opaque
 from axiam_sdk._ciba import CibaInitiateResponse
 from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
+from axiam_sdk.grpc.gen import authorization_pb2
 from axiam_sdk.management.manifest._spec import ManagementManifest, PermissionSpec
 from tests._opaque_fake import FakeOpaqueLibrary
 
@@ -1777,3 +1778,296 @@ async def test_row18_async_a_poll_is_abandoned_on_a_session_change(
         else:
             await c.ciba_await(ciba_started(), tenant_id=POLL_TENANT, clock=clock)
     assert polls.call_count == (0 if when == "waiting" else 1)
+
+
+# -- the epoch an answer is committed under is that of the cookies the request carried ----------
+
+
+def a_page_that_sets_cookies(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"items": [], "total": 0}, headers=cookies("a", 9))
+
+
+def test_row10_a_login_between_building_and_sending_a_request(
+    respx_mock: respx.MockRouter,
+) -> None:
+    Server(respx_mock)
+    respx_mock.get(f"{API}/auth/federation/providers").mock(side_effect=a_page_that_sets_cookies)
+    c = client()
+    c.login("a@x", "pw")
+    send, pending = c._rest_send_sync, [True]
+
+    def login_first(request: httpx.Request) -> httpx.Response:
+        if pending:
+            pending.clear()
+            c.login("b@x", "pw")
+        return send(request)
+
+    c._rest_send_sync = login_first  # type: ignore[method-assign]
+    with contextlib.suppress(Exception):
+        c.sso_providers()
+
+    assert_holds(c, "b")
+
+
+async def test_row10_async_a_login_between_building_and_sending_a_request(
+    respx_mock: respx.MockRouter,
+) -> None:
+    Server(respx_mock)
+    respx_mock.get(f"{API}/auth/federation/providers").mock(side_effect=a_page_that_sets_cookies)
+    c = aclient()
+    await c.login("a@x", "pw")
+    send, pending = c._rest_send_async, [True]
+
+    async def login_first(request: httpx.Request) -> httpx.Response:
+        if pending:
+            pending.clear()
+            await c.login("b@x", "pw")
+        return await send(request)
+
+    c._rest_send_async = login_first  # type: ignore[method-assign]
+    with contextlib.suppress(Exception):
+        await c.sso_providers()
+
+    assert_holds(c, "b")
+
+
+# -- the tenant of the signed-in account ------------------------------------------------------
+
+
+def a_principal_login(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"user": {"id": "a", "principal_tenant_id": "t-home"}, "session_id": "a"},
+        headers=cookies("a"),
+    )
+
+
+def test_logout_forgets_the_tenant_of_the_account(respx_mock: respx.MockRouter) -> None:
+    server = Server(respx_mock)
+    server.login.mock(side_effect=a_principal_login)
+    c = client()
+    c.login("a@x", "pw")
+    assert c._principal_tenant_id == "t-home"
+    c.logout()
+
+    assert c._principal_tenant_id is None
+
+
+def test_a_sign_in_naming_no_user_forgets_the_tenant_of_the_account(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    server.login.mock(side_effect=a_principal_login)
+    sign_in_routes(respx_mock, "b")
+    c = client()
+    c.login("a@x", "pw")
+    sign_in_call(c, "sso_complete_handoff")
+
+    assert c._principal_tenant_id is None
+
+
+# -- sign-ins are ordered by their start ------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", SIGN_INS)
+def test_a_sign_in_overtaken_by_a_later_login_is_not_adopted(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str
+) -> None:
+    server = Server(respx_mock)
+    sign_in_routes(respx_mock, "a")
+    c = client()
+    rest, bare = c._rest_send_sync, c._session._send_sync_credential_free
+    pending = [True]
+
+    def overtaken(send: Callable[[httpx.Request], httpx.Response]) -> Any:
+        def run(request: httpx.Request) -> httpx.Response:
+            response = send(request)
+            if pending and not request.url.path.endswith("login/start"):
+                pending.clear()
+                server.login.mock(side_effect=lambda r: signed_in("b"))
+                # On its own thread: a login is its own sign-in, not part of the one held.
+                assert Call(lambda: c.login("b@x", "pw")).join() is None
+            return response
+
+        return run
+
+    c._rest_send_sync = overtaken(rest)  # type: ignore[method-assign]
+    c._session._send_sync_credential_free = overtaken(bare)  # type: ignore[method-assign]
+    with pytest.raises(AuthError):
+        sign_in_call(c, kind)
+
+    assert_holds(c, "b")
+
+
+async def test_async_a_sign_in_overtaken_by_a_later_login_is_not_adopted(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    gate = AsyncGate(server.answer_login)
+    server.login.mock(side_effect=gate)
+    c = aclient()
+    first = asyncio.ensure_future(c.login("a@x", "pw"))
+    await gate.started.wait()
+    server.login.mock(side_effect=server.answer_login)
+    await c.login("b@x", "pw")
+    gate.release.set()
+
+    with pytest.raises(AuthError):
+        await first
+    assert_holds(c, "b")
+
+
+def test_a_later_login_that_fails_blocks_nothing(respx_mock: respx.MockRouter) -> None:
+    server = Server(respx_mock)
+    gate = Gate(server.answer_login)
+    server.login.mock(side_effect=gate)
+    c = client()
+    first = Call(lambda: c.login("a@x", "pw"))
+    assert gate.started.wait(TIMEOUT)
+    server.login.mock(return_value=httpx.Response(401))
+    with pytest.raises(AuthError):
+        c.login("b@x", "pw")
+    gate.release.set()
+
+    assert first.join() is None
+    assert_holds(c, "a")
+
+
+def test_a_logout_after_a_second_login_does_not_use_the_first_sessions_refresh(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    gate = Gate(server.answer_refresh)
+    server.refresh.mock(side_effect=gate)
+    c = client()
+    c.login("a@x", "pw")
+    refreshing = Call(c.refresh)
+    assert gate.started.wait(TIMEOUT)
+    c.login("b@x", "pw")
+    c.logout()
+    gate.release.set()
+    refreshing.join()
+
+    assert ("logout", "b-1") in server.seen
+
+
+# -- the gRPC rows ----------------------------------------------------------------------------
+# Rows 2, 3, 8 and 10 to 15 and 17 have no case of their own here: the gRPC client holds no
+# session. It takes the token and the refresh from the two functions it is given, which are the
+# REST client's, and those rows are covered there.
+
+
+def grpc_client(c: AxiamClient, check: Callable[[Any], Any]) -> AuthzGrpcClient:
+    rpc = AuthzGrpcClient(
+        "example.test:443",
+        token_fn=c._session.refresh_guard.cached_access_token,
+        tenant_id="t-1",
+        refresh_fn=c.refresh,
+    )
+    rpc._stub = SimpleNamespace(CheckAccess=check)
+    return rpc
+
+
+class Rpc:
+    """A ``CheckAccess`` that is refused ``refusals`` times, running ``during`` before each."""
+
+    def __init__(self, refusals: int, *during: Callable[[], Any]) -> None:
+        self.refusals, self.during, self.calls = refusals, list(during), 0
+
+    def __call__(self, wire: Any) -> Any:
+        self.calls += 1
+        if self.during:
+            self.during.pop(0)()
+        if self.calls <= self.refusals:
+            raise _Unauthenticated()
+        return authorization_pb2.CheckAccessResponse(allowed=True)
+
+
+def test_row01_grpc_a_late_refresh_answer_after_another_login(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    gate = Gate(server.answer_refresh)
+    server.refresh.mock(side_effect=gate)
+    c = client()
+    c.login("a@x", "pw")
+    check = Rpc(1)
+    call = Call(lambda: grpc_client(c, check).check_access("u-1", "read", "r-1"))
+    assert gate.started.wait(TIMEOUT)
+    c.login("b@x", "pw")
+    gate.release.set()
+
+    assert isinstance(call.join(), AuthError)
+    assert check.calls == 1
+    assert_holds(c, "b")
+
+
+def test_row04_grpc_a_late_unauthenticated_after_another_login(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    c = client()
+    c.login("a@x", "pw")
+    check = Rpc(1, lambda: c.login("b@x", "pw"))
+
+    with pytest.raises(AuthError):
+        grpc_client(c, check).check_access("u-1", "read", "r-1")
+    assert check.calls == 1
+    assert server.refresh.call_count == 0
+
+
+def test_row16_grpc_a_refused_refresh_is_neither_retried_nor_reused(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    server.refresh.mock(return_value=httpx.Response(401))
+    c = client()
+    c.login("a@x", "pw")
+    rpc = grpc_client(c, Rpc(9))
+
+    for asked in (1, 2):
+        with pytest.raises(AuthError):
+            rpc.check_access("u-1", "read", "r-1")
+        assert server.refresh.call_count == asked
+
+
+def test_grpc_a_late_unauthenticated_after_a_refresh_asks_for_no_second_one(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    c = client()
+    c.login("a@x", "pw")
+    check = Rpc(1, c.refresh)
+    grpc_client(c, check).check_access("u-1", "read", "r-1")
+
+    assert check.calls == 2
+    assert server.refresh.call_count == 1
+
+
+async def test_async_grpc_a_late_unauthenticated_after_a_refresh_asks_for_no_second_one(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock)
+    c = aclient()
+    await c.login("a@x", "pw")
+    calls: list[Any] = []
+
+    async def check(wire: Any) -> Any:
+        calls.append(wire)
+        if len(calls) == 1:
+            await c.refresh()
+            raise _Unauthenticated()
+        return authorization_pb2.CheckAccessResponse(allowed=True)
+
+    rpc = AsyncAuthzGrpcClient(
+        "example.test:443",
+        token_fn=c._session.refresh_guard.cached_access_token,
+        tenant_id="t-1",
+        refresh_fn=c.refresh,
+    )
+    rpc._stub = SimpleNamespace(CheckAccess=check)
+    await rpc.check_access("u-1", "read", "r-1")
+
+    assert len(calls) == 2
+    assert server.refresh.call_count == 1
+    await rpc.close()

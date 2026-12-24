@@ -53,6 +53,40 @@ if TYPE_CHECKING:
     from axiam_sdk._client import _PrincipalScope
 
 
+class _StampingClient(httpx.Client):
+    """The session's sync transport. ``build_request`` merges the jar's cookies, so it notes the
+    credential epoch first: an answer is committed only under the epoch of the cookies it was
+    asked with."""
+
+    def __init__(self, session: _Session, **kwargs: Any) -> None:
+        """Bind to ``session``; ``kwargs`` are :class:`httpx.Client`'s."""
+        super().__init__(**kwargs)
+        self._session = session
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        """:meth:`httpx.Client.build_request`, stamped."""
+        epoch = self._session.credential_epoch
+        request = super().build_request(*args, **kwargs)
+        request.extensions.setdefault(_send_mark.EPOCH_EXTENSION, epoch)
+        return request
+
+
+class _StampingAsyncClient(httpx.AsyncClient):
+    """Async twin of :class:`_StampingClient`."""
+
+    def __init__(self, session: _Session, **kwargs: Any) -> None:
+        """Bind to ``session``; ``kwargs`` are :class:`httpx.AsyncClient`'s."""
+        super().__init__(**kwargs)
+        self._session = session
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        """:meth:`httpx.AsyncClient.build_request`, stamped."""
+        epoch = self._session.credential_epoch
+        request = super().build_request(*args, **kwargs)
+        request.extensions.setdefault(_send_mark.EPOCH_EXTENSION, epoch)
+        return request
+
+
 def validate_custom_ca(custom_ca: object) -> str | ssl.SSLContext | None:
     """The one ``custom_ca`` rule (CONTRACT.md §6): a CA-bundle file path, a CA directory, inline
     PEM text, PEM ``bytes`` (returned as ASCII text), or an ``ssl.SSLContext`` that keeps server
@@ -385,6 +419,13 @@ class _Session:
         self.changed_at = 0
         #: How often the session was ended (logout, close): a sign-in begun before is refused.
         self.ended = 0
+        # Sign-ins are ordered by their start: `_adopted` is that of the one adopted last.
+        self._started = 0
+        self._adopted = 0
+        #: When a refresh last renewed the session's access token (the send clock).
+        self.renewed_at = 0
+        #: The signed-in account's own tenant, where its sign-in named one (§5.2.2).
+        self.principal_tenant_id: str | None = None
         #: Set by a logout, cleared by the next credential: authenticated calls are then
         #: refused without a wire call.
         self.signed_out = False
@@ -443,6 +484,8 @@ class _Session:
         with self._epoch_lock:
             if ticket is not None:
                 self.require_live(ticket)
+                self._adopted = ticket.started
+            self.principal_tenant_id = None
             self._bump()
             self._cookies.jar.clear()
             with self._csrf_lock:
@@ -471,16 +514,22 @@ class _Session:
         if outer is not None and outer.session is self:
             yield
             return
-        reset = _send_mark.signing_in.set(_send_mark.SignIn(self, self.ended))
+        with self._epoch_lock:
+            self._started += 1
+            ticket = _send_mark.SignIn(self, self.ended, self._started)
+        reset = _send_mark.signing_in.set(ticket)
         try:
             yield
         finally:
             _send_mark.signing_in.reset(reset)
 
     def require_live(self, ticket: _send_mark.SignIn) -> None:
-        """Raise if a logout or close happened since the sign-in began."""
+        """Raise if a logout or close happened since the sign-in began, or if a sign-in started
+        after it has been adopted."""
         if self.closed or ticket.ended != self.ended:
             raise AuthError("the session was ended while the sign-in was in flight")
+        if ticket.started < self._adopted:
+            raise AuthError("a sign-in started after this one has already been adopted")
 
     def adopt(
         self, ticket: _send_mark.SignIn, decode: Callable[[str], dict[str, Any]]
@@ -500,6 +549,8 @@ class _Session:
             if response is None or not access:
                 raise AuthError("server response did not set the axiam_access cookie")
             claims = decode(access)
+            self._adopted = ticket.started
+            self.principal_tenant_id = None
             self._bump()
             for cookie in list(self._jar):
                 if cookie.name in _SESSION_COOKIES:
@@ -571,6 +622,7 @@ class _Session:
             self._inflight = None
             self._jar.commit(response)
             self._capture_csrf(response)
+            self.renewed_at = _send_mark.tick()
 
     def store(self, epoch: int, response: httpx.Response) -> None:
         """Take the cookies and CSRF token of an answer into the session, if it was sent under
@@ -657,6 +709,7 @@ class _Session:
             self.refresh_guard.reset()
             self.bearer_token = None
             self.org_id = None
+            self.principal_tenant_id = None
             self._inflight = None
 
     def clear_bearer_credential(self) -> None:
@@ -741,7 +794,8 @@ class _Session:
         in ``__init__`` (avoids opening a sync connection pool a purely
         async caller never needs)."""
         if self._sync_client is None:
-            self._sync_client = httpx.Client(
+            self._sync_client = _StampingClient(
+                self,
                 base_url=self.base_url,
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
@@ -755,7 +809,8 @@ class _Session:
         """Lazily-built async httpx client — constructed on first use, not
         in ``__init__``."""
         if self._async_client is None:
-            self._async_client = httpx.AsyncClient(
+            self._async_client = _StampingAsyncClient(
+                self,
                 base_url=self.base_url,
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
@@ -918,7 +973,8 @@ class _Session:
         """
         self._prepare_request(request)
         ticket = _send_mark.signing_in.get()
-        epoch = self.credential_epoch
+        # The epoch the request was built under, with its cookies: not the one current now.
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
         if ticket is None:
             response = self.sync_client.send(request)
         else:
@@ -934,7 +990,8 @@ class _Session:
         :meth:`_send_sync` for the full explanation."""
         self._prepare_request(request)
         ticket = _send_mark.signing_in.get()
-        epoch = self.credential_epoch
+        # The epoch the request was built under, with its cookies: not the one current now.
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
         if ticket is None:
             response = await self.async_client.send(request)
         else:
@@ -982,7 +1039,7 @@ class _Session:
         :meth:`_send_sync` treats one.
         """
         ticket = _send_mark.signing_in.get()
-        epoch = self.credential_epoch
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
         response = self.exchange_sync(self.sync_client, request)
         self._received(ticket, epoch, response)
         return response
@@ -990,7 +1047,7 @@ class _Session:
     async def _send_async_credential_free(self, request: httpx.Request) -> httpx.Response:
         """Async twin of :meth:`_send_sync_credential_free`."""
         ticket = _send_mark.signing_in.get()
-        epoch = self.credential_epoch
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
         response = await self.exchange_async(self.async_client, request)
         self._received(ticket, epoch, response)
         return response

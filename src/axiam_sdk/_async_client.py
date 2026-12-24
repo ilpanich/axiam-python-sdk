@@ -365,6 +365,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._on_credential_change()
         self._session.bind_to_sender()
+        # A request refused for a token that has been renewed since it was sent is repeated with
+        # the new one; asking for a second refresh would waste a rotation.
+        sender = _send_mark.current.get()
+        if sender is not None and self._session.renewed_at > sender.sent_at:
+            return
         # Set when a 401 asked for this refresh: a refresh that already settled serves it only
         # if the refused request carried an earlier token. An explicit refresh finds nothing
         # here and always goes to the wire (§9 rule 6(d)).

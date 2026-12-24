@@ -140,7 +140,7 @@ BATCH_CHECK_PATH = "/api/v1/authz/check/batch"
 
 ACCESS_COOKIE = "axiam_access"
 #: Request extension recording the credential epoch a request was sent under (§9 rule 8).
-EPOCH_EXTENSION = "axiam_credential_epoch"
+EPOCH_EXTENSION = _send_mark.EPOCH_EXTENSION
 #: Request extension recording the access token that was current when it was sent (§9 rule 6(d)).
 TOKEN_EXTENSION = "axiam_access_token"
 REFRESH_COOKIE = "axiam_refresh"
@@ -401,7 +401,6 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         # tenant being acted on, which is the session's; the two diverge for an
         # organization-level principal that has selected another one. Read by
         # `opaque_enrollment_for_self`. `None` until a login completes.
-        self._principal_tenant_id: str | None = None
         # CONTRACT.md §5.2 rule 1 (contract 1.51) — the tenant THIS HANDLE
         # acts on. Deliberately an attribute of the handle rather than of
         # shared session state: `acting_tenant()`/`clear_acting_tenant()`
@@ -1075,6 +1074,16 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
     # ------------------------------------------------------------------
 
     @property
+    def _principal_tenant_id(self) -> str | None:
+        """The signed-in account's own tenant, held on the shared session, so that a logout or a
+        later sign-in forgets it on every handle."""
+        return self._session.principal_tenant_id
+
+    @_principal_tenant_id.setter
+    def _principal_tenant_id(self, value: str | None) -> None:
+        self._session.principal_tenant_id = value
+
+    @property
     def _principal_scope(self) -> _PrincipalScope | None:
         """What the last completed login on ANY handle over this session
         reported about the principal's reach (CONTRACT.md §5.2 / §5.2.3).
@@ -1711,6 +1720,11 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._on_credential_change()
         self._session.bind_to_sender()
+        # A request refused for a token that has been renewed since it was sent is repeated with
+        # the new one; asking for a second refresh would waste a rotation.
+        sender = _send_mark.current.get()
+        if sender is not None and self._session.renewed_at > sender.sent_at:
+            return
         # Set when a 401 asked for this refresh: a refresh that already settled serves it only
         # if the refused request carried an earlier token. An explicit refresh finds nothing
         # here and always goes to the wire (§9 rule 6(d)).
