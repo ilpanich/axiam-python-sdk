@@ -19,6 +19,7 @@ the same response is discarded with it.
 from __future__ import annotations
 
 import hmac
+import math
 import time
 from typing import Any
 
@@ -49,9 +50,15 @@ def id_token_auth_error(reason: str, message: str) -> AuthError:
 
 def resolve_clock_skew_sec(clock_skew_sec: float | None) -> float:
     """Resolve the effective clock skew: the caller's value clamped into
-    ``[0, MAX_CLOCK_SKEW_SEC]``, or the maximum when unset."""
+    ``[0, MAX_CLOCK_SKEW_SEC]``, or the maximum when unset.
+
+    Raises:
+        ValueError: the value is NaN, which would switch every time check off.
+    """
     if clock_skew_sec is None:
         return MAX_CLOCK_SKEW_SEC
+    if math.isnan(clock_skew_sec):
+        raise ValueError("oidc_clock_skew_sec must be a number")
     return min(max(clock_skew_sec, 0.0), MAX_CLOCK_SKEW_SEC)
 
 

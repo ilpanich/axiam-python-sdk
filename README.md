@@ -616,7 +616,14 @@ ever invoked — an unverified message never reaches your code. The consumer is
 **typed** (contract 1.69): `message_type` is `"authz_request"` or `"audit_event"`,
 and a body with any other signed layout (the other event type included) is refused
 as `malformed` before the HMAC is computed; an application consuming both types
-runs two consumers. Every discard (including a body that starts with a byte-order
+runs two consumers.
+
+An empty `signing_key` is refused (`ValueError`) before the broker is touched. When a handler error
+requeues a delivery, the consumer first releases its nonce with `nonce_store.forget(nonce)`, so the
+redelivery is not discarded as a replay. A `NonceStore` subclass that keeps nonces elsewhere (a
+shared cache, a database) MUST override `forget`.
+
+Every discard (including a body that starts with a byte-order
 mark, which is refused and never stripped) logs one warning on the `axiam_sdk.amqp`
 logger carrying `timestamp`, `exchange`, `routing_key`, `tenant_id` (the `tenant_id`
 you configured, never one read from the body) and `reason` (`malformed`, `unsigned`,

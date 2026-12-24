@@ -900,6 +900,7 @@ class _OidcMixin:
             SecretStr(client_secret) if isinstance(client_secret, str) else client_secret
         )
         self._oidc_discovery_ttl_seconds = discovery_ttl_seconds or MIN_DISCOVERY_TTL_SECONDS
+        resolve_clock_skew_sec(clock_skew_sec)  # refuses NaN at construction
         self._oidc_clock_skew_sec = clock_skew_sec
         self._resolved_tenant_id = None
         self._discovery_cache = _DiscoveryCache(self._oidc_discovery_ttl_seconds)

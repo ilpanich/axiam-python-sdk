@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -51,7 +52,12 @@ from typing import Any, Literal
 
 from aio_pika.abc import AbstractChannel, AbstractIncomingMessage
 
-from axiam_sdk.amqp._hmac import cut_trailing_signature, strict_json_object, verify_and_decode
+from axiam_sdk.amqp._hmac import (
+    cut_trailing_signature,
+    require_signing_key,
+    strict_json_object,
+    verify_and_decode,
+)
 from axiam_sdk.amqp._replay import (
     DEFAULT_SKEW_SECONDS,
     MIN_KEY_VERSION,
@@ -246,7 +252,8 @@ def _verify(
     if event["key_version"] < MIN_KEY_VERSION:  # (6)
         return None, "key_version"
     reference = now if now is not None else datetime.now(UTC)
-    if abs((reference - _parse_rfc3339(event["issued_at"])).total_seconds()) > skew_seconds:  # (7)
+    age = (reference - _parse_rfc3339(event["issued_at"])).total_seconds()
+    if not abs(age) <= skew_seconds:  # (7); written so that NaN is stale too
         return None, "stale"
     if not nonce_store.check_and_record(event["nonce"]):  # (8), recorded only now
         return None, "replay"
@@ -280,6 +287,21 @@ def _log_discard(
             "reason": reason,
         },
     )
+
+
+def _release_nonce(nonce_store: NonceStore, nonce: str, logger: logging.Logger) -> None:
+    """Call the store's optional ``forget`` (:meth:`NonceStore.forget`). Neither a store without
+    it nor one that fails may stop the requeue."""
+    forget = getattr(nonce_store, "forget", None)
+    if forget is None:
+        return
+    try:
+        forget(nonce)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "nonce release failed (%s): the redelivery may be refused as a replay",
+            type(exc).__name__,
+        )
 
 
 async def _on_message(
@@ -348,12 +370,9 @@ async def _on_message(
             await message.nack(requeue=False)
             return
         except Exception:
-            # Transient/retryable handler error: requeue, and give the nonce back
-            # first, or the redelivery is discarded as a replay. A caller's own
-            # store without ``_forget`` keeps it, as before.
-            forget = getattr(nonce_store, "_forget", None)
-            if forget is not None:
-                forget(event["nonce"])
+            # Transient/retryable handler error: give the nonce back, then requeue,
+            # or the redelivery is discarded as a replay.
+            _release_nonce(nonce_store, event["nonce"], logger)
             await message.nack(requeue=True)
             return
 
@@ -403,6 +422,9 @@ async def consume(
     :class:`logging.NullHandler` is used so the consumer is silent unless
     the caller configures logging.
     """
+    require_signing_key(signing_key)
+    if math.isnan(skew_seconds):
+        raise ValueError("skew_seconds must be a number")
     if message_type not in _LAYOUTS:
         raise ValueError("message_type must be 'authz_request' or 'audit_event'")
     if not tenant_id:

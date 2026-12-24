@@ -23,8 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more than 300 s ahead of the clock, is `invalid_request`: keep the host clock synchronized. A
   custom `ReplayStore` is now asked to keep a `jti` for the window plus 600 s.
 
+- **Empty secrets and NaN tolerances are refused.** An empty AMQP signing key raises `ValueError`,
+  an empty webhook secret `WebhookVerifyError`, and a NaN `skew_seconds` or
+  `oidc_clock_skew_sec` `ValueError`.
+
 ### Added
 
+- `NonceStore.forget(nonce)`: releases the nonce of a delivery that is requeued.
 - `SsfReceiver` / `AsyncSsfReceiver(wall_clock=)`, injectable for tests.
 - `JwksVerifier(accept_any_tenant_audience=, accept_permission_tokens=)`, several values for
   `expected_audience`, `JwksVerifier.expected_audiences`, and `AxiamUser.permissions`.
@@ -49,8 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AMQP consumer: when a handler error requeues a delivery, its nonce is released, so the
   redelivery reaches the handler. It was discarded as a replay and the event was lost. A handler
   that keeps failing is now retried until the message leaves the freshness window; raise
-  `ErrDrop` to drop it at once. A `NonceStore` subclass that keeps nonces elsewhere still holds
-  them.
+  `ErrDrop` to drop it at once. A `NonceStore` subclass that keeps nonces elsewhere overrides
+  the new `NonceStore.forget(nonce)`.
+- An empty AMQP signing key was accepted by `consume` and the public sign and verify functions,
+  and an empty webhook secret by `verify_webhook`.
+- A NaN `tolerance`, `skew_seconds`, `leeway_seconds`, `oidc_clock_skew_sec` or DPoP proof `iat`
+  switched its time check off.
 
 ## [1.7.1] - 2026-12-22
 

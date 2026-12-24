@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from axiam_sdk.amqp._hmac import cut_trailing_signature, strict_json_object
+from axiam_sdk.amqp._hmac import cut_trailing_signature, require_signing_key, strict_json_object
 
 __all__ = [
     "AUTHZ_KEY_VERSION",
@@ -185,9 +185,10 @@ def build_authz_request(
     bytes from the ones the server verifies for any non-ASCII ``action``.
 
     Raises:
-        ValueError: ``subject_id`` or ``resource_id`` is not a UUID, or a string is not valid
-            Unicode (a lone surrogate), which UTF-8 cannot carry.
+        ValueError: ``signing_key`` is empty, ``subject_id`` or ``resource_id`` is not a UUID,
+            or a string is not valid Unicode (a lone surrogate), which UTF-8 cannot carry.
     """
+    require_signing_key(signing_key)
     members: dict[str, Any] = {
         "correlation_id": correlation_id,
         "tenant_id": tenant_id,

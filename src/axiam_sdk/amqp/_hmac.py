@@ -104,6 +104,16 @@ def strict_json_object(raw: bytes) -> dict[str, Any]:
     return parsed
 
 
+def require_signing_key(signing_key: bytes) -> None:
+    """Refuse an empty key: a MAC under it authenticates nobody (CONTRACT.md §8 rule 1).
+
+    Raises:
+        ValueError: ``signing_key`` is empty.
+    """
+    if not signing_key:
+        raise ValueError("the AMQP signing key must not be empty (CONTRACT.md §8 rule 1)")
+
+
 def verify_and_decode(signing_key: bytes, body: bytes) -> dict[str, Any] | None:
     """Verify ``body`` and return the message parsed from the verified bytes.
 
@@ -112,11 +122,15 @@ def verify_and_decode(signing_key: bytes, body: bytes) -> dict[str, Any] | None:
     from those same canonical bytes -- it never contains ``hmac_signature`` -- so the caller acts
     on exactly what was verified.
 
-    Returns ``None`` (never raises) for: a body that does not end in the signature member, a
-    non-hex or wrong-length signature, a wrong key or tampered body, trailing content, a body
-    that is not one JSON object, and a duplicate or case-variant key. The signature and the
+    Returns ``None`` (no body makes it raise) for: a body that does not end in the signature
+    member, a non-hex or wrong-length signature, a wrong key or tampered body, trailing content,
+    a body that is not one JSON object, and a duplicate or case-variant key. The signature and the
     computed digest are never logged or returned (T-19-03).
+
+    Raises:
+        ValueError: ``signing_key`` is empty.
     """
+    require_signing_key(signing_key)
     cut = cut_trailing_signature(body)
     if cut is None:
         return None
@@ -135,8 +149,11 @@ def verify_hmac(signing_key: bytes, body: bytes) -> bool:
 
     ``True`` only if :func:`verify_and_decode` accepts ``body``: the HMAC over the received bytes
     (trailing ``hmac_signature`` member removed, no re-serialization) matches, and those bytes
-    are one JSON object with no duplicate key. Never raises. Callers that go on to use the
+    are one JSON object with no duplicate key. No body makes it raise. Callers that go on to use the
     message MUST use :func:`verify_and_decode` and act on the object it returns, not parse
     ``body`` a second time.
+
+    Raises:
+        ValueError: ``signing_key`` is empty.
     """
     return verify_and_decode(signing_key, body) is not None

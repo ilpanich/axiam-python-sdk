@@ -82,9 +82,12 @@ class NonceStore:
         self._seen[nonce] = now + self._ttl_seconds
         return True
 
-    def _forget(self, nonce: str) -> None:
-        """Release ``nonce``: its delivery goes back to the broker unprocessed,
-        so the redelivery must not read as a replay."""
+    def forget(self, nonce: str) -> None:
+        """Release ``nonce``: its delivery goes back to the broker unprocessed, so the
+        redelivery must not read as a replay. The consumer calls this before it requeues.
+
+        A subclass that keeps nonces somewhere else MUST override it, or a requeued event is
+        refused as a replay and lost. A duck-typed store without it behaves that way too."""
         self._seen.pop(nonce, None)
 
     def _prune(self, now: float) -> None:
@@ -156,7 +159,7 @@ def validate_freshness(
 
     reference = now if now is not None else datetime.now(UTC)
     delta_seconds = abs((reference - issued_at).total_seconds())
-    if delta_seconds > skew_seconds:
+    if not delta_seconds <= skew_seconds:  # NaN is stale too
         return "stale issued_at outside allowed clock-skew window"
 
     nonce = event.get("nonce")

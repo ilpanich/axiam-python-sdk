@@ -204,6 +204,8 @@ def verify_webhook(
     """
     if not isinstance(body, bytes):
         raise WebhookVerifyError("body must be raw bytes")
+    if not secret:  # anyone can compute a MAC under an empty secret (§13.3 rule 8)
+        raise WebhookVerifyError("secret must not be empty")
 
     timestamp, candidates = _parse_signature_header(signature_header)
 
@@ -231,7 +233,7 @@ def verify_webhook(
     if not matched:
         raise WebhookVerifyError("signature mismatch")
 
-    if abs(_reference_epoch(now) - timestamp) > tolerance:
+    if not abs(_reference_epoch(now) - timestamp) <= tolerance:  # NaN refuses too
         raise WebhookVerifyError("timestamp outside tolerance")
 
     return WebhookEvent(

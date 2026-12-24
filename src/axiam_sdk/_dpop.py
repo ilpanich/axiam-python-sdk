@@ -361,7 +361,7 @@ def verify_dpop_proof(
     if not isinstance(iat, (int, float)) or isinstance(iat, bool):
         raise AuthError("DPoP proof iat must be a number")
     current = time.time() if now is None else now
-    if abs(current - float(iat)) > leeway_seconds:
+    if not abs(current - float(iat)) <= leeway_seconds:  # NaN is not fresh
         raise AuthError(f"DPoP proof iat is outside the {leeway_seconds}s freshness window")
 
     # Check 9 — ath ties the proof to this specific access token.
