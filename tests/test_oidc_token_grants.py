@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from urllib.parse import parse_qsl
 
 import httpx
@@ -26,6 +25,7 @@ from tests._oidc_testkit import (
     make_id_token_claims,
     sign_id_token,
 )
+from tests._refresh_joins import AsyncCallers, SyncWaiters
 
 TENANT_ID = "11111111-1111-1111-1111-111111111111"
 
@@ -353,7 +353,7 @@ def test_oidc_refresh_id_token_skips_nonce_check(respx_mock: respx.MockRouter) -
 
 
 def test_oidc_refresh_single_flight_collapses_five_concurrent_sync_callers(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """§9 test requirement: N (>=5) concurrent requests against the same
     guard must trigger exactly 1 wire call."""
@@ -361,10 +361,11 @@ def test_oidc_refresh_single_flight_collapses_five_concurrent_sync_callers(
 
     _mock_discovery(respx_mock)
     calls = {"n": 0}
+    waiters = SyncWaiters(monkeypatch)
 
     def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
-        time.sleep(0.02)
+        waiters.wait_for(5)  # held open until the other five have joined
         return httpx.Response(200, json=_token_response(access_token="one-refresh-token"))
 
     respx_mock.post(f"{BASE_URL}/oauth2/token").mock(side_effect=responder)
@@ -389,16 +390,17 @@ def test_oidc_refresh_single_flight_collapses_five_concurrent_sync_callers(
 
 @pytest.mark.asyncio
 async def test_oidc_refresh_single_flight_collapses_five_concurrent_async_callers(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import asyncio
 
     _mock_discovery(respx_mock)
     calls = {"n": 0}
+    callers = AsyncCallers(monkeypatch)
 
     async def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
-        await asyncio.sleep(0.02)
+        await callers.wait_for(6)  # held open until all six have joined
         return httpx.Response(200, json=_token_response(access_token="one-refresh-token"))
 
     respx_mock.post(f"{BASE_URL}/oauth2/token").mock(side_effect=responder)

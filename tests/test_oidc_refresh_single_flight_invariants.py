@@ -35,6 +35,7 @@ import respx
 from axiam_sdk import AsyncAxiamClient, AxiamClient
 from axiam_sdk._oidc import _AsyncSingleFlight, _refresh_flight_key, _SyncSingleFlight
 from tests._oidc_testkit import BASE_URL, CLIENT_ID, discovery_document
+from tests._refresh_joins import AsyncCallers, SyncWaiters
 
 TENANT_ID = "22222222-2222-2222-2222-222222222222"
 KEY = _refresh_flight_key("rt", TENANT_ID)  # the key of a caller presenting ``rt``
@@ -94,7 +95,6 @@ def _waiter_generation_round() -> dict[str, Any]:
     calls: list[str] = []
     calls_lock = threading.Lock()
     gen1_may_finish = threading.Event()
-    waiter_parked = threading.Event()
     # A plain flag the newcomer spin-waits on rather than an Event: it must
     # claim the just-vacated slot without waiting for an OS wakeup, which is
     # what keeps the just-released waiter behind it.
@@ -117,7 +117,6 @@ def _waiter_generation_round() -> dict[str, Any]:
         raise RuntimeError("invalid_grant: refresh token already consumed")
 
     def waiter() -> None:
-        waiter_parked.set()
         try:
             outcomes["waiter"] = coalescer.run(KEY, gen1)
         except BaseException as exc:  # noqa: BLE001 - reported to the main thread
@@ -149,14 +148,15 @@ def _waiter_generation_round() -> dict[str, Any]:
     newcomer_thread.start()
     leader_thread.start()
     _poll_sync(lambda: len(calls) >= 1, "generation 1 to reach the wire")
-    waiter_thread = threading.Thread(target=waiter)
-    waiter_thread.start()
-    waiter_parked.wait(5)
-    time.sleep(0.05)  # let the waiter really park inside the coalescer
-    gen1_may_finish.set()
-    for thread in (newcomer_thread, leader_thread, waiter_thread):
-        thread.join(5)
-        assert not thread.is_alive()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        waiters = SyncWaiters(monkeypatch)
+        waiter_thread = threading.Thread(target=waiter)
+        waiter_thread.start()
+        waiters.wait_for(1)  # the waiter is inside the coalescer
+        gen1_may_finish.set()
+        for thread in (newcomer_thread, leader_thread, waiter_thread):
+            thread.join(5)
+            assert not thread.is_alive()
     outcomes["calls"] = calls
     return outcomes
 
@@ -284,7 +284,7 @@ def test_sync_caller_after_full_settlement_gets_a_fresh_refresh(
     assert client._oidc_refresh_single_flight_sync._in_flight == {}
 
 
-def test_sync_failure_is_shared_and_the_slot_is_vacated() -> None:
+def test_sync_failure_is_shared_and_the_slot_is_vacated(monkeypatch: pytest.MonkeyPatch) -> None:
     """§9.3 + rule 6a on the failure path: the failure reaches every waiter
     unchanged (no retry), and the slot is vacated afterwards."""
     coalescer = _SyncSingleFlight()
@@ -292,6 +292,7 @@ def test_sync_failure_is_shared_and_the_slot_is_vacated() -> None:
     release = threading.Event()
     boom = RuntimeError("refresh endpoint unavailable")
     outcomes: list[BaseException | None] = [None] * 5
+    joined = SyncWaiters(monkeypatch)
 
     def fn() -> str:
         calls.append(1)
@@ -309,7 +310,7 @@ def test_sync_failure_is_shared_and_the_slot_is_vacated() -> None:
     _poll_sync(lambda: len(calls) == 1, "the single attempt to start")
     for thread in threads[1:]:
         thread.start()
-    time.sleep(0.05)
+    joined.wait_for(4)
     release.set()
     for thread in threads:
         thread.join(5)
@@ -326,7 +327,7 @@ def test_sync_failure_is_shared_and_the_slot_is_vacated() -> None:
 
 @pytest.mark.asyncio
 async def test_async_cancelled_joiner_does_not_break_the_burst(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """§9 rules 2 + 6a/6c, async: one joiner being cancelled (a
     ``wait_for`` timeout, a cancelled request task) must not destroy the
@@ -342,6 +343,7 @@ async def test_async_cancelled_joiner_does_not_break_the_burst(
     _mock_discovery(respx_mock)
     calls = {"n": 0}
     release = asyncio.Event()
+    callers = AsyncCallers(monkeypatch)
 
     async def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -355,13 +357,13 @@ async def test_async_cancelled_joiner_does_not_break_the_burst(
     await _poll_until(lambda: calls["n"] == 1, what="the leader's wire call to start")
 
     doomed = asyncio.create_task(client.oidc_refresh(refresh_token="rt", tenant_id=TENANT_ID))
-    await asyncio.sleep(0)  # let it join the in-flight burst
+    await callers.wait_for(2)  # it has joined the in-flight burst
     doomed.cancel()
     with pytest.raises(asyncio.CancelledError):
         await doomed
 
     late = asyncio.create_task(client.oidc_refresh(refresh_token="rt", tenant_id=TENANT_ID))
-    await asyncio.sleep(0)  # let it join the (still in-flight) burst too
+    await callers.wait_for(3)  # it has joined the (still in-flight) burst too
     release.set()
 
     leader_tokens = await leader
@@ -374,7 +376,7 @@ async def test_async_cancelled_joiner_does_not_break_the_burst(
 
 @pytest.mark.asyncio
 async def test_async_cancelled_leader_does_not_cancel_the_joiners(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """§9 rules 2 + 6c, async: the caller that *started* the burst being
     cancelled must not tear the shared wire call down under the joiners —
@@ -383,6 +385,7 @@ async def test_async_cancelled_leader_does_not_cancel_the_joiners(
     _mock_discovery(respx_mock)
     calls = {"n": 0}
     release = asyncio.Event()
+    callers = AsyncCallers(monkeypatch)
 
     async def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -398,7 +401,7 @@ async def test_async_cancelled_leader_does_not_cancel_the_joiners(
         asyncio.create_task(client.oidc_refresh(refresh_token="rt", tenant_id=TENANT_ID))
         for _ in range(3)
     ]
-    await asyncio.sleep(0)  # let them join
+    await callers.wait_for(4)  # the leader and the three joiners
 
     leader.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -607,12 +610,13 @@ def _spent_token_presentations(route: respx.Route) -> int:
 
 @pytest.mark.asyncio
 async def test_async_invalid_grant_is_one_wire_call_shared_by_every_waiter(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from axiam_sdk import OAuthProtocolError
 
     _mock_discovery(respx_mock)
     release = asyncio.Event()
+    callers = AsyncCallers(monkeypatch)
 
     started = {"n": 0}
 
@@ -630,7 +634,7 @@ async def test_async_invalid_grant_is_one_wire_call_shared_by_every_waiter(
         for _ in range(waiters)
     ]
     await _poll_until(lambda: started["n"] == 1, what="the single wire call to start")
-    await asyncio.sleep(0.05)  # every waiter has had time to reach the guard
+    await callers.wait_for(waiters)  # every waiter is in the guard
     release.set()
     outcomes = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -648,12 +652,13 @@ async def test_async_invalid_grant_is_one_wire_call_shared_by_every_waiter(
 
 
 def test_sync_invalid_grant_is_one_wire_call_shared_by_every_waiter(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from axiam_sdk import OAuthProtocolError
 
     _mock_discovery(respx_mock)
     release = threading.Event()
+    joined = SyncWaiters(monkeypatch)
 
     started = {"n": 0}
 
@@ -681,7 +686,7 @@ def test_sync_invalid_grant_is_one_wire_call_shared_by_every_waiter(
         thread.start()
     arrived.wait(5)
     _poll_sync(lambda: started["n"] == 1, "the single wire call to start")
-    time.sleep(0.2)  # let the other callers reach the guard while the call is held open
+    joined.wait_for(waiters - 1)  # everyone but the leader is in the guard
     release.set()
     for thread in threads:
         thread.join(10)
