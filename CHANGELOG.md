@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
+- **With `resource_metadata_url`, one audience.** A guard with that option and several distinct
+  `expected_audience` values raises `ValidationError` at construction. Name only the document's
+  `resource`.
 - **A refresh that a login, logout or `close()` overtakes is discarded** (CONTRACT §9 rule 8).
   Nothing of its response reaches the session or the cookie jar, the callers waiting on it get
   `AuthError`, and their requests are not sent again. A refresh asked for while a login or logout

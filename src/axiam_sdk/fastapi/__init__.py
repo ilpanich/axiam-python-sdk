@@ -815,7 +815,7 @@ def serve_protected_resource_metadata(
                     )
                 ],
             )
-        if verifier.expected_audiences != (metadata.document.resource,):
+        if set(verifier.expected_audiences) != {metadata.document.resource}:
             raise ValidationError(
                 "serve_protected_resource_metadata",
                 400,

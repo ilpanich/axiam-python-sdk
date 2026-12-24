@@ -620,6 +620,17 @@ def mcp_guard_challenges(
             "a token minted for somebody else",
         )
 
+    # §28.5 rule 3: the document announces ONE resource, so the guard admits one audience. A
+    # second one would be admitted without ever being announced.
+    values = (expected_audience,) if isinstance(expected_audience, str) else expected_audience
+    if len(set(values)) != 1:
+        _refuse(
+            operation,
+            "expected_audience",
+            "must be exactly one value when resource_metadata_url is set, the document's "
+            f"`resource` (CONTRACT.md §28.5 rule 3); got {list(values)!r}",
+        )
+
     parsed = _require_absolute_uri(
         operation, "resource_metadata_url", resource_metadata_url, _LOCATOR
     )
