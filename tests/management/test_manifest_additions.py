@@ -1467,3 +1467,21 @@ def test_a_plain_binding_over_a_scoped_assignment_adds_and_removes() -> None:
         assert unassign_route.called
         sent = json.loads(assign_route.calls[-1].request.content)
         assert set(sent) == {"group_id"}, "the plain shape assigns with no resource_id at all"
+
+
+def test_two_entries_for_one_resource_are_refused_with_no_request() -> None:
+    manifest = ManagementManifest(
+        resources=(
+            ResourceSpec(key="a", name="site", resource_type="site"),
+            ResourceSpec(key="door", name="door", resource_type="door", parent="a"),
+            ResourceSpec(key="again", name="door", resource_type="gate", parent="a"),
+        )
+    )
+    with with_client() as (router, client):
+        route = router.route(url__startswith=BASE_URL).mock(
+            return_value=httpx.Response(200, json=EMPTY_PAGE)
+        )
+        for run in (client.manifest.plan, client.manifest.apply):
+            with pytest.raises(NetworkError, match="'door'"):
+                run(manifest)
+        assert route.call_count == 0

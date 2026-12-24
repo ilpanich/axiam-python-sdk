@@ -246,6 +246,16 @@ def validate(manifest: ManagementManifest) -> None:
     _duplicates("user", [u.key for u in manifest.users], problems)
     _duplicates("service_account", [s.key for s in manifest.service_accounts], problems)
 
+    # A resource is identified by its name within a parent (§27.6 rule 2).
+    identities: dict[tuple[str, str | None], str] = {}
+    for spec in manifest.resources:
+        first = identities.setdefault((spec.name, spec.parent or None), spec.key)
+        if first != spec.key:
+            problems.append(
+                f"resource specs {first!r} and {spec.key!r} both name {spec.name!r} under the "
+                "same parent"
+            )
+
     # Two specs naming one server object would each remove what the other lists.
     _natural_duplicates("role", [(r.key, r.name) for r in manifest.roles], problems)
     _natural_duplicates("group", [(g.key, g.name) for g in manifest.groups], problems)
