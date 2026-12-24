@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: account operations after the access token expired
+
+- `mfa_enroll`, `webauthn_register_start`, `list_my_provider_links` and `resend_own_verification`
+  refresh once and repeat once after a `401` (sync and async). They used to fail until another call
+  had refreshed. Requests carrying a password or single-use proof, and the other provider-link
+  operations, are still sent once.
+
 ### Fixed: logout with a device token
 
 - `logout()` after `authenticate_device()` discards the token, sends nothing and succeeds: the token

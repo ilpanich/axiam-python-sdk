@@ -75,7 +75,10 @@ digest `sha256:95142398…a785`; `proto/` is unchanged) and the §27 layer is re
   `{"current_password": ...}` only when it is given (no body, no `Content-Type` otherwise);
   `mfa_confirm(..., current_password=None)` and `webauthn_register_finish(..., current_password=None)`
   likewise. A request carrying `current_password` is sent exactly once: the §9 refresh guard does
-  not re-send it after a `401`.
+  not re-send it after a `401`. The same holds for `mfa_confirm`, `webauthn_register_finish` and
+  the provider-link start, complete and unlink calls. `mfa_enroll`, `webauthn_register_start`,
+  `list_my_provider_links` and `resend_own_verification` refresh once and repeat once after a
+  `401`.
 - **Account-lock reports (§27.16 (b), (c)).** `users.list_lock_reports`, `get_lock_report` and
   `resolve_lock_report`, with `AccountLockReport`, `UnlockRequest` and `UnlockResponse`; their
   `status` and `outcome` are open enumerations.

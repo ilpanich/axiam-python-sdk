@@ -521,13 +521,15 @@ def test_link_errors_mapped_once(status: int, error: type[Exception]) -> None:
             mount_json(router, "POST", f"{LINKS}/complete", status, {"message": "refused"}),
             mount_json(router, "DELETE", f"{LINKS}/{LINK_ID}", status, {"message": "refused"}),
         ]
-        for call, route in zip(_link_calls(client), routes, strict=True):
+        for index, (call, route) in enumerate(zip(_link_calls(client), routes, strict=True)):
+            # Only the list, which carries no password or proof, enters the §9 guard.
+            listing_refused = status == 401 and index == 0
             with pytest.raises(error) as raised:
                 call()
             if status == 404:
                 assert isinstance(raised.value, NotFoundError)
-            assert len(_calls(route)) == 1, "exactly one request: no retry, no re-send"
-        assert not refresh.called, "the §9 guard is not involved"
+            assert len(_calls(route)) == (2 if listing_refused else 1), "no retry, no re-send"
+        assert refresh.call_count == (1 if status == 401 else 0)
 
 
 def test_link_secrets_not_logged(caplog: pytest.LogCaptureFixture) -> None:

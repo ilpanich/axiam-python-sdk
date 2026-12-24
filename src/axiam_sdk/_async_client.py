@@ -560,6 +560,13 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             result: dict[str, Any] = response.json()
             return result
 
+    async def _send_account_async(self, request: httpx.Request) -> httpx.Response:
+        """Async twin of ``_send_account_sync``."""
+        response = await self._rest_send_async(request)
+        if response.status_code == httpx.codes.UNAUTHORIZED and self._session.bearer_token is None:
+            response = await self._retry_after_refresh_async(request)
+        return response
+
     async def _retry_after_refresh_async(self, original_request: httpx.Request) -> httpx.Response:
         """On a 401, refresh exactly once (via the shared single-flight
         guard) then retry the failed authz call exactly once. A second
@@ -1743,7 +1750,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_start")
         request = self._session.async_client.build_request("POST", self._WA_REGISTER_START, json={})
-        response = await self._rest_send_async(request)
+        response = await self._send_account_async(request)
         return self._webauthn_challenge(response, "webauthn_register_start")
 
     async def webauthn_register_finish(
@@ -1941,7 +1948,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request("POST", self._AC_MFA_ENROLL, json={})
-        return self._mfa_enrollment(await self._rest_send_async(request), "mfa_enroll")
+        return self._mfa_enrollment(await self._send_account_async(request), "mfa_enroll")
 
     async def mfa_confirm(
         self, *, totp_code: str, current_password: SecretStr | str | None = None
@@ -1976,7 +1983,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request("GET", self._FL_LIST)
-        return self._parse_my_links(await self._rest_send_async(request))
+        return self._parse_my_links(await self._send_account_async(request))
 
     async def start_provider_link(
         self,
@@ -2143,7 +2150,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         request = self._session.async_client.build_request(
             "POST", self._AC_RESEND_OWN_VERIFICATION, json={}
         )
-        self._expect_no_content(await self._rest_send_async(request), "resend_own_verification")
+        self._expect_no_content(await self._send_account_async(request), "resend_own_verification")
 
     async def request_password_reset(
         self,

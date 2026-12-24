@@ -1910,6 +1910,14 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             result: dict[str, Any] = response.json()
             return result
 
+    def _send_account_sync(self, request: httpx.Request) -> httpx.Response:
+        """Send an account operation that carries no password or single-use proof: a ``401``
+        is answered by one refresh and one repeat. A device credential is never refreshed."""
+        response = self._rest_send_sync(request)
+        if response.status_code == httpx.codes.UNAUTHORIZED and self._session.bearer_token is None:
+            response = self._retry_after_refresh_sync(request)
+        return response
+
     def _retry_after_refresh_sync(self, original_request: httpx.Request) -> httpx.Response:
         """On a 401, refresh exactly once (via the shared single-flight
         guard) then retry the failed authz call exactly once. A second
@@ -3315,7 +3323,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_start")
         request = self._session.sync_client.build_request("POST", self._WA_REGISTER_START, json={})
-        response = self._rest_send_sync(request)
+        response = self._send_account_sync(request)
         return self._webauthn_challenge(response, "webauthn_register_start")
 
     def webauthn_register_finish(
@@ -3509,7 +3517,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request("POST", self._AC_MFA_ENROLL, json={})
-        return self._mfa_enrollment(self._rest_send_sync(request), "mfa_enroll")
+        return self._mfa_enrollment(self._send_account_sync(request), "mfa_enroll")
 
     def mfa_confirm(
         self, *, totp_code: str, current_password: SecretStr | str | None = None
@@ -3544,7 +3552,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request("GET", self._FL_LIST)
-        return self._parse_my_links(self._rest_send_sync(request))
+        return self._parse_my_links(self._send_account_sync(request))
 
     def start_provider_link(
         self,
@@ -3705,7 +3713,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "POST", self._AC_RESEND_OWN_VERIFICATION, json={}
         )
-        self._expect_no_content(self._rest_send_sync(request), "resend_own_verification")
+        self._expect_no_content(self._send_account_sync(request), "resend_own_verification")
 
     def request_password_reset(
         self,
