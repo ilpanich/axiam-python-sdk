@@ -246,6 +246,14 @@ def validate(manifest: ManagementManifest) -> None:
     _duplicates("user", [u.key for u in manifest.users], problems)
     _duplicates("service_account", [s.key for s in manifest.service_accounts], problems)
 
+    # Two specs naming one server object would each remove what the other lists.
+    _natural_duplicates("role", [(r.key, r.name) for r in manifest.roles], problems)
+    _natural_duplicates("group", [(g.key, g.name) for g in manifest.groups], problems)
+    _natural_duplicates("user", [(u.key, u.username) for u in manifest.users], problems)
+    _natural_duplicates(
+        "service_account", [(s.key, s.name) for s in manifest.service_accounts], problems
+    )
+
     for resource in manifest.resources:
         if resource.parent and resource.parent not in resource_keys:
             problems.append(
@@ -365,6 +373,18 @@ def _duplicates(kind: str, keys: list[str], problems: list[str]) -> None:
         if key in seen:
             problems.append(f"{kind} key {key!r} is declared more than once")
         seen.add(key)
+
+
+def _natural_duplicates(kind: str, specs: list[tuple[str, str]], problems: list[str]) -> None:
+    """Record every ``(key, natural name)`` whose name an earlier spec of ``kind`` already has."""
+    first: dict[str, str] = {}
+    for key, name in specs:
+        if name in first:
+            problems.append(
+                f"{kind} keys {first[name]!r} and {key!r} both name {name!r}; one server object "
+                f"can be described by one spec only"
+            )
+        first.setdefault(name, key)
 
 
 def role_key(binding: RoleBinding) -> str:

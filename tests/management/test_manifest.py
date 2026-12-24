@@ -22,6 +22,7 @@ from axiam_sdk.management.manifest import (
     ResourceSpec,
     RoleSpec,
     ScopeSpec,
+    ServiceAccountSpec,
     UserSpec,
 )
 from tests.management_support import BASE_URL, TENANT_ID, with_async_client, with_client
@@ -521,3 +522,47 @@ async def test_the_async_reconciler_applies_and_reports() -> None:
         report = await client.manifest.apply(sample_manifest())
         assert report.is_complete()
         assert report.changed_count() == len(report.steps)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        ManagementManifest(
+            users=(
+                UserSpec(key="first", username="alice", email="a@example.test"),
+                UserSpec(key="second", username="alice", email="b@example.test"),
+            )
+        ),
+        ManagementManifest(
+            groups=(
+                GroupSpec(key="first", name="Staff", description="A"),
+                GroupSpec(key="second", name="Staff", description="B"),
+            )
+        ),
+        ManagementManifest(
+            roles=(
+                RoleSpec(key="first", name="Editor", description="A"),
+                RoleSpec(key="second", name="Editor", description="B"),
+            )
+        ),
+        ManagementManifest(
+            service_accounts=(
+                ServiceAccountSpec(key="first", name="billing"),
+                ServiceAccountSpec(key="second", name="billing"),
+            )
+        ),
+    ],
+    ids=["user", "group", "role", "service-account"],
+)
+def test_two_specs_with_one_natural_name_are_refused_before_any_request(
+    manifest: ManagementManifest,
+) -> None:
+    """Each would remove what the other lists, so access would alternate between runs."""
+    with with_client() as (router, client):
+        mount_empty_tenant(router)
+        before = len(router.calls)
+        with pytest.raises(NetworkError) as caught:
+            client.manifest.plan(manifest)
+        assert "'first'" in caught.value.message
+        assert "'second'" in caught.value.message
+        assert len(router.calls) == before
