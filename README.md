@@ -2737,6 +2737,8 @@ device.can("telemetry:publish", f"device/{device_name}")  # adopted, like a logi
   call `authenticate_device()` again, which costs one TLS handshake.
 - **`logout()` discards a device token and sends nothing**: the token names no session at the
   server. The call succeeds.
+- An application that holds a refresh token from CIBA or the device grant ends that grant with
+  `revoke`; `logout()` does not.
 - **Every refusal is a `401`** — unknown, untrusted, expired, revoked or
   unbound certificate, or a `Server`-type one — mapped to `AuthError` with
   the server's own message. A `429` (the route is rate-limited per client
