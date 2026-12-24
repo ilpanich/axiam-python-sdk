@@ -342,6 +342,8 @@ class AuthzGrpcClient:
         caller-supplied ``refresh_fn`` exactly once then retries the RPC
         exactly once (§9.3) — a second failure maps via
         ``error_from_grpc_status``."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -355,6 +357,8 @@ class AuthzGrpcClient:
         ``(subject_id, action, resource_id, scope)`` tuples; results are
         returned in the same order. Shares the same UNAUTHENTICATED
         single-flight-retry behavior as :meth:`check_access`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
@@ -506,6 +510,8 @@ class AsyncAuthzGrpcClient:
         self, subject_id: str, action: str, resource_id: str, scope: str | None = None
     ) -> AccessResult:
         """Async twin of :meth:`AuthzGrpcClient.check_access`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -520,6 +526,8 @@ class AsyncAuthzGrpcClient:
         self, checks: list[tuple[str, str, str, str | None]]
     ) -> list[AccessResult]:
         """Async twin of :meth:`AuthzGrpcClient.batch_check`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
