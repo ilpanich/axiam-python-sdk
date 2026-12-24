@@ -18,6 +18,7 @@ from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient, NetworkError
 from axiam_sdk._errors import error_from_oauth2_response
 from axiam_sdk._jwks import JwksVerifier
 from tests._oidc_testkit import BASE_URL, CLIENT_ID, CLIENT_SECRET, discovery_document
+from tests._refresh_joins import AsyncCallers, SyncWaiters
 
 TENANT_ID = "88888888-8888-8888-8888-888888888888"
 
@@ -159,16 +160,15 @@ def test_sso_start_defensive_missing_tenant_context() -> None:
 
 
 def test_oidc_refresh_single_flight_failure_propagates_to_all_waiters_sync(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    waiters = SyncWaiters(monkeypatch)
     calls = {"n": 0}
 
     def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
-        import time
-
-        time.sleep(0.02)
+        waiters.wait_for(5)  # held until every other caller has joined this call
         return httpx.Response(500)
 
     respx_mock.post(f"{BASE_URL}/oauth2/token").mock(side_effect=responder)
@@ -194,14 +194,15 @@ def test_oidc_refresh_single_flight_failure_propagates_to_all_waiters_sync(
 
 @pytest.mark.asyncio
 async def test_oidc_refresh_single_flight_failure_propagates_to_all_waiters_async(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    callers = AsyncCallers(monkeypatch)
     calls = {"n": 0}
 
     async def responder(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
-        await asyncio.sleep(0.02)
+        await callers.wait_for(6)  # held until every caller has joined
         return httpx.Response(500)
 
     respx_mock.post(f"{BASE_URL}/oauth2/token").mock(side_effect=responder)
