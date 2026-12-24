@@ -718,7 +718,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.async_client.build_request("POST", url, data=form)
         response = await self._rest_send_async(request)
-        return await asyncio.to_thread(self._handle_token_response, response, config, nonce)
+        return await asyncio.to_thread(
+            self._handle_token_response, response, config, nonce, require_id_token=True
+        )
 
     async def oidc_refresh(
         self,

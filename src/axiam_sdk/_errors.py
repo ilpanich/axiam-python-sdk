@@ -39,10 +39,10 @@ class AuthError(Exception):
 
         ``reason`` is an optional stable, machine-readable code (CONTRACT.md
         §12.3 rule 3 / §12.4) — populated by the OIDC ID-token validation
-        checklist with one of the seven contract-fixed reason codes
+        checklist with one of the contract-fixed reason codes
         (``invalid_alg``, ``unknown_kid``, ``invalid_signature``,
         ``invalid_issuer``, ``invalid_audience``, ``token_expired``,
-        ``nonce_mismatch``); ``None`` for every other ``AuthError``. It is a
+        ``nonce_mismatch``, ``id_token_missing``); ``None`` for every other ``AuthError``. It is a
         code, never free text, so callers can branch on it without parsing
         ``message``.
         """

@@ -52,6 +52,16 @@ def _token_response(**overrides: object) -> dict[str, object]:
     return body
 
 
+def _signed_exchange_response(
+    client: AxiamClient | AsyncAxiamClient, nonce: str
+) -> dict[str, object]:
+    """A code exchange's answer as the server gives it, with an id_token ``client`` accepts."""
+    private_key, jwk = make_ed25519_keypair_and_jwk()
+    FakeJwksEndpoint([jwk]).bind_to_client(client)
+    id_token = sign_id_token(private_key, jwk["kid"], make_id_token_claims(nonce=nonce))
+    return _token_response(id_token=id_token, scope="openid")
+
+
 # ---------------------------------------------------------------------
 # oidc_exchange — happy path, wire shape, tenant_id query param
 # ---------------------------------------------------------------------
@@ -61,11 +71,11 @@ def test_oidc_exchange_happy_path_is_form_encoded_with_tenant_id_query(
     respx_mock: respx.MockRouter,
 ) -> None:
     _mock_discovery(respx_mock)
-    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
-        return_value=httpx.Response(200, json=_token_response())
-    )
     client = AxiamClient(
         base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID, client_secret=CLIENT_SECRET
+    )
+    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_signed_exchange_response(client, "nonce-value"))
     )
 
     token_set = client.oidc_exchange(
@@ -81,8 +91,7 @@ def test_oidc_exchange_happy_path_is_form_encoded_with_tenant_id_query(
     assert token_set.expires_in == 900
     assert token_set.refresh_token is not None
     assert token_set.refresh_token.get_secret_value() == "refresh-token-1"
-    assert token_set.id_token is None
-    assert token_set.id_claims is None
+    assert token_set.id_claims is not None
 
     request = route.calls.last.request
     assert dict(request.url.params) == {"tenant_id": TENANT_ID}
@@ -100,11 +109,11 @@ def test_oidc_exchange_happy_path_is_form_encoded_with_tenant_id_query(
 @pytest.mark.asyncio
 async def test_async_oidc_exchange_happy_path(respx_mock: respx.MockRouter) -> None:
     _mock_discovery(respx_mock)
-    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
-        return_value=httpx.Response(200, json=_token_response())
-    )
     client = AsyncAxiamClient(
         base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID, client_secret=CLIENT_SECRET
+    )
+    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_signed_exchange_response(client, "nonce-value"))
     )
 
     token_set = await client.oidc_exchange(
@@ -120,10 +129,10 @@ async def test_async_oidc_exchange_happy_path(respx_mock: respx.MockRouter) -> N
 
 def test_oidc_exchange_public_client_omits_client_secret(respx_mock: respx.MockRouter) -> None:
     _mock_discovery(respx_mock)
-    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
-        return_value=httpx.Response(200, json=_token_response())
-    )
     client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_signed_exchange_response(client, "n"))
+    )
 
     client.oidc_exchange(
         code="c",
@@ -546,11 +555,11 @@ def test_a_tenant_scoped_token_endpoint_does_not_double_the_tenant_id(
             ),
         )
     )
-    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
-        return_value=httpx.Response(200, json=_token_response())
-    )
     client = AxiamClient(
         base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID, client_secret=CLIENT_SECRET
+    )
+    route = respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_signed_exchange_response(client, "nonce-value"))
     )
 
     client.oidc_exchange(
@@ -656,3 +665,43 @@ async def test_async_oidc_refresh_3xx_with_error_body_is_network_error(
     _assert_redirect_is_network_error(excinfo.value)
     assert first.call_count == 1
     assert second.call_count == 0
+
+
+def test_oidc_exchange_without_an_id_token_is_refused(respx_mock: respx.MockRouter) -> None:
+    _mock_discovery(respx_mock)
+    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_token_response(scope="openid"))
+    )
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+
+    with pytest.raises(AuthError) as refused:
+        client.oidc_exchange(
+            code="c",
+            code_verifier="v",
+            redirect_uri="https://app.test/cb",
+            nonce="n",
+            tenant_id=TENANT_ID,
+        )
+
+    assert refused.value.reason == "id_token_missing"
+
+
+async def test_async_oidc_exchange_without_an_id_token_is_refused(
+    respx_mock: respx.MockRouter,
+) -> None:
+    _mock_discovery(respx_mock)
+    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(200, json=_token_response())
+    )
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+
+    with pytest.raises(AuthError) as refused:
+        await client.oidc_exchange(
+            code="c",
+            code_verifier="v",
+            redirect_uri="https://app.test/cb",
+            nonce="n",
+            tenant_id=TENANT_ID,
+        )
+
+    assert refused.value.reason == "id_token_missing"

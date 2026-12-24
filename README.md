@@ -1376,7 +1376,8 @@ matching it unchanged. It carries `error`/`error_description` and
 `str(exc) == "<error>: <error_description>"`. Every §12.4 ID-token
 validation failure raises the plain `AuthError` with a stable
 `reason` — one of `invalid_alg`, `unknown_kid`, `invalid_signature`,
-`invalid_issuer`, `invalid_audience`, `token_expired`, `nonce_mismatch`.
+`invalid_issuer`, `invalid_audience`, `token_expired`, `nonce_mismatch`, `id_token_missing` (a code exchange answered without an
+`id_token`).
 
 `access_token`, `refresh_token`, `id_token`, `client_secret`, and
 `code_verifier` are all `pydantic.SecretStr` (§7/§12.5) — never printed or

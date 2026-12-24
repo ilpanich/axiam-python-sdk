@@ -68,7 +68,7 @@ from axiam_sdk._models import (
     UmaChallenge,
     VerifiedLogoutToken,
 )
-from axiam_sdk._oidc_idtoken import resolve_clock_skew_sec, validate_id_token
+from axiam_sdk._oidc_idtoken import id_token_auth_error, resolve_clock_skew_sec, validate_id_token
 from axiam_sdk._oidc_pkce import (
     CODE_CHALLENGE_METHOD_S256,
     compute_code_challenge,
@@ -1359,6 +1359,8 @@ class _OidcMixin:
         response: httpx.Response,
         configuration: OidcConfiguration,
         nonce: str | None,
+        *,
+        require_id_token: bool = False,
     ) -> OidcTokenSet:
         """Parse ``POST /oauth2/token``'s response into an
         :class:`~axiam_sdk._models.OidcTokenSet`, validating any
@@ -1382,6 +1384,10 @@ class _OidcMixin:
                 description_optional=True,
             )
         wire = response.json()
+        # A code exchange asked for openid: an answer without an id_token would skip the
+        # signature, audience and nonce checks (§12.4), so none of it is used.
+        if require_id_token and not wire.get("id_token"):
+            raise id_token_auth_error("id_token_missing", "the code exchange returned no id_token")
         return self._build_token_set(wire, configuration, nonce)
 
     def _build_token_set(

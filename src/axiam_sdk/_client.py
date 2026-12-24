@@ -2059,7 +2059,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.sync_client.build_request("POST", url, data=form)
         response = self._rest_send_sync(request)
-        return self._handle_token_response(response, config, nonce)
+        return self._handle_token_response(response, config, nonce, require_id_token=True)
 
     def oidc_refresh(
         self,
