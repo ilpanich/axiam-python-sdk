@@ -2527,6 +2527,7 @@ if secret is not None:
   data, not only a message: `StepOutcome.restore_succeeded` (`True`/`False`,
   `None` for every other step) and `StepOutcome.restore_error` (the restore
   attempt's own error, set only when `restore_succeeded` is `False`).
+  If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
   `inherit` reaches the wire only as `False`; a *stated* `inherit=True` is
   accepted and planned exactly like an omitted one, and is never sent
   either.
