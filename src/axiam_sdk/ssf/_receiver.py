@@ -94,6 +94,9 @@ MIN_REPLAY_WINDOW_SECONDS = 7 * 24 * 60 * 60
 buffer retention (§32.6). A shorter window would forget a ``jti`` the
 transmitter can still re-send, so one is refused at construction."""
 
+#: §32.7 step 8: how far ahead of the receiver's clock a SET's ``iat`` may be. Not an option.
+_MAX_IAT_AHEAD_SECONDS = 300
+
 #: How long a fetched JWKS is used before it is fetched again unprompted.
 _JWKS_LIFESPAN_SECONDS = 300.0
 
@@ -392,6 +395,7 @@ class _ReceiverCore:
         discovery_url: str | None,
         replay_window_seconds: float,
         clock: Callable[[], float],
+        wall_clock: Callable[[], float],
     ) -> None:
         """Validate the configuration locally, before any I/O.
 
@@ -402,7 +406,7 @@ class _ReceiverCore:
         """
         from axiam_sdk.management._errors import local_refusal
 
-        if replay_window_seconds < MIN_REPLAY_WINDOW_SECONDS:
+        if not replay_window_seconds >= MIN_REPLAY_WINDOW_SECONDS:  # NaN is refused too
             raise local_refusal(
                 "ssf.receiver",
                 "replay_window",
@@ -425,7 +429,10 @@ class _ReceiverCore:
         self.jwks_uri = jwks_uri
         self.discovery_url = discovery_url
         self.replay_window = replay_window_seconds
+        #: §32.7 step 9: a ``jti`` is remembered for longer than step 8 accepts its SET.
+        self.retention = replay_window_seconds + 2 * _MAX_IAT_AHEAD_SECONDS
         self.clock = clock
+        self.wall_clock = wall_clock
         self.keys: dict[str, jwt.PyJWK] | None = None
         self.fetched_at = 0.0
         self.last_forced: float | None = None
@@ -612,6 +619,12 @@ class _ReceiverCore:
         iat = claims.get("iat")
         if isinstance(iat, bool) or not isinstance(iat, int | float):
             raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "no numeric iat")
+        now = self.wall_clock()
+        # Written as one chain so that a NaN or infinite `iat` is refused too.
+        if not now - self.replay_window <= iat <= now + _MAX_IAT_AHEAD_SECONDS:
+            raise SetVerificationError(
+                SetFailureReason.INVALID_REQUEST, "iat is older than the replay window or too new"
+            )
         sub_id = claims.get("sub_id")
         if not isinstance(sub_id, dict):
             raise SetVerificationError(SetFailureReason.INVALID_REQUEST, "no sub_id object")
@@ -769,12 +782,19 @@ class SsfReceiver:
         replay_window_seconds: float = MIN_REPLAY_WINDOW_SECONDS,
         replay_store: ReplayStore | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         """Configure the receiver: ``issuer`` (compared to ``iss`` exactly),
         ``audience`` (the stream's), exactly one of ``jwks_uri`` /
         ``discovery_url`` (an SSF configuration document whose ``issuer`` must
         equal ``issuer`` and whose ``jwks_uri`` is used), the poll bearer's
         provider, and the replay window (at least seven days) and store.
+
+        A SET older than the replay window, or dated more than 300 s ahead, is refused
+        (``invalid_request``): ``wall_clock`` (seconds since the epoch, injectable for
+        tests) is what ``iat`` is compared with, so the host needs a synchronized clock.
+        The store is asked to keep a ``jti`` for the window plus 600 s. ``clock`` only
+        times the JWKS cache.
 
         Raises:
             ValidationError: locally, for a configuration §32.7 refuses.
@@ -788,6 +808,7 @@ class SsfReceiver:
             discovery_url=discovery_url,
             replay_window_seconds=replay_window_seconds,
             clock=clock,
+            wall_clock=wall_clock,
         )
         self._store: ReplayStore = replay_store or MemoryReplayStore()
         self._provider = access_token_provider
@@ -844,7 +865,7 @@ class SsfReceiver:
             NetworkError: the store could not answer (:func:`_store_failure`).
         """
         try:
-            fresh = self._store.check_and_record(event.jti, self._core.replay_window)
+            fresh = self._store.check_and_record(event.jti, self._core.retention)
         except Exception as failure:  # noqa: BLE001 - no verdict (§34.2 P3, P4)
             raise _store_failure(failure) from failure
         if not fresh:
@@ -1008,6 +1029,7 @@ class AsyncSsfReceiver:
         replay_window_seconds: float = MIN_REPLAY_WINDOW_SECONDS,
         replay_store: ReplayStore | AsyncReplayStore | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         """See :class:`SsfReceiver`. ``replay_store`` may also be an
         :class:`AsyncReplayStore`, whose ``check_and_record`` is awaited.
@@ -1024,6 +1046,7 @@ class AsyncSsfReceiver:
             discovery_url=discovery_url,
             replay_window_seconds=replay_window_seconds,
             clock=clock,
+            wall_clock=wall_clock,
         )
         self._store: ReplayStore | AsyncReplayStore = replay_store or MemoryReplayStore()
         self._provider = access_token_provider
@@ -1078,7 +1101,7 @@ class AsyncSsfReceiver:
         """Step 9, awaiting an :class:`AsyncReplayStore`; see
         :meth:`SsfReceiver._record`."""
         try:
-            fresh = self._store.check_and_record(event.jti, self._core.replay_window)
+            fresh = self._store.check_and_record(event.jti, self._core.retention)
             if inspect.isawaitable(fresh):
                 fresh = await fresh
         except Exception as failure:  # noqa: BLE001 - no verdict (§34.2 P3, P4)

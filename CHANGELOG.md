@@ -19,8 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `accept_permission_tokens=True` (Django: `AXIAM_ACCEPT_PERMISSION_TOKENS`) and reads
   `user.permissions`.
 
+- **The SSF receiver refuses old SETs.** A SET whose `iat` is older than the replay window, or
+  more than 300 s ahead of the clock, is `invalid_request`: keep the host clock synchronized. A
+  custom `ReplayStore` is now asked to keep a `jti` for the window plus 600 s.
+
 ### Added
 
+- `SsfReceiver` / `AsyncSsfReceiver(wall_clock=)`, injectable for tests.
 - `JwksVerifier(accept_any_tenant_audience=, accept_permission_tokens=)`, several values for
   `expected_audience`, `JwksVerifier.expected_audiences`, and `AxiamUser.permissions`.
   `expected_audience` (the property) is `None` when more than one value is configured.
@@ -31,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.
 - A token with an empty `sub` was accepted by the verifier.
+- A captured Security Event Token was accepted again once its replay window had passed (H-116).
 - A JWKS key now decides the algorithm (access token, ID token, logout token, SET): only an
   `OKP`/`Ed25519` key with `alg` `EdDSA` or no `alg` member is used. A key with an empty or `null`
   `alg` was accepted as if it had none.

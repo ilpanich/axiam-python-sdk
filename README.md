@@ -3080,6 +3080,15 @@ fetch. The default `MemoryReplayStore` is one process's, bounded in time (the wi
 but not in count; `AsyncSsfReceiver` also takes an `AsyncReplayStore`, whose
 `check_and_record` is a coroutine.
 
+**Clock and replay store.** A SET older than the replay window (seven days by default) or dated more
+than 300 seconds ahead is refused as `invalid_request`, so a receiver needs a synchronized clock: one
+that is more than 300 seconds slow refuses every new event. A `jti` is kept for the window plus 600
+seconds. The default `MemoryReplayStore` forgets everything when the process restarts and is not
+shared between instances, so a SET captured inside the window could be accepted once more. A receiver
+that acts on `session-revoked` or `credential-change` should pass a persistent, shared
+`replay_store=`.
+
+
 ## CIBA (§33)
 
 Ask AXIAM to authenticate a user on another device, then collect the tokens.
