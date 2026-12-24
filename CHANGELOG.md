@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
   now be written `5.0`, `1e10` or with a fraction.
 - An ID token with an empty `sub` was accepted, and one without `sub` raised an untyped error.
+- A cancelled async caller of `refresh()` could leave the refresh guard locked, so that every later
+  refresh hung until logout, and many waiters could starve the event loop's executor. A failed
+  refresh now reaches every waiting caller instead of each sending its own.
 - A guard with no expected audience admitted any access token of the tenant, whatever it was
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.

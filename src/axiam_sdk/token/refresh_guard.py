@@ -1,31 +1,19 @@
 """Cross-paradigm single-flight refresh guard (CONTRACT.md §9, SC#2, CF-05).
 
-Implements the double-check-after-lock single-flight pattern required by
-CONTRACT.md §9: exactly one in-flight ``POST /api/v1/auth/refresh`` call
-across any number of concurrent callers observing the same expired access
-token, with no retry loop on failure (§9.3).
+Exactly one in-flight ``POST /api/v1/auth/refresh`` call across any number of concurrent callers
+observing the same expired access token, with no retry loop on failure (§9.3).
 
 Mirrors ``the Go SDK's internal/refreshguard/guard.go`` and
-``the Rust SDK's src/token/refresh_guard.rs``, adapted to Python's sync+async
-duality (D-01). BOTH entry points serialize on ONE shared
-``threading.Lock`` — an OS-level primitive usable from either paradigm —
-with a double-check-after-acquire body operating on the same cached-token
-fields. This is what makes the guard genuinely single-flight *across*
-paradigms: a sync REST caller and a concurrent async gRPC caller sharing one
-``RefreshGuard`` (D-01: one ``AxiamClient``/``_Session``/``RefreshGuard``
-exposing both sync and async surfaces) cannot both refresh, because they
-contend on the same lock and the loser's double-check finds the cache
-already fresh.
+``the Rust SDK's src/token/refresh_guard.rs``, adapted to Python's sync+async duality (D-01).
+The one call in progress is published as a :class:`concurrent.futures.Future`, which a thread can
+block on and a coroutine of any event loop can await, so sync and async callers share one flight
+(CR-01). Its outcome, failure included, reaches every caller waiting for it.
 
-Two independent locks (one ``threading.Lock`` + one ``asyncio.Lock``) do
-NOT provide this guarantee — a thread holding the sync lock and a coroutine
-holding the async lock run concurrently, each independently deciding to
-refresh (CR-01). The async path therefore acquires the SAME
-``threading.Lock`` WITHOUT blocking the event loop, by offloading the
-blocking ``acquire()`` to the default thread-pool executor via
-``loop.run_in_executor``; the critical section (including the awaited
-``do_refresh``) then runs on the event loop while the lock is held, and the
-lock is always released in a ``finally``.
+**Cancellation (§9 rule 8).** No caller holds a lock across the refresh, and no thread is spent
+waiting on behalf of a coroutine. An async refresh runs in its own task, which every async caller
+(the one that started it included) only waits for, through :func:`asyncio.shield`: cancelling a
+caller cancels its wait and nothing else. A task that is torn down from outside (the event loop
+shutting down) abandons its flight, and the next waiter leads a fresh one.
 """
 
 from __future__ import annotations
@@ -33,19 +21,21 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from typing import Any
 
 
-class RefreshGuard:
-    """Single-flight refresh guard shared across sync and async entry points.
+class _Abandoned(Exception):
+    """The flight's refresh never reached an outcome; a waiter starts another."""
 
-    Both entry points serialize on ONE ``threading.Lock`` (CR-01), so a
-    concurrent sync caller and async caller collapse to exactly one refresh.
+
+class RefreshGuard:
+    """Single-flight refresh guard shared across sync and async entry points, so a concurrent
+    sync caller and async caller collapse to exactly one refresh.
 
     ``cached_access_token()``/``cached_refresh_token()``/``cached_exp()`` are
     non-blocking plain-attribute reads — they back the gRPC interceptor's
-    hot-path token function (19-04), which must never acquire the refresh
-    lock directly.
+    hot-path token function (19-04), which must never wait on a refresh.
     """
 
     def __init__(self) -> None:
@@ -53,19 +43,20 @@ class RefreshGuard:
         ``refresh_if_needed_sync``/``refresh_if_needed_async`` call always
         performs a real refresh (:meth:`_should_skip_refresh` is ``False``
         until ``_has_any`` is set by :meth:`_store_refreshed`/:meth:`seed`)."""
-        # ONE OS-level lock guards the critical section for BOTH paradigms
-        # (CR-01). The async path acquires it off the event loop; the sync
-        # path acquires it directly.
+        # Guards only the check-then-claim of the flight slot; never held across a refresh.
         self._lock = threading.Lock()
+        self._flight: Future[str] | None = None
+        # Keeps the running async refresh task referenced while callers come and go.
+        self._tasks: set[asyncio.Task[str]] = set()
         self._cached_access: str | None = None
         self._cached_refresh: str | None = None
         self._cached_exp: int | None = None
         self._has_any = False
 
     def _should_skip_refresh(self, observed_access: str | None) -> bool:
-        """Double-check-after-acquire predicate. Returns ``True`` when a
-        concurrent caller already refreshed and the current caller can safely
-        return the cached token WITHOUT calling ``do_refresh``.
+        """Double-check predicate. Returns ``True`` when a concurrent caller already
+        refreshed and the current caller can safely return the cached token WITHOUT
+        calling ``do_refresh``.
 
         ``observed_access is None`` (WR-03) is treated as "no observed
         baseline — always attempt a refresh", so a ``None`` observation never
@@ -74,59 +65,109 @@ class RefreshGuard:
             self._has_any and observed_access is not None and self._cached_access != observed_access
         )
 
+    def _claim_or_join(self, observed_access: str | None) -> tuple[Future[str] | None, bool]:
+        """``(None, False)`` when the cached token will do; otherwise the flight to wait for, and
+        whether this caller is the one that must run its refresh."""
+        with self._lock:
+            if self._should_skip_refresh(observed_access):
+                return None, False
+            if self._flight is not None:
+                return self._flight, False
+            flight: Future[str] = Future()
+            flight.set_running_or_notify_cancel()  # a waiter's cancellation cannot cancel it
+            self._flight = flight
+            return flight, True
+
+    def _land(self, flight: Future[str], token: str | None, error: BaseException | None) -> None:
+        """Publish the flight's outcome, then free the slot: a caller arriving in between joins
+        the settled outcome rather than starting a second call (§9 rule 6)."""
+        if error is None and token is not None:
+            flight.set_result(token)
+        else:
+            flight.set_exception(error if isinstance(error, Exception) else _Abandoned())
+        with self._lock:
+            if self._flight is flight:
+                self._flight = None
+
     async def refresh_if_needed_async(
         self,
         observed_access: str | None,
         do_refresh: Callable[[], Awaitable[Any]],
     ) -> str:
-        """Async entry point, guarded by the SAME ``threading.Lock`` as the
-        sync path (CR-01) so single-flight holds across paradigms.
+        """Async entry point, sharing one flight with the sync path (CR-01).
 
         ``do_refresh`` is a caller-supplied zero-arg async callable returning
         an object exposing ``access``/``refresh``/``exp`` (or a mapping with
         those keys) — this module has no import of the REST session, keeping
         it transport-independent.
 
-        The blocking ``self._lock.acquire()`` is offloaded to the default
-        thread-pool executor so the event loop is never blocked while
-        waiting; once acquired, the critical section (including the awaited
-        ``do_refresh``) runs on the event loop and the lock is released in a
-        ``finally``.
-
-        On success, exactly one of the concurrently-waiting callers actually
-        calls ``do_refresh``; every other caller's double-check-after-acquire
-        finds the cache already updated and returns the cached token without
-        calling ``do_refresh`` again.
+        Exactly one of the concurrent callers' ``do_refresh`` runs; every other
+        caller receives that call's outcome. Cancelling a caller cancels only
+        its wait.
 
         ``do_refresh`` failures propagate as-is — no retry loop (§9.3).
         """
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._lock.acquire)
-        try:
-            if self._should_skip_refresh(observed_access):
+        while True:
+            flight, leads = self._claim_or_join(observed_access)
+            if flight is None:
                 return self._require_cached_access()
+            if leads:
+                self._start_task(flight, do_refresh)
+            waiter = asyncio.wrap_future(flight)
+            # A cancelled caller leaves `waiter` behind; its outcome is then nobody's to read.
+            waiter.add_done_callback(lambda done: done.cancelled() or done.exception())
+            try:
+                return await asyncio.shield(waiter)
+            except _Abandoned:
+                continue
 
-            result = await do_refresh()
-            self._store_refreshed(result)
+    def _start_task(self, flight: Future[str], do_refresh: Callable[[], Awaitable[Any]]) -> None:
+        """Run the flight's refresh in a task of its own and publish what comes of it."""
+
+        async def refresh() -> str:
+            """The flight's one call."""
+            self._store_refreshed(await do_refresh())
             return self._require_cached_access()
-        finally:
-            self._lock.release()
+
+        def landed(task: asyncio.Task[str]) -> None:
+            """Publish the task's outcome, a cancellation included."""
+            # A done callback also runs for a task cancelled before its first step.
+            self._tasks.discard(task)
+            if task.cancelled():
+                self._land(flight, None, None)
+            elif (error := task.exception()) is not None:
+                self._land(flight, None, error)
+            else:
+                self._land(flight, task.result(), None)
+
+        task = asyncio.ensure_future(refresh())
+        self._tasks.add(task)
+        task.add_done_callback(landed)
 
     def refresh_if_needed_sync(
         self,
         observed_access: str | None,
         do_refresh: Callable[[], Any],
     ) -> str:
-        """Sync entry point, guarded by the SAME ``threading.Lock`` as the
-        async path (CR-01). Mirrors :meth:`refresh_if_needed_async` exactly,
-        but for the sync REST/gRPC call paths."""
-        with self._lock:
-            if self._should_skip_refresh(observed_access):
+        """Sync entry point, sharing one flight with the async path (CR-01). Mirrors
+        :meth:`refresh_if_needed_async` exactly, but for the sync REST/gRPC call paths."""
+        while True:
+            flight, leads = self._claim_or_join(observed_access)
+            if flight is None:
                 return self._require_cached_access()
-
-            result = do_refresh()
-            self._store_refreshed(result)
-            return self._require_cached_access()
+            if leads:
+                try:
+                    self._store_refreshed(do_refresh())
+                    token = self._require_cached_access()
+                except BaseException as exc:
+                    self._land(flight, None, exc)
+                    raise
+                self._land(flight, token, None)
+                return token
+            try:
+                return flight.result()
+            except _Abandoned:
+                continue
 
     def _require_cached_access(self) -> str:
         """Enforce the ``-> str`` return-type invariant at runtime (WR-04).
