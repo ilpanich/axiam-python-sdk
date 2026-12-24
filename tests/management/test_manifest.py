@@ -566,3 +566,110 @@ def test_two_specs_with_one_natural_name_are_refused_before_any_request(
         assert "'first'" in caught.value.message
         assert "'second'" in caught.value.message
         assert len(router.calls) == before
+
+
+# -- §27.6 rule 2: a resource's identity is its name within a parent --------------------------
+
+_SITE_A = "10000000-0000-4000-8000-00000000000a"
+_SITE_B = "10000000-0000-4000-8000-00000000000b"
+_DOOR_A = "20000000-0000-4000-8000-00000000000a"
+_DOOR_B = "20000000-0000-4000-8000-00000000000b"
+
+
+def _resource(rid: str, name: str, parent: str | None, kind: str = "site") -> dict[str, object]:
+    return {
+        "id": rid,
+        "tenant_id": TENANT_ID,
+        "name": name,
+        "resource_type": kind,
+        "parent_id": parent,
+        "metadata": {},
+        "created_at": "2026-08-26T00:00:00Z",
+        "updated_at": "2026-08-26T00:00:00Z",
+    }
+
+
+def _mount_resources(router: respx.MockRouter, *resources: dict[str, object]) -> None:
+    router.get(f"{BASE_URL}/api/v1/resources").mock(
+        return_value=httpx.Response(200, json=_page(list(resources)))
+    )
+    for resource in resources:
+        router.get(f"{BASE_URL}/api/v1/resources/{resource['id']}/scopes").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+    mount_empty_tenant_but_resources(router)
+
+
+def mount_empty_tenant_but_resources(router: respx.MockRouter) -> None:
+    for path in ("permissions", "roles", "groups", "users", "service-accounts"):
+        router.get(f"{BASE_URL}/api/v1/{path}").mock(
+            return_value=httpx.Response(200, json=EMPTY_PAGE)
+        )
+
+
+def _changes(plan: object) -> dict[str, str]:
+    return {a.key: a.change for a in plan.actions}  # type: ignore[attr-defined]
+
+
+def test_a_resource_is_matched_by_name_within_its_parent() -> None:
+    manifest = ManagementManifest(
+        resources=(
+            ResourceSpec(key="a", name="site-a", resource_type="site"),
+            ResourceSpec(key="b", name="site-b", resource_type="site"),
+            ResourceSpec(key="door", name="door", resource_type="gate", parent="b"),
+        )
+    )
+    with with_client() as (router, client):
+        _mount_resources(
+            router,
+            _resource(_SITE_A, "site-a", None),
+            _resource(_SITE_B, "site-b", None),
+            _resource(_DOOR_A, "door", _SITE_A, "door"),
+            _resource(_DOOR_B, "door", _SITE_B, "door"),
+        )
+        put = router.put(f"{BASE_URL}/api/v1/resources/{_DOOR_B}").mock(
+            return_value=httpx.Response(200, json=_resource(_DOOR_B, "door", _SITE_B, "gate"))
+        )
+        assert client.manifest.apply(manifest).is_complete()
+        assert put.call_count == 1
+
+
+def test_a_root_or_a_child_of_a_new_parent_is_not_matched_by_name_alone() -> None:
+    manifest = ManagementManifest(
+        resources=(
+            ResourceSpec(key="root", name="door", resource_type="door"),
+            ResourceSpec(key="new", name="site-new", resource_type="site"),
+            ResourceSpec(key="child", name="door", resource_type="door", parent="new"),
+        )
+    )
+    with with_client() as (router, client):
+        _mount_resources(router, _resource(_DOOR_A, "door", _SITE_A, "door"))
+        assert _changes(client.manifest.plan(manifest)) == {
+            "root": "create",
+            "new": "create",
+            "child": "create",
+        }
+
+
+def test_two_server_resources_with_one_name_under_one_parent_are_refused() -> None:
+    manifest = ManagementManifest(
+        resources=(
+            ResourceSpec(key="a", name="site-a", resource_type="site"),
+            ResourceSpec(key="door", name="door", resource_type="gate", parent="a"),
+        )
+    )
+    with with_client() as (router, client):
+        _mount_resources(
+            router,
+            _resource(_SITE_A, "site-a", None),
+            _resource(_DOOR_A, "door", _SITE_A, "door"),
+            _resource(_DOOR_B, "door", _SITE_A, "door"),
+        )
+        for call in (client.manifest.plan, client.manifest.apply):
+            with pytest.raises(NetworkError, match="2 existing resources"):
+                call(manifest)
+        assert not [
+            c
+            for c in router.calls
+            if c.request.method != "GET" and "/auth/" not in str(c.request.url)
+        ]

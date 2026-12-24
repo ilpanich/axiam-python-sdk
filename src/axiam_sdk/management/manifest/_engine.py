@@ -395,14 +395,19 @@ def _compute(
         parent_id = resolved.resources.get(spec.parent) if spec.parent else None
         # A child whose parent is itself pending cannot already exist, so matching
         # it against a root of the same name would be wrong.
-        existing = (
-            None
+        same_name = (
+            []
             if parent_pending
-            else next(
-                (r for r in snapshot.resources if r.name == spec.name and r.parent_id == parent_id),
-                None,
-            )
+            else [r for r in snapshot.resources if r.name == spec.name and r.parent_id == parent_id]
         )
+        if len(same_name) > 1:
+            # §27.6 rule 2: the identity is a name within a parent, and the server does
+            # not enforce it. Picking one would reconcile an arbitrary resource.
+            raise NetworkError(
+                f"manifest is not reconcilable: resource {spec.key!r} names {spec.name!r}, "
+                f"which matches {len(same_name)} existing resources under the same parent"
+            )
+        existing = same_name[0] if same_name else None
         summary = f"resource {spec.name!r} ({spec.resource_type})"
         if existing is not None:
             resolved.resources[key] = existing.id
