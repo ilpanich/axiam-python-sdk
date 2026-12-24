@@ -7,7 +7,8 @@ axiam_sdk.django.decorators) on top of it.
 
 AxiamAuthMiddleware verifies the inbound session LOCALLY via a JWKS-backed
 verifier (settings.AXIAM_JWKS_BASE_URL), enforces the configured-tenant
-claim (settings.AXIAM_TENANT_SLUG), and attaches request.axiam_user on
+claim (settings.AXIAM_TENANT_SLUG, which holds the tenant **UUID**), and
+attaches request.axiam_user on
 success — or returns a standardized 401 JSON response before the view ever
 runs. It declares sync_capable/async_capable so it works under WSGI
 (primary target) or ASGI without Django forcing an unnecessary sync<->async
@@ -38,6 +39,9 @@ project — wire it into a real project's settings.py/urls.py, or run it
 standalone via `python examples/django_middleware.py` (uses
 django.conf.settings.configure(...) so no manage.py/project scaffold is
 required for illustration).
+
+Set ``AXIAM_TENANT_ID`` to the tenant's UUID, and see ``service_account.py`` for the client that
+asks for decisions.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from django.conf import settings
 from django.http import HttpRequest, JsonResponse
 from django.urls import path
 from django.views.decorators.http import require_GET, require_POST
+from service_account import certificate, keep_signed_in
 
 from axiam_sdk import AxiamClient
 from axiam_sdk.django.decorators import require_access, require_role
@@ -70,7 +75,8 @@ if not settings.configured:
         ],
         # Settings AxiamAuthMiddleware reads at construction time (§10):
         AXIAM_JWKS_BASE_URL=getenv("AXIAM_BASE_URL", "https://localhost:8443"),
-        AXIAM_TENANT_SLUG=getenv("AXIAM_TENANT_SLUG", "acme"),
+        # Despite its name, the value compared with the token's `tenant_id` claim: the UUID.
+        AXIAM_TENANT_SLUG=getenv("AXIAM_TENANT_ID", "00000000-0000-0000-0000-000000000000"),
         # Required unless AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True (§10.1 "Rule 6 at start-up"):
         # "axiam:user" for people, "axiam:m2m" for machines; a list admits any one of them.
         AXIAM_EXPECTED_AUDIENCE=getenv("AXIAM_EXPECTED_AUDIENCE", "axiam:user"),
@@ -97,6 +103,7 @@ def protected_view(request: HttpRequest) -> JsonResponse:
 authz_client = AxiamClient(
     base_url=getenv("AXIAM_BASE_URL", "https://localhost:8443"),
     tenant_slug=getenv("AXIAM_TENANT_SLUG", "acme"),
+    **certificate(),
 )
 
 
@@ -133,5 +140,7 @@ if __name__ == "__main__":
     import django
     from django.core.management import execute_from_command_line
 
+    # Not listening until the service account is signed in.
+    keep_signed_in(authz_client)
     django.setup()
-    execute_from_command_line(["manage.py", "runserver"])
+    execute_from_command_line(["manage.py", "runserver", "--noreload"])

@@ -1042,7 +1042,8 @@ from fastapi import Depends, FastAPI
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_authenticated_user
 
 verifier = JwksVerifier(base_url, expected_audience="axiam:user")
-authenticated_user = require_authenticated_user(verifier, "acme")
+# The tenant UUID: the guard compares it with the token's `tenant_id` claim. A slug never matches.
+authenticated_user = require_authenticated_user(verifier, TENANT_ID)
 
 app = FastAPI()
 
@@ -1069,7 +1070,8 @@ supplying the certificate/DPoP proof this dependency cannot.
 # settings.py
 MIDDLEWARE = [..., "axiam_sdk.django.middleware.AxiamAuthMiddleware"]
 AXIAM_JWKS_BASE_URL = "https://localhost:8443"
-AXIAM_TENANT_SLUG = "acme"
+# Despite its name, the tenant **UUID**: it is compared with the token's `tenant_id` claim.
+AXIAM_TENANT_SLUG = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
 # Required: a string or a list (or AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True).
 AXIAM_EXPECTED_AUDIENCE = "axiam:user"
@@ -1125,21 +1127,43 @@ Django `@require_scope(*scopes)`); the identity exposes `user.roles`,
 `user.scopes` and `user.roles_claim_present` (an explicit `roles: []` is "no
 roles"; no claim is "ask for the scope").
 
+**Who asks.** A `require_access` check names the request's user as `subject_id`, and the server
+admits that only from a signed-in **service account** holding `authz:check_as`. A client that never
+signs in fails every check, and an OAuth2 client's own token is not admitted on the authorization
+check. `login_client_credentials` returns its token without adopting it, so sign the service account
+in with its certificate (`authenticate_device()`, [§6.1](#the-mtls-device-login-61-rules-6-10)). That
+token has no refresh token: call it again before `expires_in` and let checks fail while it cannot be
+renewed. [`examples/service_account.py`](./examples/service_account.py) does both.
+
 **FastAPI** (`axiam-sdk[fastapi]`) — `require_access` takes the async
 `AsyncAxiamClient`:
 
 ```python
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from axiam_sdk import AsyncAxiamClient
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_access, require_role
 
 verifier = JwksVerifier(base_url, expected_audience="axiam:user")
-authz_client = AsyncAxiamClient(base_url=base_url, tenant_slug="acme")
+# The client that asks for decisions: a service account of its own, signed in with its
+# certificate (see below).
+authz_client = AsyncAxiamClient(
+    base_url=base_url, tenant_slug="acme", client_cert=cert_pem, client_key=key_pem
+)
 
-app = FastAPI()
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await authz_client.authenticate_device()  # raises: do not serve without it
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+# TENANT_ID is the tenant UUID, never the slug.
 require_doc_read = require_access(
-    verifier, "acme", authz_client, "documents:read", resource_param="doc_id"
+    verifier, TENANT_ID, authz_client, "documents:read", resource_param="doc_id"
 )
 
 
@@ -1148,7 +1172,7 @@ async def get_doc(doc_id: str, user: AxiamUser = Depends(require_doc_read)):
     return {"message": f"user {user.user_id} may read document {doc_id}"}
 
 
-require_admin_role = require_role(verifier, "acme", "admin")
+require_admin_role = require_role(verifier, TENANT_ID, "admin")
 
 
 @app.delete("/admin/cache")
@@ -1169,7 +1193,10 @@ take the sync `AxiamClient`:
 from axiam_sdk import AxiamClient
 from axiam_sdk.django.decorators import require_access, require_role
 
-authz_client = AxiamClient(base_url="https://localhost:8443", tenant_slug="acme")
+authz_client = AxiamClient(
+    base_url="https://localhost:8443", tenant_slug="acme", client_cert=cert_pem, client_key=key_pem
+)
+authz_client.authenticate_device()  # before serving; sign in again before expires_in
 
 
 @require_access(authz_client, "documents:read", resource_param="doc_id")
@@ -2853,7 +2880,7 @@ app = FastAPI()
 serve_protected_resource_metadata(app, metadata, verifier)  # cross-checks the two above
 
 require_tools = require_access(
-    verifier, "acme", authz_client, "tools:call", resource_id="…", scope="mcp:tools"
+    verifier, TENANT_ID, authz_client, "tools:call", resource_id="…", scope="mcp:tools"
 )
 
 

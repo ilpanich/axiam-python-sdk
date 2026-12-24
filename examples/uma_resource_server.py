@@ -22,15 +22,21 @@ engine, and a handler behind the bare guard has to check the list itself.
 
 Its counterpart is ``examples/uma_client.py``, which consumes that header.
 
-Run: ``uvicorn examples.uma_resource_server:app --port 8081`` — ``GET
+The decisions are asked by a service account (``service_account.py``), not by the OAuth2 client
+that registers the resource and mints tickets. Set ``AXIAM_TENANT_ID`` to the tenant's UUID.
+
+Run: ``uvicorn --app-dir examples uma_resource_server:app --port 8081`` — ``GET
 /invoices/{invoice_id}`` is the guarded route.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from service_account import certificate, signed_in
 
 from axiam_sdk import (
     UMA_PROTECTION_SCOPE,
@@ -108,7 +114,18 @@ with AxiamClient(
 print(f"registered invoice-7 as {invoice_id}")
 print(f"try:  curl -i http://127.0.0.1:8081/invoices/{invoice_id}")
 
-app = FastAPI()
+# The client that asks AXIAM for decisions, about the request's user.
+decisions = AsyncAxiamClient(base_url=BASE_URL, tenant_slug=TENANT, **certificate())
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Not serving until the service account is signed in."""
+    async with signed_in(decisions):
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 # A UMA resource server opts in to permission tokens by name. It still states its audience: the
 # opt-in does not replace it.
 verifier = JwksVerifier(BASE_URL, expected_audience="axiam:user", accept_permission_tokens=True)
@@ -122,8 +139,8 @@ verifier = JwksVerifier(BASE_URL, expected_audience="axiam:user", accept_permiss
 guard = Depends(
     require_access(
         verifier,
-        TENANT,
-        client,
+        TENANT_ID,
+        decisions,
         "invoices:read",
         resource_param="invoice_id",
         uma_challenge=challenger,
@@ -144,11 +161,11 @@ async def read_invoice(invoice_id: str, user: AxiamUser = guard) -> dict[str, ob
     }
 
 
-signed_in = Depends(require_authenticated_user(verifier, TENANT))
+authenticated = Depends(require_authenticated_user(verifier, TENANT_ID))
 
 
 @app.get("/me/permissions")
-async def my_permissions(user: AxiamUser = signed_in) -> dict[str, object]:
+async def my_permissions(user: AxiamUser = authenticated) -> dict[str, object]:
     """The bare guard only proves the token is genuine. ``permissions`` is ``None`` for an ordinary
     sign-in and a list (possibly empty) for an RPT, which grants nothing outside it."""
     if user.permissions is None:

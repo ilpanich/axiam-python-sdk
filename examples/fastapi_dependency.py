@@ -30,14 +30,20 @@ Serving real traffic requires the configured AXIAM_BASE_URL to be a
 reachable AXIAM server (for the verifier's JWKS fetch and the authz check
 client).
 
-Run: uvicorn examples.fastapi_dependency:app --reload
+Set ``AXIAM_TENANT_ID`` to the tenant's UUID (the guard compares it with the token's ``tenant_id``
+claim; a slug never matches) and see ``service_account.py`` for the client that asks for decisions.
+
+Run: uvicorn --app-dir examples fastapi_dependency:app --reload
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from service_account import certificate, signed_in
 
 from axiam_sdk import AsyncAxiamClient
 from axiam_sdk.fastapi import (
@@ -55,6 +61,8 @@ def getenv(key: str, fallback: str) -> str:
 
 base_url = getenv("AXIAM_BASE_URL", "https://localhost:8443")
 tenant_slug = getenv("AXIAM_TENANT_SLUG", "acme")
+# The tenant UUID: what every guard compares the token's `tenant_id` claim with.
+tenant_id = getenv("AXIAM_TENANT_ID", "00000000-0000-0000-0000-000000000000")
 
 # JwksVerifier is the same local-verification primitive the Django
 # middleware example uses, bound to {base_url}/oauth2/jwks (§10, D-16).
@@ -65,15 +73,24 @@ verifier = JwksVerifier(base_url, expected_audience=getenv("AXIAM_EXPECTED_AUDIE
 
 # The declarative require_access(...) helper takes an AsyncAxiamClient
 # (async-native, matching FastAPI's own async handlers) used solely to
-# issue the authz check — not the session that authenticated the caller.
-authz_client = AsyncAxiamClient(base_url=base_url, tenant_slug=tenant_slug)
+# issue the authz check — not the session that authenticated the caller. It is a
+# service account of its own (service_account.py).
+authz_client = AsyncAxiamClient(base_url=base_url, tenant_slug=tenant_slug, **certificate())
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Not serving until the service account is signed in."""
+    async with signed_in(authz_client):
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 # require_authenticated_user(...) is a dependency FACTORY — the verifier and
 # configured tenant must be configured per-app, mirroring the Go
 # middleware's Middleware(verifier, configuredTenant, opts...) pattern.
-authenticated_user = require_authenticated_user(verifier, tenant_slug)
+authenticated_user = require_authenticated_user(verifier, tenant_id)
 
 
 @app.get("/protected")
@@ -91,7 +108,7 @@ async def protected(user: AxiamUser = Depends(authenticated_user)) -> dict[str, 
 # parameter (resource_param) — see CONTRACT.md §11.2.3 for the full
 # resource_id/resource_param/resolver precedence.
 require_doc_read = require_access(
-    verifier, tenant_slug, authz_client, "documents:read", resource_param="doc_id"
+    verifier, tenant_id, authz_client, "documents:read", resource_param="doc_id"
 )
 
 
@@ -108,7 +125,7 @@ async def get_doc(
 
 # require_role(...) is a local, no-round-trip check against the verified
 # identity's roles — no AsyncAxiamClient needed.
-require_admin_role = require_role(verifier, tenant_slug, "admin")
+require_admin_role = require_role(verifier, tenant_id, "admin")
 
 
 @app.delete("/admin/cache")
