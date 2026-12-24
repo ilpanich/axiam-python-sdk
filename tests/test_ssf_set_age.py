@@ -67,9 +67,10 @@ def test_a_captured_set_is_never_accepted_again(respx_mock: respx.MockRouter) ->
     assert reason(r, captured) is SetFailureReason.INVALID_REQUEST
 
 
-def test_a_nan_replay_window_is_refused_at_configuration() -> None:
+@pytest.mark.parametrize("window", [float("nan"), float("inf")], ids=repr)
+def test_a_replay_window_that_is_not_finite_is_refused_at_configuration(window: float) -> None:
     with pytest.raises(ValidationError):
-        receiver(replay_window_seconds=float("nan"))
+        receiver(replay_window_seconds=window)
 
 
 @pytest.mark.asyncio

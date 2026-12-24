@@ -52,6 +52,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 from collections.abc import Mapping
@@ -361,7 +362,8 @@ def verify_dpop_proof(
     if not isinstance(iat, (int, float)) or isinstance(iat, bool):
         raise AuthError("DPoP proof iat must be a number")
     current = time.time() if now is None else now
-    if not abs(current - float(iat)) <= leeway_seconds:  # NaN is not fresh
+    # A leeway that is not finite would accept a proof of any age.
+    if not (math.isfinite(leeway_seconds) and abs(current - float(iat)) <= leeway_seconds):
         raise AuthError(f"DPoP proof iat is outside the {leeway_seconds}s freshness window")
 
     # Check 9 — ath ties the proof to this specific access token.

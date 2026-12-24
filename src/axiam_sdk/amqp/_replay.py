@@ -29,6 +29,7 @@ echoing the nonce, timestamp, or signature values).
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -159,7 +160,7 @@ def validate_freshness(
 
     reference = now if now is not None else datetime.now(UTC)
     delta_seconds = abs((reference - issued_at).total_seconds())
-    if not delta_seconds <= skew_seconds:  # NaN is stale too
+    if not (math.isfinite(skew_seconds) and delta_seconds <= skew_seconds):
         return "stale issued_at outside allowed clock-skew window"
 
     nonce = event.get("nonce")

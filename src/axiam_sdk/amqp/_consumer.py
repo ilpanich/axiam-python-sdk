@@ -253,7 +253,7 @@ def _verify(
         return None, "key_version"
     reference = now if now is not None else datetime.now(UTC)
     age = (reference - _parse_rfc3339(event["issued_at"])).total_seconds()
-    if not abs(age) <= skew_seconds:  # (7); written so that NaN is stale too
+    if not (math.isfinite(skew_seconds) and abs(age) <= skew_seconds):  # (7)
         return None, "stale"
     if not nonce_store.check_and_record(event["nonce"]):  # (8), recorded only now
         return None, "replay"
@@ -423,8 +423,8 @@ async def consume(
     the caller configures logging.
     """
     require_signing_key(signing_key)
-    if math.isnan(skew_seconds):
-        raise ValueError("skew_seconds must be a number")
+    if not math.isfinite(skew_seconds):
+        raise ValueError("skew_seconds must be a finite number")
     if message_type not in _LAYOUTS:
         raise ValueError("message_type must be 'authz_request' or 'audit_event'")
     if not tenant_id:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, SecretStr
@@ -233,7 +234,8 @@ def verify_webhook(
     if not matched:
         raise WebhookVerifyError("signature mismatch")
 
-    if not abs(_reference_epoch(now) - timestamp) <= tolerance:  # NaN refuses too
+    # A tolerance that is not finite would accept a delivery of any age.
+    if not (math.isfinite(tolerance) and abs(_reference_epoch(now) - timestamp) <= tolerance):
         raise WebhookVerifyError("timestamp outside tolerance")
 
     return WebhookEvent(

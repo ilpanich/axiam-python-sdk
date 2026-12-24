@@ -13,6 +13,7 @@ import base64
 import binascii
 import inspect
 import json
+import math
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -406,7 +407,10 @@ class _ReceiverCore:
         """
         from axiam_sdk.management._errors import local_refusal
 
-        if not replay_window_seconds >= MIN_REPLAY_WINDOW_SECONDS:  # NaN is refused too
+        if not (
+            math.isfinite(replay_window_seconds)
+            and replay_window_seconds >= MIN_REPLAY_WINDOW_SECONDS
+        ):
             raise local_refusal(
                 "ssf.receiver",
                 "replay_window",

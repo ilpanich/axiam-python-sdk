@@ -47,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -197,9 +198,9 @@ def is_fresh(issued_at: datetime, now: datetime, skew_seconds: float) -> bool:
     """Report whether ``issued_at`` lies within ``±skew_seconds`` of ``now``.
 
     Both directions (§22.2). A timestamp ahead of the verifier's clock is
-    rejected exactly like one behind it.
+    rejected exactly like one behind it. A skew that is not finite accepts nothing.
     """
-    return abs((now - issued_at).total_seconds()) <= skew_seconds
+    return math.isfinite(skew_seconds) and abs((now - issued_at).total_seconds()) <= skew_seconds
 
 
 def _canonical_json(body: dict[str, Any]) -> bytes:

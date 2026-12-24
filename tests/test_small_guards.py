@@ -25,6 +25,8 @@ from axiam_sdk.amqp import (
 )
 from axiam_sdk.amqp._consumer import _on_message
 from axiam_sdk.amqp._hmac import verify_and_decode
+from axiam_sdk.amqp._reactor_protocol import is_fresh
+from axiam_sdk.amqp._replay import validate_freshness
 from axiam_sdk.webhook import WebhookVerifyError, verify_webhook
 from tests.test_amqp_consumer import (
     VALID_BODY,
@@ -173,3 +175,51 @@ async def test_a_store_that_keeps_nonces_elsewhere_releases_them_on_requeue() ->
 @pytest.mark.parametrize("store", [NoReleaseStore(), BrokenReleaseStore()], ids=["none", "raises"])
 async def test_a_missing_or_failing_release_still_requeues(store) -> None:
     assert (await _deliver(store)).nacked is True
+
+
+# -- infinite tolerances are refused like NaN (review of the 1.75 work) -----------------
+
+INF = float("inf")
+
+
+@pytest.mark.asyncio
+async def test_consume_refuses_an_infinite_skew() -> None:
+    with pytest.raises(ValueError):
+        await consume(
+            NoChannel(),
+            "q",
+            VALID_SIGNING_KEY,
+            _handler,
+            tenant_id=VALID_MESSAGE["tenant_id"],
+            message_type="authz_request",
+            skew_seconds=INF,
+        )
+
+
+def test_a_webhook_tolerance_of_infinity_is_refused() -> None:
+    body = b"{}"
+    with pytest.raises(WebhookVerifyError):
+        verify_webhook("s", _header("s", 1_000, body), body, tolerance=INF, now=LATER)
+
+
+def test_a_dpop_leeway_of_infinity_is_refused() -> None:
+    private_key, jwk = _ed25519_jwk()
+    with pytest.raises(AuthError):
+        verify_dpop_proof(
+            _make_proof(private_key, jwk, claims={"iat": 1}),
+            http_method=_METHOD,
+            http_uri=_URI,
+            access_token=_TOKEN,
+            jti_store=InMemoryJtiStore(),
+            leeway_seconds=INF,  # type: ignore[arg-type]
+        )
+
+
+def test_an_infinite_replay_skew_is_stale() -> None:
+    event = {"key_version": 2, "issued_at": "1970-01-01T00:00:01Z", "nonce": "n"}
+    assert validate_freshness(event, NonceStore(ttl_seconds=60), skew_seconds=INF, now=LATER)
+
+
+def test_an_infinite_reactor_skew_is_stale() -> None:
+    assert not is_fresh(AT, LATER, INF)
+    assert not is_fresh(AT, AT, INF)

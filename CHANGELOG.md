@@ -34,9 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract 1.75; against an older one `apply` stops at the `409` and unassigns nothing, so keep
   the previous SDK until the server is upgraded if you move roles with a manifest.
 
-- **Empty secrets and NaN tolerances are refused.** An empty AMQP signing key raises `ValueError`,
-  an empty webhook secret `WebhookVerifyError`, and a NaN `skew_seconds` or
-  `oidc_clock_skew_sec` `ValueError`.
+- **Empty secrets and non-finite tolerances are refused.** An empty AMQP signing key raises `ValueError`,
+  an empty webhook secret `WebhookVerifyError`, a NaN or infinite `skew_seconds`
+  `ValueError` (a NaN `oidc_clock_skew_sec` too). An infinite webhook tolerance, DPoP leeway,
+  replay or reactor skew accepts nothing, and an infinite SSF replay window is refused.
 
 ### Added
 
@@ -55,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A manifest with two specs of one natural name made each `apply` remove what the other listed.
+- An infinite tolerance switched the webhook, DPoP, AMQP and reactor freshness checks off.
 - A guard with no expected audience admitted any access token of the tenant, whatever it was
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.
