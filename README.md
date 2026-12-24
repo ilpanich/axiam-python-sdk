@@ -169,15 +169,20 @@ client.negotiated_key_exchange_group()  # after a REST call, Python 3.15+: "X255
 | gRPC (`AuthzGrpcClient`, `AsyncAuthzGrpcClient`) | `grpcio`'s bundled BoringSSL | **`grpcio` 1.83** | `grpcio` 1.78 – 1.82 offer P-256 only (no X25519 either); query `grpc=False` |
 | AMQP (the §22 reactor dialer, `aio_pika_dialer`) | aio-pika over the standard library's `ssl` | **OpenSSL 3.5**, as REST | classical; query `amqp=False` |
 
-- **Defaults or explicit configuration.** OpenSSL 3.5 and later offer `X25519MLKEM768` first, with
-  an X25519 key share beside it, by default, and on those the SDK leaves its contexts as the
-  runtime builds them. If a system OpenSSL configuration has reordered the groups, Python 3.15+
-  (`SSLContext.set_groups`) lets the SDK put the hybrid group back first on its own contexts:
-  `X25519MLKEM768, x25519, secp256r1, secp384r1`, key shares for the first two. On Python 3.11 –
-  3.14 there is no per-context group setting, so such a configuration wins and the query says so.
-  The python.org and most Linux-distribution builds of 3.11 – 3.14 link OpenSSL 3.0 – 3.4, which
-  has no ML-KEM: REST and AMQP are classical there. `grpcio` exposes no group setting at all; the
-  SDK reports what the installed release does.
+- **Defaults or explicit configuration.** On **Python 3.15+** (`SSLContext.set_groups`) with
+  OpenSSL 3.5+, the SDK names the groups on its own REST, JWKS and AMQP contexts, replacing a list
+  from a system OpenSSL configuration: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`,
+  then X25519, P-256, P-384 and the rest of OpenSSL's classical defaults, with a key share for
+  `X25519MLKEM768` and X25519 only and no pure ML-KEM group. On Python 3.11 – 3.14 there is no
+  per-context group setting, so the SDK leaves the list as the runtime builds it: with OpenSSL 3.5+
+  that already offers `X25519MLKEM768` first. The python.org and most Linux-distribution builds of
+  3.11 – 3.14 link OpenSSL 3.0 – 3.4, which has no ML-KEM: REST and AMQP are classical there.
+  `grpcio` exposes no group setting at all; the SDK reports what the installed release does.
+- **The two further hybrid groups** (`SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, for a peer limited
+  to the NIST curves) are offered by REST and AMQP on Python 3.15+ only. They are declined below
+  3.15 (no per-context group list, and OpenSSL's default list lacks them) and on gRPC (no setting in
+  `grpcio`). There is no `prefer_strongest_kex` setting. `post_quantum_kex_available()` still
+  reports on `X25519MLKEM768` alone.
 - **The query is derived, not declared.** `rest` and `amqp` come from asking the actual context
   for the ClientHello it would send (into memory, never to a socket) and reading its
   `supported_groups`; `grpc` from the installed `grpcio` release and its bundled BoringSSL (a

@@ -2,8 +2,8 @@
 
 Three things live here:
 
-* :func:`prefer_hybrid_group` makes ``X25519MLKEM768`` the first group offered by an
-  ``ssl.SSLContext`` **the SDK built itself**, where the runtime can be told to (rule 1). It is
+* :func:`prefer_hybrid_group` gives an ``ssl.SSLContext`` **the SDK built itself** the group
+  order of rules 1 and 7, ``X25519MLKEM768`` first, where the runtime can be told to. It is
   never applied to a caller's context (rule 3) and never removes X25519 or P-256.
 * :func:`offers_hybrid_first` answers "will this context offer ``X25519MLKEM768`` first?" by
   asking the context itself: it has OpenSSL write a ClientHello into a memory BIO, never to a
@@ -30,11 +30,16 @@ HYBRID_GROUP = "X25519MLKEM768"
 # IANA TLS NamedGroup code point of X25519MLKEM768.
 _HYBRID_CODEPOINT = 0x11EC
 
-# The list an SDK-built context is given when it does not already put the hybrid group first.
-# `*` asks for a key share (the hybrid one, plus X25519 so a classical-only server answers
-# without a HelloRetryRequest, rule 1); `?` lets OpenSSL skip a name it does not know rather
-# than refuse the whole list. P-256 and P-384 stay offered.
-_PREFERRED_GROUPS = "?*X25519MLKEM768:?*X25519:?secp256r1:?secp384r1"
+# The list an SDK-built context is given, in CONTRACT.md §6.2 rule 7's order: the hybrid group
+# first, the two NIST-curve hybrids, then the classical groups (the rest of OpenSSL's default list
+# after P-384, so that no peer it reaches by default is lost). No pure ML-KEM group. `*` asks for a
+# key share (the hybrid one, plus X25519 so a classical-only server answers without a
+# HelloRetryRequest, rule 1; none for the further hybrids); `?` lets OpenSSL skip a name it does
+# not know rather than refuse the whole list.
+_PREFERRED_GROUPS = (
+    "?*X25519MLKEM768:?SecP256r1MLKEM768:?SecP384r1MLKEM1024:"
+    "?*X25519:?secp256r1:?secp384r1:?x448:?secp521r1:?ffdhe2048:?ffdhe3072"
+)
 
 # grpcio releases from which the bundled BoringSSL offers X25519MLKEM768 first, with an X25519
 # key share beside it. Measured against every minor release in the SDK's supported range: 1.78
@@ -79,17 +84,15 @@ def offers_hybrid_first(context: ssl.SSLContext) -> bool:
 
 
 def prefer_hybrid_group(context: ssl.SSLContext) -> ssl.SSLContext:
-    """Make ``X25519MLKEM768`` the first group of an SDK-built ``context``, where possible.
+    """Give an SDK-built ``context`` the §6.2 group order, where the runtime can be told to.
 
-    Only for contexts the SDK created itself (rule 3). A context that already offers it first is
-    left exactly as the runtime built it (OpenSSL 3.5 and later do so by default). Otherwise, on
-    a Python that exposes ``SSLContext.set_groups`` (3.15+) and a library that knows the group,
-    the context is given ``X25519MLKEM768, x25519, secp256r1, secp384r1``. Anywhere else nothing
-    changes and the connection uses classical key exchange (rule 2: never required). Returns
-    ``context`` for chaining.
+    Only for contexts the SDK created itself (rule 3). On a Python that exposes
+    ``SSLContext.set_groups`` (3.15+) and a library that knows ``X25519MLKEM768``, the context is
+    given that group first, then ``SecP256r1MLKEM768``, ``SecP384r1MLKEM1024`` and the classical
+    groups (rules 1 and 7). Anywhere else nothing changes: OpenSSL 3.5 and later already offer
+    ``X25519MLKEM768`` first, without the two further groups, and an older library offers
+    classical ones only (rule 2: never required). Returns ``context`` for chaining.
     """
-    if offers_hybrid_first(context):
-        return context
     set_groups = getattr(context, "set_groups", None)
     get_groups = getattr(context, "get_groups", None)
     if set_groups is None or get_groups is None:
@@ -99,7 +102,7 @@ def prefer_hybrid_group(context: ssl.SSLContext) -> ssl.SSLContext:
             return context
         set_groups(_PREFERRED_GROUPS)
     except (ssl.SSLError, ValueError):
-        pass  # the library refused the list: keep its defaults, classical key exchange
+        pass  # the library refused the list: keep its defaults
     return context
 
 

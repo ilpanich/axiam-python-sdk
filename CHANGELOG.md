@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Key exchange: on Python 3.15+ with OpenSSL 3.5+, the REST, JWKS and AMQP connections also offer
+  `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` after `X25519MLKEM768`. Older Pythons and gRPC are
+  unchanged.
 - `NonceStore.forget(nonce)`: releases the nonce of a delivery that is requeued.
 - `SsfReceiver` / `AsyncSsfReceiver(wall_clock=)`, injectable for tests.
 - `JwksVerifier(accept_any_tenant_audience=, accept_permission_tokens=)`, several values for
