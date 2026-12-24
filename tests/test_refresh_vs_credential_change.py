@@ -118,11 +118,26 @@ def test_a_late_refresh_is_discarded(
     if change == "login":
         client.login("b@example.test", "pw")
     elif change == "logout":
-        client.logout()
+        # The logout waits for the refresh on the wire and uses its result (§9 rule 9); the
+        # client holds nothing from the start.
+        cleared = threading.Event()
+        forget = client._session.forget_session
+
+        def forget_and_say_so() -> None:
+            forget()
+            cleared.set()
+
+        client._session.forget_session = forget_and_say_so  # type: ignore[method-assign]
+        ending = run(client.logout, [])
+        assert cleared.wait(TIMEOUT)
+        assert_nothing_held(client)
     else:
         client.close()
     held.release.set()
     caller.join(TIMEOUT)
+    if change == "logout":
+        ending.join(TIMEOUT)
+        assert not ending.is_alive()
 
     assert [type(r) for r in results] == [AuthError]
     if change == "login":
@@ -198,9 +213,15 @@ async def test_async_late_refresh_is_discarded_for_every_waiter(
     await asyncio.wait_for(started.wait(), TIMEOUT)
     if change == "login":
         await client.login("b@example.test", "pw")
+    elif change == "logout":
+        ending = asyncio.ensure_future(client.logout())
+        await asyncio.sleep(0)
+        assert_nothing_held(client)
     else:
         await getattr(client, change)()
     release.set()
+    if change == "logout":
+        await ending
     results = await asyncio.gather(*callers, return_exceptions=True)
 
     assert [type(r) for r in results] == [AuthError] * 3

@@ -11,6 +11,10 @@ import itertools
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
 
 _clock = itertools.count(1)
 
@@ -24,6 +28,7 @@ class Mark:
     """Taken before the first send of a request."""
 
     def __init__(self) -> None:
+        """Note when the request is about to be sent."""
         self.sent_at = tick()
         #: Set by the refresh: raises if the session has changed since.
         self.still: Callable[[], None] | None = None
@@ -40,3 +45,66 @@ def refreshing_for(mark: Mark) -> Iterator[None]:
         yield
     finally:
         current.reset(reset)
+
+
+@dataclass
+class SignIn:
+    """One sign-in in progress (§9 rule 10). Its answer is held here, and the session takes it in
+    one step, or not at all."""
+
+    #: The session signing in.
+    session: Any
+    #: How often the session had been ended (logout, close) when the sign-in began.
+    ended: int
+    #: The latest answer received for this sign-in; nothing of it is stored yet.
+    response: httpx.Response | None = None
+
+
+signing_in: ContextVar[SignIn | None] = ContextVar("axiam_sign_in", default=None)
+
+
+@dataclass(frozen=True)
+class Refused:
+    """What the request that was answered ``401`` was sent with."""
+
+    epoch: int
+    token: str | None
+
+
+#: Set around the refresh a REST ``401`` asks for; an explicit ``refresh()`` finds nothing.
+refused: ContextVar[Refused | None] = ContextVar("axiam_refused", default=None)
+
+
+@contextmanager
+def refreshing_after(request: Refused) -> Iterator[None]:
+    """Make ``request`` current while the refresh it asks for runs."""
+    reset = refused.set(request)
+    try:
+        yield
+    finally:
+        refused.reset(reset)
+
+
+_operation: ContextVar[dict[int, int] | None] = ContextVar("axiam_operation", default=None)
+
+
+@contextmanager
+def one_session() -> Iterator[None]:
+    """Surround an operation of several requests: all of them belong to the session the first one
+    was sent under (§9 rule 10)."""
+    if _operation.get() is not None:
+        yield
+        return
+    reset = _operation.set({})
+    try:
+        yield
+    finally:
+        _operation.reset(reset)
+
+
+def operation_epoch(session: Any, current_epoch: int) -> int:
+    """The epoch the running operation belongs to: ``current_epoch`` for its first request."""
+    pinned = _operation.get()
+    if pinned is None:
+        return current_epoch
+    return pinned.setdefault(id(session), current_epoch)

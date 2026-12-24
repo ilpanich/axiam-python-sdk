@@ -24,6 +24,8 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from typing import Any
 
+from axiam_sdk._errors import AuthError
+
 
 class _Abandoned(Exception):
     """The flight's refresh never reached an outcome; a waiter starts another."""
@@ -52,6 +54,8 @@ class RefreshGuard:
         self._cached_refresh: str | None = None
         self._cached_exp: int | None = None
         self._has_any = False
+        # Moved by reset(): a refresh begun before it stores nothing afterwards.
+        self._generation = 0
 
     def _should_skip_refresh(self, observed_access: str | None) -> bool:
         """Double-check predicate. Returns ``True`` when a concurrent caller already
@@ -89,16 +93,11 @@ class RefreshGuard:
             if self._flight is flight:
                 self._flight = None
 
-    def detach(self) -> None:
-        """Let no further caller join the refresh in progress: the session it belongs to is
-        being replaced. Its own callers still receive its outcome (§9 rule 8)."""
-        with self._lock:
-            self._flight = None
-
     def reset(self) -> None:
         """Forget every cached token, and detach the refresh in progress."""
         with self._lock:
             self._flight = None
+            self._generation += 1
             self._cached_access = None
             self._cached_refresh = None
             self._cached_exp = None
@@ -141,7 +140,9 @@ class RefreshGuard:
 
         async def refresh() -> str:
             """The flight's one call."""
-            self._store_refreshed(await do_refresh())
+            generation = self._generation
+            result = await do_refresh()
+            self._store_refreshed(result, generation)
             return self._require_cached_access()
 
         def landed(task: asyncio.Task[str]) -> None:
@@ -172,7 +173,9 @@ class RefreshGuard:
                 return self._require_cached_access()
             if leads:
                 try:
-                    self._store_refreshed(do_refresh())
+                    generation = self._generation
+                    result = do_refresh()
+                    self._store_refreshed(result, generation)
                     token = self._require_cached_access()
                 except BaseException as exc:
                     self._land(flight, None, exc)
@@ -198,7 +201,7 @@ class RefreshGuard:
             )
         return self._cached_access
 
-    def _store_refreshed(self, result: Any) -> None:
+    def _store_refreshed(self, result: Any, generation: int) -> None:
         """Extract access/refresh/exp from ``do_refresh``'s return value and
         cache them. Accepts either an object with ``access``/``refresh``/
         ``exp`` attributes or an equivalent mapping."""
@@ -211,6 +214,8 @@ class RefreshGuard:
             refresh = getattr(result, "refresh", None)
             exp = getattr(result, "exp", None)
 
+        if generation != self._generation:
+            raise AuthError("the session changed while the request was in flight")
         self._cached_access = access
         if refresh:
             self._cached_refresh = refresh

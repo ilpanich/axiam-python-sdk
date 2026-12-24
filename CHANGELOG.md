@@ -15,6 +15,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
 
+- **A response takes effect only in the session it was sent under.** A late answer of an earlier
+  session (login, account, management, WebAuthn, linking) stores no cookie and no CSRF token. A
+  sign-in is adopted in one step, or not at all: an answer without a usable access cookie leaves
+  the previous session whole, and a login still in flight at a `logout()` or `close()` raises
+  `AuthError` and signs nobody in.
+- **`logout()` clears first and then sends**, so it cannot end a session signed in meanwhile.
+- **`logout()` ends the session at the server once the access cookie has expired** (or is
+  answered `401`): one private refresh, then one logout. A refresh refused with `401` is success;
+  other failures are raised. It waits for a refresh already in flight and uses its result.
+- **Login, refresh and logout have a total deadline** (connect plus read timeout) that covers the
+  response body, so a server that trickles bytes no longer holds them open.
+- **`list_all` and manifest `plan`/`apply` stop** with `AuthError` before their next request when
+  the session changes; a §16 retry waiting at that moment is abandoned, and device and CIBA
+  polling stop once the client is closed.
+- **The decision memo is cleared by a sign-in and by a successful refresh** (§17.1), not only at
+  the start of a login.
+- **An explicit `refresh()` always reaches the server** unless one is already in flight; an
+  earlier result only serves a `401` whose request carried an older token.
+- **`resolved_org_id()` returns `None` after `logout()` or `close()`** unless `org_id` was
+  configured.
+- **The gRPC `check_access` and `batch_check` raise `AuthError` without a wire call when
+  `token_fn` returns nothing**, as the other three calls already did.
+- **`mfa_enroll`, `mfa_confirm`, the provider-link calls and `resend_own_verification` are
+  refused without a wire call after a logout.**
+
 - **A request is not repeated under another session.** The gRPC clients' retry after
   `UNAUTHENTICATED` (with `refresh_fn=client.refresh`, or a function that calls it in the same
   context) and the §16 retries raise `AuthError` instead.

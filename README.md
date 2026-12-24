@@ -3227,6 +3227,18 @@ outlives the client object — that is what lets a process restart and resume �
 that logged out would silently end every user's session on each deploy. Call `logout()` first
 if ending the session is what you want.
 
+**`logout()` ends the session at both ends.** The client holds nothing of it from the start of the
+call, whatever the server answers. If the access cookie has expired, or is refused, and a refresh
+cookie is held, the SDK refreshes once, privately, and logs out with the result. A refresh the
+server refuses means the session is already over, and `logout()` succeeds; any other failure is
+raised, because the session may still be live at the server.
+
+**One client, one session at a time.** A login, logout or `close()` overtakes everything sent
+before it: late answers store no cookie or CSRF token, their requests are not repeated, waiting
+retries are abandoned, and `list_all` and manifest `plan`/`apply` stop before their next request.
+Those callers get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus
+read timeout), the response body included.
+
 ### Telemetry hooks (§19)
 
 Wire metrics without this package depending on any metrics library:

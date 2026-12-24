@@ -135,4 +135,6 @@ def test_no_refresh_after_logout_or_close(
     getattr(client, end)()
     with pytest.raises((AuthError, NetworkError)):
         client.refresh()
-    assert server.refresh.call_count == 0
+    # A logout with an expired access cookie renews it once, privately, to end the session at
+    # the server (§9 rule 9); neither ending leaves the client able to refresh.
+    assert server.refresh.call_count == (1 if end == "logout" else 0)

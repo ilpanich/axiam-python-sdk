@@ -206,13 +206,13 @@ def test_logout_without_session_raises() -> None:
             client.logout()
 
 
-def test_session_id_for_logout_requires_jti() -> None:
+def test_logout_requires_a_session_id_in_the_token() -> None:
     client = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
     # Seed a cookie whose token carries no jti claim.
     no_jti = _token({"sub": "u", "tenant_id": "t", "org_id": "o", "exp": 9999999999})
     client._session.sync_client.cookies.set("axiam_access", no_jti)
     with pytest.raises(AuthError, match="no session id"):
-        client._session_id_for_logout()
+        client.logout()
     client.close()
 
 

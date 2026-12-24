@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk import _send_mark
 from axiam_sdk._errors import AuthError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
 from axiam_sdk.management._errors import (
@@ -119,6 +120,14 @@ def _require_session(client: Any, call: ManagementCall) -> None:
     )
 
 
+def _operation_epoch(client: Any) -> int:
+    """The session this request belongs to. An operation of several requests stops here, before
+    the next one, once the session has changed (§9 rule 10)."""
+    epoch = _send_mark.operation_epoch(client._session, client._session.credential_epoch)
+    client._session.require_current(epoch)
+    return epoch
+
+
 def send_management(client: AxiamClient, call: ManagementCall) -> Any:
     """Issue a management request synchronously and return its parsed body.
 
@@ -131,7 +140,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
     client._ensure_open()
     _require_session(client, call)
 
-    epoch = client._session.credential_epoch
+    epoch = _operation_epoch(client)
 
     def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
@@ -139,6 +148,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
         request = client._session.sync_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )
+        request.extensions["axiam_credential_epoch"] = epoch
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = client._rest_send_sync(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device
@@ -172,7 +182,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
     client._ensure_open()
     _require_session(client, call)
 
-    epoch = client._session.credential_epoch
+    epoch = _operation_epoch(client)
 
     async def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
@@ -180,6 +190,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
         request = client._session.async_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )
+        request.extensions["axiam_credential_epoch"] = epoch
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = await client._rest_send_async(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device

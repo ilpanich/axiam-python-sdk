@@ -22,12 +22,13 @@ import json
 import logging
 import ssl
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk import _send_mark
 from axiam_sdk._account import MfaEnrollment, PasswordResetContext, _AccountMixin
 from axiam_sdk._ciba import (
     CIBA_SLOW_DOWN_INCREMENT_SECONDS,
@@ -109,7 +110,7 @@ from axiam_sdk._registration import (
     registration_request,
 )
 from axiam_sdk._retry import retry_sync, status_is_retryable
-from axiam_sdk._session import _Session
+from axiam_sdk._session import _Detached, _Session
 from axiam_sdk._telemetry import TelemetryDispatcher, TelemetryHook
 from axiam_sdk._webauthn import (
     WebauthnChallenge,
@@ -140,6 +141,8 @@ BATCH_CHECK_PATH = "/api/v1/authz/check/batch"
 ACCESS_COOKIE = "axiam_access"
 #: Request extension recording the credential epoch a request was sent under (§9 rule 8).
 EPOCH_EXTENSION = "axiam_credential_epoch"
+#: Request extension recording the access token that was current when it was sent (§9 rule 6(d)).
+TOKEN_EXTENSION = "axiam_access_token"
 REFRESH_COOKIE = "axiam_refresh"
 
 #: The header an organization-level principal names its acting tenant in —
@@ -240,22 +243,22 @@ _Method = TypeVar("_Method", bound=Callable[..., Any])
 
 
 def changes_credentials(method: _Method) -> _Method:
-    """Mark an operation that replaces or ends the session: a refresh it overtakes is discarded
-    (CONTRACT.md §9 rule 8)."""
+    """Mark an operation that signs in: the session takes its answer in one step, and not at all
+    after a logout or close (CONTRACT.md §9 rule 10)."""
     if inspect.iscoroutinefunction(method):
 
         @functools.wraps(method)
         async def run_async(self: Any, *args: Any, **kwargs: Any) -> Any:
-            """``method`` inside the session's credential change."""
-            with self._session.credential_change():
+            """``method`` as one sign-in of the session."""
+            with self._session.signing_in():
                 return await method(self, *args, **kwargs)
 
         return cast(_Method, run_async)
 
     @functools.wraps(method)
     def run(self: Any, *args: Any, **kwargs: Any) -> Any:
-        """``method`` inside the session's credential change."""
-        with self._session.credential_change():
+        """``method`` as one sign-in of the session."""
+        with self._session.signing_in():
             return method(self, *args, **kwargs)
 
     return cast(_Method, run)
@@ -378,7 +381,6 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
         self._org_slug = org_slug
         self._org_id = org_id
-        self._resolved_org_id: str | None = org_id
 
         self._logger = logger or _null_logger()
         # §16.1 disable switch. There is deliberately no knob for the attempt
@@ -447,8 +449,9 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
     def resolved_org_id(self) -> str | None:
         """The organization UUID to use in a request body: the explicitly
         configured ``org_id`` if present, otherwise the value resolved from
-        the access token's ``org_id`` claim after login/refresh, if any."""
-        return self._resolved_org_id
+        the session's access token (``org_id`` claim), if a session is held.
+        A logout or close forgets the resolved value."""
+        return self._org_id or self._session.org_id
 
     def resolved_tenant_id(self) -> str | None:
         """The tenant UUID resolved from the access token's ``tenant_id`` claim.
@@ -467,12 +470,6 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         does.
         """
         return self._resolved_tenant_id
-
-    def _set_resolved_org_id(self, org_id: str) -> None:
-        """Cache ``org_id`` resolved from an access token's ``org_id`` claim
-        (Pitfall 3), so later :meth:`resolved_org_id` and refresh calls no
-        longer need it re-supplied explicitly."""
-        self._resolved_org_id = org_id
 
     # ------------------------------------------------------------------
     # login / verify_mfa body-building + response handling (shared)
@@ -673,18 +670,19 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
                 organization_level=bool(wire.get("user", {}).get("organization_level") or False),
                 **_principal_scope(wire.get("user", {})),
             )
-            self._absorb_session_cookies()
-            # §5.2.2: remember where this principal lives, so a later
-            # `opaque_enrollment_for_self` seals against the account's own
-            # tenant without a second round trip.
-            self._principal_tenant_id = result.principal_tenant_id
-            # §5.2 rule 1: this client now holds a login result, so
-            # `acting_tenant()` gates on what it reported. Set AFTER
-            # `_absorb_session_cookies`, which just reset it to `None`.
-            self._principal_scope = _PrincipalScope(
-                organization_level=result.organization_level,
-                reachable_tenant_ids=result.reachable_tenant_ids,
-            )
+            with self._session.lock:
+                self._absorb_session_cookies()
+                # §5.2.2: remember where this principal lives, so a later
+                # `opaque_enrollment_for_self` seals against the account's own
+                # tenant without a second round trip.
+                self._principal_tenant_id = result.principal_tenant_id
+                # §5.2 rule 1: this client now holds a login result, so
+                # `acting_tenant()` gates on what it reported. Set AFTER
+                # `_absorb_session_cookies`, which just reset it to `None`.
+                self._principal_scope = _PrincipalScope(
+                    organization_level=result.organization_level,
+                    reachable_tenant_ids=result.reachable_tenant_ids,
+                )
             return result
         if response.status_code == httpx.codes.ACCEPTED:
             wire = response.json()
@@ -773,51 +771,37 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         )
 
     def _absorb_session_cookies(self) -> None:
-        """Read the access/refresh tokens the server just set via
-        Set-Cookie (already captured by the shared cookie jar), decode the
-        access token's org_id claim (Pitfall 3) and cache it, and seed the
-        refresh guard so a subsequent 401 has the correct observed
-        baseline."""
-        access = self._session.cookie_value(ACCESS_COOKIE)
-        if not access:
-            raise AuthError("server response did not set the axiam_access cookie")
-        refresh = self._session.cookie_value(REFRESH_COOKIE)
+        """Adopt the sign-in's answer as the session, in one step (§9 rule 10):
+        its cookies and CSRF token replace the previous session's, the refresh
+        guard is seeded for a later 401, and the decision memo is cleared.
+        Nothing changes if the answer yields no usable access token.
 
-        claims = _decode_unverified_claims(access)
-        org_id_claim = claims.get("org_id")
-        if org_id_claim:
-            self._set_resolved_org_id(org_id_claim)
-        # CONTRACT.md §12.3 rule 4: cache the tenant UUID so a subsequent
-        # oidc_exchange/oidc_refresh/introspect/revoke/login_client_credentials
-        # call can default its `tenant_id` query parameter from the session
-        # rather than requiring it as an explicit argument every time.
-        tenant_id_claim = claims.get("tenant_id")
-        if tenant_id_claim:
-            self._resolved_tenant_id = tenant_id_claim
+        Raises:
+            AuthError: if the answer set no ``axiam_access`` cookie, or a
+                logout or close happened while the sign-in was in flight.
+        """
+        ticket = _send_mark.signing_in.get()
+        assert ticket is not None, "a session is only adopted inside a sign-in"
+        with self._session.lock:
+            claims = self._session.adopt(ticket, _decode_unverified_claims)
+            self._decision_memo.clear()
+            # CONTRACT.md §12.3 rule 4: cache the tenant UUID so a subsequent
+            # oidc_exchange/oidc_refresh/introspect/revoke/login_client_credentials
+            # call can default its `tenant_id` query parameter from the session
+            # rather than requiring it as an explicit argument every time.
+            tenant_id_claim = claims.get("tenant_id")
+            if tenant_id_claim:
+                self._resolved_tenant_id = tenant_id_claim
 
-        self._session.refresh_guard.seed(access, refresh, claims.get("exp"))
-        self._session.signed_out = False
-
-        # CONTRACT.md §6.1 rule 6 / CONTRACT 1.52 N4.4 — this is a
-        # session-establishing call (login, verify_mfa, OPAQUE finish, MFA
-        # setup confirm, the WebAuthn setup pair, a WebAuthn
-        # *authentication*, or an SSO completion — every path that lands
-        # here). Its cookie session REPLACES a device credential adopted by
-        # an earlier `authenticate_device()`, exactly as a later
-        # `authenticate_device()` itself replaces one (rule 4): the cookie
-        # session just captured above is what every request must use from
-        # here on, not a stale bearer token from before.
-        self._session.clear_bearer_credential()
-
-        # CONTRACT.md §5.2 rule 1 — a new session is a new principal until
-        # its login says otherwise. `_handle_login_response`'s 200 branch
-        # (login, verify_mfa, login_opaque, mfa_setup_confirm,
-        # webauthn_setup_register_finish) records what the user object says
-        # right after this call. The other paths that land here directly —
-        # WebAuthn *authentication* and an SSO completion — complete a
-        # session without a user object, and must not inherit the previous
-        # principal's reach as a gate on `acting_tenant()`.
-        self._principal_scope = None
+            # CONTRACT.md §5.2 rule 1 — a new session is a new principal until
+            # its login says otherwise. `_handle_login_response`'s 200 branch
+            # (login, verify_mfa, login_opaque, mfa_setup_confirm,
+            # webauthn_setup_register_finish) records what the user object says
+            # right after this call. The other paths that land here directly —
+            # WebAuthn *authentication* and an SSO completion — complete a
+            # session without a user object, and must not inherit the previous
+            # principal's reach as a gate on `acting_tenant()`.
+            self._principal_scope = None
 
     # ------------------------------------------------------------------
     # refresh body-building + response handling (shared) — exactly one
@@ -891,32 +875,117 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
     # logout (shared)
     # ------------------------------------------------------------------
 
-    def _session_id_for_logout(self) -> str:
-        """Resolve the current session id (the access token's ``jti`` claim)
-        to send as ``POST /api/v1/auth/logout``'s ``session_id``.
+    def _logout_steps(self) -> Generator[tuple[str, Any], Any, None]:
+        """The logout of CONTRACT.md §9 rule 9, without its I/O.
 
-        A held device credential (CONTRACT.md §6.1 rule 6) is read too, not
-        only the cookie session: CONTRACT 1.52 N4.4/N4 rule 3 lists
-        ``logout`` among the requests a device credential is the credential
-        of, so a client that authenticated with ``authenticate_device()``
-        and never held a cookie session at all must still be able to log
-        out, exactly as it must still reach the management API (N4.7).
+        Yields ``("wait", future)`` for the answer of a refresh already on the
+        wire, and ``("send", request)`` for a request to send; the driver sends
+        the answer back, or throws the transport's error in.
 
-        Raises:
-            AuthError: if there is no active session (no ``axiam_access``
-                cookie and no held bearer credential), or the access token
-                carries no ``jti`` claim.
+        The credentials are taken out of the client before anything is sent, so
+        nothing that happens here can touch a session signed in meanwhile.
         """
-        access = self._session.cookie_value(ACCESS_COOKIE)
-        if not access and self._session.bearer_token is not None:
-            access = self._session.bearer_token.get_secret_value()
-        if not access:
-            raise AuthError("no active session to log out")
-        claims = _decode_unverified_claims(access)
-        jti = claims.get("jti")
+        detached = self._session.detach()
+        # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
+        self._principal_scope = None
+        self._decision_memo.clear()
+
+        refreshed = False
+        failure: Exception | None = None
+        if detached.inflight is not None:
+            # Its refresh token is spent: use what it returns rather than
+            # presenting the same token a second time.
+            refreshed = True
+            try:
+                response = yield ("wait", detached.inflight)
+            except Exception as exc:  # noqa: BLE001 - reported below unless moot
+                failure = exc
+            else:
+                if response.status_code == httpx.codes.UNAUTHORIZED:
+                    return
+                if response.status_code == httpx.codes.OK:
+                    detached.absorb(response)
+                else:
+                    failure = self._logout_error(response)
+
+        rejected: Exception = AuthError("no active session to log out")
+        token = self._usable_token(detached)
+        if token is not None:
+            response = yield ("send", self._detached_logout(detached, token))
+            if response.status_code < 300:
+                return
+            rejected = self._logout_error(response)
+            if response.status_code != httpx.codes.UNAUTHORIZED:
+                raise rejected
+        if refreshed:
+            raise failure or rejected
+        if detached.live_cookie(REFRESH_COOKIE) is None:
+            raise rejected
+
+        response = yield ("send", self._detached_refresh(detached))
+        if response.status_code == httpx.codes.UNAUTHORIZED:
+            return  # the session is already over at the server
+        if response.status_code != httpx.codes.OK:
+            raise self._logout_error(response)
+        detached.absorb(response)
+        token = self._usable_token(detached)
+        if token is None:
+            raise AuthError("refresh response did not set axiam_access")
+        response = yield ("send", self._detached_logout(detached, token))
+        if response.status_code >= 300:
+            raise self._logout_error(response)
+
+    @staticmethod
+    def _logout_error(response: httpx.Response) -> Exception:
+        """The error a refused logout, or its private refresh, surfaces."""
+        return error_from_http_status(response.status_code, "logout failed", response=response)
+
+    @staticmethod
+    def _usable_token(detached: _Detached) -> str | None:
+        """The detached access token a logout can still be sent with."""
+        if detached.bearer is not None:
+            return detached.bearer.get_secret_value()
+        access = detached.live_cookie(ACCESS_COOKIE)
+        if access is None:
+            return None
+        expires = _decode_unverified_claims(access).get("exp")
+        if isinstance(expires, (int, float)) and expires <= time.time():
+            return None
+        return access
+
+    def _detached_request(
+        self, detached: _Detached, path: str, body: dict[str, Any]
+    ) -> httpx.Request:
+        """A ``POST`` carrying the detached credentials and nothing of the client's."""
+        request = httpx.Request("POST", self._session.url(path), json=body)
+        request.headers["X-Tenant-ID"] = self._session.tenant_slug
+        self._apply_acting_tenant(request)
+        if detached.bearer is not None:
+            request.headers["Authorization"] = f"Bearer {detached.bearer.get_secret_value()}"
+            return request
+        httpx.Cookies(detached.jar).set_cookie_header(request)
+        if detached.csrf:
+            request.headers["X-CSRF-Token"] = detached.csrf
+        return request
+
+    def _detached_logout(self, detached: _Detached, token: str) -> httpx.Request:
+        """``POST /api/v1/auth/logout``: the session id is the token's ``jti``."""
+        jti = _decode_unverified_claims(token).get("jti")
         if not jti:
             raise AuthError("access token has no session id (jti) to log out")
-        return str(jti)
+        return self._detached_request(detached, LOGOUT_PATH, {"session_id": str(jti)})
+
+    def _detached_refresh(self, detached: _Detached) -> httpx.Request:
+        """The one private refresh of a logout."""
+        access = detached.access_cookie()
+        claims = _decode_unverified_claims(access) if access else {}
+        tenant_id = claims.get("tenant_id") or self._resolved_tenant_id
+        org_id = self._org_id or detached.org_id or claims.get("org_id")
+        if not tenant_id or not org_id:
+            raise AuthError("logout: the session's tenant and organization are unknown")
+        return self._detached_request(
+            detached, "/api/v1/auth/refresh", self._refresh_body(tenant_id, org_id)
+        )
 
     # ------------------------------------------------------------------
     # REST authz body-building (shared)
@@ -969,8 +1038,17 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
     def _commit_refresh(self, epoch: int, response: httpx.Response) -> dict[str, Any]:
         """Adopt a refresh response, unless a login, logout or close overtook it."""
-        self._session.commit_refresh(epoch, response)
-        return self._handle_refresh_response(response)
+        with self._session.lock:
+            self._session.commit_refresh(epoch, response)
+            result = self._handle_refresh_response(response)
+            # §17.1 rule 9: a successful refresh clears the memo too.
+            self._decision_memo.clear()
+        return result
+
+    def _require_poll_allowed(self) -> None:
+        """Before each poll of a device or CIBA loop: a closed client sends no more."""
+        if self._closed or self._session.closed:
+            raise AuthError("the client was closed while polling")
 
     def _on_credential_change(self) -> None:
         """Drop memoized decisions (§17.1 rule 9).
@@ -1093,6 +1171,9 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
+        request.extensions.setdefault(
+            TOKEN_EXTENSION, self._session.refresh_guard.cached_access_token()
+        )
         return self._session._send_sync(request)
 
     async def _rest_send_async(self, request: httpx.Request) -> httpx.Response:
@@ -1100,6 +1181,9 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
+        request.extensions.setdefault(
+            TOKEN_EXTENSION, self._session.refresh_guard.cached_access_token()
+        )
         return await self._session._send_async(request)
 
     def _check_acting_tenant_gate(self, tenant_id: str) -> str:
@@ -1614,7 +1698,11 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._on_credential_change()
         self._session.bind_to_sender()
-        epoch = self._session.refresh_epoch()
+        # Set when a 401 asked for this refresh: a refresh that already settled serves it only
+        # if the refused request carried an earlier token. An explicit refresh finds nothing
+        # here and always goes to the wire (§9 rule 6(d)).
+        refused = _send_mark.refused.get()
+        epoch = refused.epoch if refused else self._session.refresh_epoch()
         observed_access = self._session.cookie_value(ACCESS_COOKIE)
         if not observed_access:
             raise AuthError("no access token to refresh — call login() first")
@@ -1624,7 +1712,8 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         # (NullHandler); integrates with the consuming app's logging config.
         self._logger.debug("axiam_sdk: token refresh triggered")
         self._session.refresh_guard.refresh_if_needed_sync(
-            observed_access, lambda: self._do_refresh_sync(tenant_id, org_id, epoch)
+            refused.token if refused else None,
+            lambda: self._do_refresh_sync(tenant_id, org_id, epoch),
         )
 
     def _do_refresh_sync(self, tenant_id: str, org_id: str, epoch: int) -> dict[str, Any]:
@@ -1639,42 +1728,53 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "POST", "/api/v1/auth/refresh", json=self._refresh_body(tenant_id, org_id)
         )
-        self._session.require_current(epoch)
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
+        # The last step before the send: one session's refresh never carries another's cookie.
+        flight = self._session.sending_refresh(epoch)
         try:
             response = self._session.send_refresh_sync(request)
-        except httpx.TransportError:
-            self._session.require_current(epoch)
+        except BaseException as exc:
+            self._session.refresh_failed(epoch, flight, exc)
+            if isinstance(exc, httpx.TransportError):
+                self._session.require_current(epoch)
             raise
+        flight.set_result(response)
         return self._commit_refresh(epoch, response)
 
     # ------------------------------------------------------------------
     # logout
     # ------------------------------------------------------------------
 
-    @changes_credentials
     def logout(self) -> None:
-        """``POST /api/v1/auth/logout`` (CONTRACT.md §1)."""
+        """``POST /api/v1/auth/logout`` (CONTRACT.md §1).
+
+        The client holds nothing of the session from the start of the call, whatever the
+        server answers. An expired or refused access token is renewed once, privately, so
+        that the session also ends at the server (§9 rule 9). A refresh the server refuses
+        means the session is already over, and the logout succeeds.
+
+        Raises:
+            AuthError: if there was no session, or the server refused the logout.
+            NetworkError: for any other failure: the session may still be live at the server.
+        """
         self._ensure_open()
-        self._on_credential_change()
-        try:
-            session_id = self._session_id_for_logout()
-            request = self._session.sync_client.build_request(
-                "POST", LOGOUT_PATH, json={"session_id": session_id}
-            )
-            response = self._rest_send_sync(request)
-            if response.status_code >= 300:
-                raise error_from_http_status(
-                    response.status_code, "logout failed", response=response
-                )
-        finally:
-            # §9 rules 8 and 9: nothing of the session stays, whatever the server
-            # answered or cleared, and also when there was nothing to send.
-            self._session.forget_session()
-            self._session.signed_out = True
-            # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
-            self._principal_scope = None
+        steps = self._logout_steps()
+        reply: Any = None
+        error: BaseException | None = None
+        while True:
+            try:
+                kind, arg = steps.send(reply) if error is None else steps.throw(error)
+            except StopIteration:
+                return
+            reply = error = None
+            try:
+                if kind == "send":
+                    reply = self._session.exchange_sync(self._session.bare_sync_client, arg)
+                else:
+                    reply = arg.result(self._session.deadline)
+            except BaseException as exc:  # noqa: BLE001 - handed to the steps
+                error = exc
 
     # ------------------------------------------------------------------
     # REST authz: check_access / can / batch_check (Task 3)
@@ -1713,8 +1813,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
         # structural rather than a check that could be forgotten.
-        if epoch == self._session.credential_epoch:
-            self._decision_memo.set(key, result)
+        with self._session.lock:
+            if epoch == self._session.credential_epoch:
+                self._decision_memo.set(key, result)
         return result
 
     def can(self, action: str, resource_id: str, scope: str | None = None) -> bool:
@@ -1760,6 +1861,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._session.require_same_session(epoch, attempt)
         self._require_signed_in()
         request = self._session.sync_client.build_request("POST", path, json=body)
+        request.extensions[EPOCH_EXTENSION] = epoch
         with self._telemetry.request(operation, "POST", path, attempt) as span:
             response = self._rest_send_sync(request)
 
@@ -1791,8 +1893,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         # §9 rule 8: a request of an earlier session is never replayed under the next one.
         epoch = original_request.extensions.get(EPOCH_EXTENSION, self._session.credential_epoch)
         self._session.require_current(epoch)
-        self.refresh()
-        self._session.require_current(epoch)
+        sent_with = original_request.extensions.get(TOKEN_EXTENSION)
+        with _send_mark.refreshing_after(_send_mark.Refused(epoch, sent_with)):
+            self.refresh()
         retry_request = self._session.sync_client.build_request(
             original_request.method,
             original_request.url,
@@ -1803,6 +1906,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
                 if k.lower() not in ("content-length", "x-csrf-token", "cookie")
             },
         )
+        # Compared again immediately before the replay (§9 rule 8).
+        self._session.require_current(epoch)
+        retry_request.extensions[EPOCH_EXTENSION] = epoch
         return self._rest_send_sync(retry_request)
 
     # ------------------------------------------------------------------
@@ -2275,6 +2381,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             if not schedule.tick():
                 raise self._device_expired_error()
             time.sleep(schedule.wait_seconds)
+            self._require_poll_allowed()
             try:
                 return self._device_poll(
                     device_code=authorization.device_code,
@@ -2569,6 +2676,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             if tick.now() + wait >= deadline:
                 raise local_expiry()
             tick.sleep(wait)
+            self._require_poll_allowed()
             try:
                 return self._ciba_poll(
                     initiated.auth_req_id,
@@ -3372,6 +3480,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         trip on every check that follows (§25.2 rule 3).
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.sync_client.build_request("POST", self._AC_MFA_ENROLL, json={})
         return self._mfa_enrollment(self._rest_send_sync(request), "mfa_enroll")
 
@@ -3388,6 +3497,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request is issued exactly once either way.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.sync_client.build_request(
             "POST", self._AC_MFA_CONFIRM, json=self._mfa_confirm_body(totp_code, current_password)
         )
@@ -3405,6 +3515,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         client is refused ``403`` and no other credential is tried.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.sync_client.build_request("GET", self._FL_LIST)
         return self._parse_my_links(self._rest_send_sync(request))
 
@@ -3431,6 +3542,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         (rule 12). Requires a console sign-in (rule 9).
         """
         self._ensure_open()
+        self._require_signed_in()
         body = self._link_start_body(
             federation_config_id, redirect_uri, current_password, invitation_token
         )
@@ -3447,6 +3559,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         is raised as it is: it is never turned into an unlink and re-link.
         """
         self._ensure_open()
+        self._require_signed_in()
         body = self._link_complete_body(state, code)
         request = self._session.sync_client.build_request("POST", self._FL_COMPLETE, json=body)
         return self._parse_link_result(self._rest_send_sync(request), "complete_provider_link")
@@ -3458,6 +3571,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         removing the link would leave the account with no way to sign in.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.sync_client.build_request(
             "DELETE",
             self._link_path(link_id),
@@ -3560,6 +3674,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         exists to fix, with an extra round-trip.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.sync_client.build_request(
             "POST", self._AC_RESEND_OWN_VERIFICATION, json={}
         )
