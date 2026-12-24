@@ -363,6 +363,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         itself is ``AuthError`` with no retry (§9.3, Pitfall 4)."""
         self._ensure_open()
         self._on_credential_change()
+        self._session.bind_to_sender()
         epoch = self._session.refresh_epoch()
         observed_access = self._session.cookie_value(ACCESS_COOKIE)
         if not observed_access:
@@ -407,18 +408,23 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         """``POST /api/v1/auth/logout`` (CONTRACT.md §1)."""
         self._ensure_open()
         self._on_credential_change()
-        session_id = self._session_id_for_logout()
-        request = self._session.async_client.build_request(
-            "POST", LOGOUT_PATH, json={"session_id": session_id}
-        )
-        response = await self._rest_send_async(request)
-        if response.status_code >= 300:
-            raise error_from_http_status(response.status_code, "logout failed", response=response)
-        # §9 rule 8, §6.1 rule 4: nothing of the session stays, whatever the server cleared.
-        self._session.forget_session()
-        self._session.signed_out = True
-        # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
-        self._principal_scope = None
+        try:
+            session_id = self._session_id_for_logout()
+            request = self._session.async_client.build_request(
+                "POST", LOGOUT_PATH, json={"session_id": session_id}
+            )
+            response = await self._rest_send_async(request)
+            if response.status_code >= 300:
+                raise error_from_http_status(
+                    response.status_code, "logout failed", response=response
+                )
+        finally:
+            # §9 rules 8 and 9: nothing of the session stays, whatever the server
+            # answered or cleared, and also when there was nothing to send.
+            self._session.forget_session()
+            self._session.signed_out = True
+            # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
+            self._principal_scope = None
 
     # ------------------------------------------------------------------
     # REST authz: check_access / can / batch_check
@@ -451,13 +457,15 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             return memoized
 
         body = self._access_check_body(action, resource_id, scope, subject_id)
+        epoch = self._session.credential_epoch
         wire = await self._authz_post_async(CHECK_PATH, body, operation="check_access")
         result = AccessResult(**wire)
 
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
         # structural rather than a check that could be forgotten.
-        self._decision_memo.set(key, result)
+        if epoch == self._session.credential_epoch:
+            self._decision_memo.set(key, result)
         return result
 
     async def can(self, action: str, resource_id: str, scope: str | None = None) -> bool:
@@ -488,17 +496,19 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         refreshing fixes, and neither backing off nor counting it against the
         transport-failure budget would make sense.
         """
+        epoch = self._session.credential_epoch
         return await retry_async(
-            lambda attempt: self._authz_post_async_once(path, body, operation, attempt),
+            lambda attempt: self._authz_post_async_once(path, body, operation, attempt, epoch),
             operation=operation,
             enabled=self._retry_enabled,
             telemetry=self._telemetry,
         )
 
     async def _authz_post_async_once(
-        self, path: str, body: dict[str, Any], operation: str, attempt: int
+        self, path: str, body: dict[str, Any], operation: str, attempt: int, epoch: int
     ) -> dict[str, Any]:
         """One §16 attempt, with its §19 request pair."""
+        self._session.require_same_session(epoch, attempt)
         self._require_signed_in()
         request = self._session.async_client.build_request("POST", path, json=body)
         with self._telemetry.request(operation, "POST", path, attempt) as span:

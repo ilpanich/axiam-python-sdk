@@ -22,6 +22,7 @@ kwarg — see ``sync_client``/``async_client`` below.
 
 from __future__ import annotations
 
+import functools
 import http.cookiejar
 import os
 import ssl
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk import _send_mark
 from axiam_sdk._errors import AuthError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
@@ -289,6 +291,7 @@ class _Session:
         # it ends; `_changing` counts the ones still in progress.
         self._epoch_lock = threading.Lock()
         self.credential_epoch = 0
+        self.changed_at = 0
         self._changing = 0
         #: Set by a logout, cleared by the next credential: authenticated calls are then
         #: refused without a wire call.
@@ -351,6 +354,7 @@ class _Session:
         flight when it starts, or started while it runs, is discarded."""
         with self._epoch_lock:
             self.credential_epoch += 1
+            self.changed_at = _send_mark.tick()
             self._changing += 1
             self.refresh_guard.detach()
         try:
@@ -360,6 +364,22 @@ class _Session:
                 self.credential_epoch += 1
                 self._changing -= 1
                 self.refresh_guard.detach()
+
+    def require_same_session(self, epoch: int, attempt: int) -> None:
+        """Before a §16 attempt: a repeat is only sent under the session the first one was."""
+        if attempt > 1:
+            self.require_current(epoch)
+
+    def bind_to_sender(self) -> None:
+        """Refuse a refresh asked for on behalf of a request sent under an earlier session,
+        and leave the sender a check to run again right before it repeats the request."""
+        mark = _send_mark.current.get()
+        if mark is None:
+            return
+        with self._epoch_lock:
+            if self.changed_at > mark.sent_at:
+                raise AuthError("the session changed while the request was in flight")
+            mark.still = functools.partial(self.require_current, self.credential_epoch)
 
     def refresh_epoch(self) -> int:
         """The epoch a refresh starting now belongs to.

@@ -131,8 +131,11 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
     client._ensure_open()
     _require_session(client, call)
 
+    epoch = client._session.credential_epoch
+
     def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
+        client._session.require_same_session(epoch, n)
         request = client._session.sync_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )
@@ -169,8 +172,11 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
     client._ensure_open()
     _require_session(client, call)
 
+    epoch = client._session.credential_epoch
+
     async def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
+        client._session.require_same_session(epoch, n)
         request = client._session.async_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )

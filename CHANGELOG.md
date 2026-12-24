@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
+
+- **A request is not repeated under another session.** The gRPC clients' retry after
+  `UNAUTHENTICATED` (with `refresh_fn=client.refresh`, or a function that calls it in the same
+  context) and the §16 retries raise `AuthError` instead.
+- **`logout()` clears the client whatever the server answers**, on a failure, a timeout or with
+  the access cookie already gone.
+
 ### Upgrade notes
 
 - **With `resource_metadata_url`, one audience.** A guard with that option and several distinct

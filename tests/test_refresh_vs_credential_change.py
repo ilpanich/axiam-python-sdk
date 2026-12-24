@@ -6,15 +6,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import threading
+from types import SimpleNamespace
 from typing import Any
 
+import grpc
 import httpx
 import pytest
 import respx
 
 from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient
+from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
 
 BASE_URL = "https://example.test"
 TIMEOUT = 10
@@ -211,3 +215,125 @@ async def test_async_late_refresh_is_discarded_for_every_waiter(
         with pytest.raises(AuthError):
             await client.check_access("read", "r")
         assert server.check.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# §9 rules 8 and 9: a request belongs to the session it was sent under, and a
+# logout clears the client whatever the server answers.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("answer", [204, 500, "timeout", "access cookie gone"])
+def test_logout_clears_whatever_the_server_answers(
+    respx_mock: respx.MockRouter, answer: Any
+) -> None:
+    server = Server(respx_mock, hold=Held())
+    route = respx_mock.post(f"{BASE_URL}/api/v1/auth/logout")
+    if answer == "timeout":
+        route.mock(side_effect=httpx.ReadTimeout("slow"))
+    else:
+        route.mock(return_value=httpx.Response(answer if isinstance(answer, int) else 204))
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    client.login("a@example.test", "pw")
+    if answer == "access cookie gone":
+        client._session._cookies.jar.clear("example.test", "/", "axiam_access")
+
+    with contextlib.suppress(Exception):
+        client.logout()
+
+    assert_nothing_held(client)
+    with pytest.raises(AuthError):
+        client.check_access("read", "r-1")
+    assert server.check.call_count == 0
+
+
+@pytest.mark.parametrize("answer", [500, "access cookie gone"])
+async def test_async_logout_clears_whatever_the_server_answers(
+    respx_mock: respx.MockRouter, answer: Any
+) -> None:
+    server = Server(respx_mock, hold=Held())
+    respx_mock.post(f"{BASE_URL}/api/v1/auth/logout").mock(return_value=httpx.Response(500))
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    await client.login("a@example.test", "pw")
+    if answer == "access cookie gone":
+        client._session._cookies.jar.clear("example.test", "/", "axiam_access")
+
+    with contextlib.suppress(Exception):
+        await client.logout()
+
+    assert_nothing_held(client)
+    with pytest.raises(AuthError):
+        await client.check_access("read", "r-1")
+    assert server.check.call_count == 0
+
+
+def test_a_retry_is_not_sent_under_the_next_session(respx_mock: respx.MockRouter) -> None:
+    server = Server(respx_mock, hold=Held())
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    client.login("a@example.test", "pw")
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        client.login("b@example.test", "pw")
+        return httpx.Response(503)
+
+    server.check.mock(side_effect=unavailable)
+    with pytest.raises(AuthError):
+        client.check_access("read", "r-1")
+    assert server.check.call_count == 1
+
+
+class _Unauthenticated(grpc.RpcError):
+    def code(self) -> Any:
+        return grpc.StatusCode.UNAUTHENTICATED
+
+    def details(self) -> str:
+        return "expired"
+
+
+def test_a_late_unauthenticated_rpc_is_not_replayed(respx_mock: respx.MockRouter) -> None:
+    server = Server(respx_mock, hold=Held())
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    client.login("a@example.test", "pw")
+    sent: list[Any] = []
+
+    def check(wire: Any) -> Any:
+        sent.append(wire)
+        client.login("b@example.test", "pw")
+        raise _Unauthenticated()
+
+    rpc = AuthzGrpcClient(
+        "example.test:443", token_fn=lambda: "t", tenant_id="t-1", refresh_fn=client.refresh
+    )
+    rpc._stub = SimpleNamespace(CheckAccess=check)
+
+    with pytest.raises(AuthError):
+        rpc.check_access("u-1", "read", "r-1")
+    assert len(sent) == 1
+    assert server.refresh.call_count == 0
+
+
+async def test_a_late_unauthenticated_async_rpc_is_not_replayed(
+    respx_mock: respx.MockRouter,
+) -> None:
+    server = Server(respx_mock, hold=Held())
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    await client.login("a@example.test", "pw")
+    sent: list[Any] = []
+
+    async def check(wire: Any) -> Any:
+        sent.append(wire)
+        await client.login("b@example.test", "pw")
+        raise grpc.aio.AioRpcError(
+            grpc.StatusCode.UNAUTHENTICATED, grpc.aio.Metadata(), grpc.aio.Metadata()
+        )
+
+    rpc = AsyncAuthzGrpcClient(
+        "example.test:443", token_fn=lambda: "t", tenant_id="t-1", refresh_fn=client.refresh
+    )
+    rpc._stub = SimpleNamespace(CheckAccess=check)
+
+    with pytest.raises(AuthError):
+        await rpc.check_access("u-1", "read", "r-1")
+    assert len(sent) == 1
+    assert server.refresh.call_count == 0
+    await rpc.close()
