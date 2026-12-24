@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups, roles or service accounts with one `name`, under different keys now fail `plan` and
   `apply` before any request. Merge them into one spec.
 
-- **Time claims are range-checked.** A token whose `exp`, `nbf` or `iat` is not a number from 0
-  to 253402300799 is refused.
+- **Time claims are range-checked and the subject is required.** A token whose `exp`, `nbf` or
+  `iat` is not a number from 0 to 253402300799, an ID token without a non-empty string `sub`, and
+  a logout token whose `sub` or `sid` is empty or not a string are refused.
 
 - **A route guard now needs an expected audience.** Without one, the FastAPI `require_*`
   factories, the Django middleware and `verify_access_token` / `verify_with_proofs` /
@@ -63,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A huge or infinite `exp`, `nbf` or `iat` raised `OverflowError` (a 500 instead of a 401) on the
   token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
   now be written `5.0`, `1e10` or with a fraction.
+- An ID token with an empty `sub` was accepted, and one without `sub` raised an untyped error.
 - A guard with no expected audience admitted any access token of the tenant, whatever it was
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.

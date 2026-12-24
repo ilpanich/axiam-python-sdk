@@ -191,3 +191,27 @@ def test_a_fraction_past_the_leeway_is_rounded_up_and_refused(
 def test_a_set_with_a_fractional_iat_verifies(respx_mock: respx.MockRouter) -> None:
     r, key, clock, _ = make(respx_mock)
     assert r.verify_set(key.sign_set(set_claims(iat=clock.now - 1.5))).iat == clock.now - 1.5
+
+
+# -- subject of an ID token and of a logout token -----------------------------------------
+
+
+@pytest.mark.parametrize("sub", [None, "", 7], ids=repr)
+def test_an_id_token_without_a_non_empty_string_sub_is_refused(sub: Any) -> None:
+    claims = _base_claims(sub=sub)
+    if sub is None:
+        del claims["sub"]
+    with pytest.raises(AuthError) as caught:
+        check_id_token_claims(claims, issuer=claims["iss"], client_id=claims["aud"], nonce=None)
+    assert caught.value.reason == "invalid_signature"
+
+
+@pytest.mark.parametrize("overrides", [{"sub": ""}, {"sub": 7}, {"sid": ""}, {"sid": 7}], ids=repr)
+def test_a_logout_token_with_an_unusable_sub_or_sid_is_refused(
+    respx_mock: respx.MockRouter, overrides: dict[str, Any]
+) -> None:
+    key, jwk = _make_ed25519_keypair_and_jwk("k")
+    client, _ = _client([jwk], respx_mock)
+    token = _mint(key, make_logout_token_claims(**overrides), {"kid": "k"})
+    with pytest.raises(AuthError):
+        client.verify_logout_token(token)

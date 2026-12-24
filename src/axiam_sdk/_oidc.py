@@ -268,6 +268,11 @@ def assert_usable_mtls_alias(alias: str, replaces: str | None) -> None:
         )
 
 
+def _is_text(value: object) -> bool:
+    """Whether a claim is a non-empty string."""
+    return isinstance(value, str) and bool(value)
+
+
 @dataclass(frozen=True)
 class UmaChallenger:
     """A configured ``WWW-Authenticate: UMA`` challenge emitter (§20.3, emit half).
@@ -2307,6 +2312,9 @@ class _OidcMixin:
 
         sid = claims.get("sid")
         sub = claims.get("sub")
+        # §12.7.3 rule 5: each of the two that is present is a non-empty string.
+        if any(name in claims and not _is_text(claims[name]) for name in ("sid", "sub")):
+            raise AuthError("logout token carries a sid or sub that is not a non-empty string")
         if sid is None and sub is None:
             raise AuthError("logout token names neither sid nor sub, so it identifies no session")
 

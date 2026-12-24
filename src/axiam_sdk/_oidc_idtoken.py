@@ -199,6 +199,11 @@ def check_id_token_claims(
     if nbf is not None and nbf - skew > now_sec:
         raise id_token_auth_error("token_expired", "nbf is in the future")
 
+    # Rule 8 — the subject is a non-empty string (OIDC Core §2).
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub:
+        raise id_token_auth_error("invalid_signature", "sub is absent, empty or not a string")
+
     # Rule 6 — mandatory for oidc_exchange, skipped when the caller supplied
     # no expected nonce (oidc_refresh / login_client_credentials).
     if nonce is not None:
