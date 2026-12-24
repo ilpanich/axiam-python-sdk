@@ -28,6 +28,7 @@ from jwt.algorithms import OKPAlgorithm
 from pydantic import SecretStr
 
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError, network_error_from_transport
+from axiam_sdk._jwks import ACCEPTED_ALGORITHMS, is_usable_jwk
 from axiam_sdk._retry import retry_async, retry_sync, status_is_retryable
 from axiam_sdk._telemetry import SsfUnjudged, TelemetryDispatcher, UnjudgedCategory
 
@@ -468,7 +469,7 @@ class _ReceiverCore:
             "application/secevent+jwt",
         ):
             raise SetVerificationError(SetFailureReason.INVALID_TYPE, "typ is not secevent+jwt")
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise SetVerificationError(SetFailureReason.INVALID_KEY, "alg is not EdDSA")
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
@@ -535,6 +536,8 @@ class _ReceiverCore:
         keys: dict[str, jwt.PyJWK] = {}
         for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("kid"), str):
+                continue
+            if not is_usable_jwk(entry):  # §12.4 rule 1: the key decides the algorithm
                 continue
             try:
                 keys[entry["kid"]] = jwt.PyJWK(entry)

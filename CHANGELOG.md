@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued for.
 - A UMA permission token (RPT) was accepted as a sign-in.
 - A token with an empty `sub` was accepted by the verifier.
+- A JWKS key now decides the algorithm (access token, ID token, logout token, SET): only an
+  `OKP`/`Ed25519` key with `alg` `EdDSA` or no `alg` member is used. A key with an empty or `null`
+  `alg` was accepted as if it had none.
 
 - `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
   does. A larger value switched the maximum-age check off. When the option is unset, the skew on

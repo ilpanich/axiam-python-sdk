@@ -147,6 +147,22 @@ MAX_CLOCK_SKEW_SECONDS = 60
 RECOMMENDED_RESOURCE_SERVER_AUDIENCE = "axiam:user"
 
 
+#: CONTRACT.md §12.4 rule 1 (a): the algorithms this SDK accepts. Fixed at compile time, never
+#: configured and never read from a discovery document, a JWKS or a token.
+ACCEPTED_ALGORITHMS = ("EdDSA",)
+
+
+def is_usable_jwk(entry: Mapping[str, Any]) -> bool:
+    """§12.4 rule 1 (c): the key decides the algorithm. Its ``alg`` member, or ``EdDSA`` for an
+    ``OKP``/``Ed25519`` key that carries none, must be accepted and must fit the key type. A key
+    that fails this is skipped, and the other keys of the set keep working."""
+    return (
+        entry.get("kty") == "OKP"
+        and entry.get("crv") == "Ed25519"
+        and entry.get("alg", "EdDSA") in ACCEPTED_ALGORITHMS
+    )
+
+
 def expected_audiences(value: str | Sequence[str] | None) -> tuple[str, ...]:
     """The configured audiences, or ``()`` for "not configured": ``None``, a blank string, an
     empty list or a list with a blank member (§10.1 "Rule 6 at start-up" item 2). An unset
@@ -669,7 +685,7 @@ class JwksVerifier:
             jwt.exceptions.PyJWTError: on any signature/key-resolution failure.
         """
         header = jwt.get_unverified_header(token)
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise ValueError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
 
         signing_key = self._get_signing_key(token)
@@ -677,7 +693,7 @@ class JwksVerifier:
         return jwt.decode(
             token,
             signing_key.key,
-            algorithms=["EdDSA"],
+            algorithms=list(ACCEPTED_ALGORITHMS),
             options={"require": ["sub"]},
         )
 
@@ -718,7 +734,7 @@ class JwksVerifier:
                 "logout token validation failed (invalid_alg): malformed token header",
                 reason="invalid_alg",
             ) from exc
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise AuthError(
                 "logout token validation failed (invalid_alg): only EdDSA is accepted",
                 reason="invalid_alg",
@@ -746,7 +762,7 @@ class JwksVerifier:
             return jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=["EdDSA"],
+                algorithms=list(ACCEPTED_ALGORITHMS),
                 # No `require`: a logout token names `sid` OR `sub`, and which one
                 # is present is checked by the caller with its own message.
                 # `aud` is checked there too, so PyJWT's own audience check is off
@@ -824,7 +840,7 @@ class JwksVerifier:
             header = jwt.get_unverified_header(token)
         except PyJWTError as exc:
             raise AuthError("malformed token header") from exc
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise AuthError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
 
         # Rule 10 (contract 1.68, N14): a header that names a ``typ`` must name
@@ -864,7 +880,7 @@ class JwksVerifier:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=["EdDSA"],
+                algorithms=list(ACCEPTED_ALGORITHMS),
                 leeway=self._clock_skew_seconds,
                 options=options,
                 issuer=self._expected_issuer,
@@ -1260,6 +1276,8 @@ class JwksVerifier:
             raise PyJWKClientError("not a JWKS document")
         keys: list[PyJWK] = []
         for entry in jwks:  # an unusable but well-formed JWK counts, and is skipped
+            if not is_usable_jwk(entry):
+                continue
             try:
                 key = PyJWK.from_dict(entry)
             except Exception:  # noqa: BLE001
