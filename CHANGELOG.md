@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `logout()` after `authenticate_device()` discards the token, sends nothing and succeeds: the token
   names no session at the server.
 
+### Fixed: `revoke` for a public client
+
+- `revoke` sends `client_id` alone when no `client_secret` is configured (it raised `AuthError`
+  without a request). `introspect` still requires the secret.
+
 ### Fixed: sign-ins, late answers and the signed-in account
 
 - **Sign-ins are ordered by their start** (contract §9): one that completes after a later-started one

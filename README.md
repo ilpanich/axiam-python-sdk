@@ -1243,7 +1243,7 @@ endpoints, and — as of **contract 1.38** — render and drive the public
 | `login_with_provider_id_token(...)` | `POST /oauth2/token` (native sign-in, §37, contract 1.65) — see [Native sign-in](#native-sign-in-with-a-provider-id-token-37). Not one of the thirteen |
 | `native_nonce()` | §37.4 — a fresh `(raw, hashed)` nonce pair; **pure local computation**, synchronous on both clients |
 | `introspect(...)` | `POST /oauth2/introspect` (RFC 7662) — requires confidential-client credentials |
-| `revoke(...)` | `POST /oauth2/revoke` (RFC 7009) — idempotent; any `200` (including for an unknown token) is success |
+| `revoke(...)` | `POST /oauth2/revoke` (RFC 7009) — idempotent; any `200` (including for an unknown token) is success. A public client (no `client_secret`) sends `client_id` alone; `introspect` needs the secret |
 | `sso_start(...)` | `POST /api/v1/auth/federation/oidc/start` — step 1 of upstream-IdP SSO |
 | `sso_complete(...)` | `POST /api/v1/auth/federation/oidc/callback` — step 2; the session arrives via `Set-Cookie`, no token in the body |
 | `sso_providers(...)` | `GET /api/v1/auth/federation/providers` — which "Sign in with X" buttons to render. Identifiers go in the **query string**, not a body. An **empty list is a success** — see below |

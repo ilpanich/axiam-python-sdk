@@ -1149,8 +1149,10 @@ class _OidcMixin:
         form = {
             "token": _expose_secret(token),
             "client_id": self._require_oidc_client_id(),
-            "client_secret": self._require_client_secret("revoke"),
         }
+        # A public client authenticates with its client_id alone (RFC 7009 §2.1).
+        if self._oidc_client_secret is not None:
+            form["client_secret"] = self._require_client_secret("revoke")
         if token_type_hint is not None:
             form["token_type_hint"] = token_type_hint
         return form
