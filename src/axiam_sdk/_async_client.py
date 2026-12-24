@@ -985,6 +985,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         return await asyncio.to_thread(self._handle_device_poll_response, response, config)
 
+    @_send_mark.bound_to_session
     async def device_login(
         self,
         on_user_code: Callable[[DeviceAuthorization], None | Awaitable[None]],
@@ -1184,6 +1185,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             raise outcome
         return outcome
 
+    @_send_mark.bound_to_session
     async def ciba_await(
         self,
         initiated: CibaInitiateResponse,

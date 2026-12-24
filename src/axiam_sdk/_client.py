@@ -1046,9 +1046,20 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         return result
 
     def _require_poll_allowed(self) -> None:
-        """Before each poll of a device or CIBA loop: a closed client sends no more."""
+        """Before each poll of a device or CIBA loop, and before its result is returned: a
+        closed client, or one whose session changed, sends and returns nothing more."""
         if self._closed or self._session.closed:
             raise AuthError("the client was closed while polling")
+        epoch = self._session.credential_epoch
+        if _send_mark.operation_epoch(self._session, epoch) != epoch:
+            raise AuthError("the session changed while polling")
+
+    def _require_same_poll_session(self) -> None:
+        """A request of a multi-request operation is not sent once its session has changed; this
+        covers a poll's own §16 retry, which waits between attempts."""
+        epoch = self._session.credential_epoch
+        if _send_mark.operation_epoch(self._session, epoch) != epoch:
+            raise AuthError("the session changed during this operation")
 
     def _on_credential_change(self) -> None:
         """Drop memoized decisions (§17.1 rule 9).
@@ -1168,6 +1179,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         applies §5.2 rule 1's header and §6.1 rule 6's bearer credential,
         then hands off to the shared session's own choke point
         (``X-Tenant-ID``, CSRF — §5, §3)."""
+        self._require_same_poll_session()
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
@@ -1178,6 +1190,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
     async def _rest_send_async(self, request: httpx.Request) -> httpx.Response:
         """Async twin of :meth:`_rest_send_sync`."""
+        self._require_same_poll_session()
         self._apply_acting_tenant(request)
         self._apply_bearer_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
@@ -2328,6 +2341,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         )
         return self._handle_device_poll_response(response, config)
 
+    @_send_mark.bound_to_session
     def device_login(
         self,
         on_user_code: Callable[[DeviceAuthorization], None],
@@ -2628,6 +2642,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             raise outcome
         return outcome
 
+    @_send_mark.bound_to_session
     def ciba_await(
         self,
         initiated: CibaInitiateResponse,

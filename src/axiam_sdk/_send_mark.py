@@ -7,12 +7,14 @@ caller-supplied refresh function; the REST client's ``refresh`` reads it there.
 
 from __future__ import annotations
 
+import functools
+import inspect
 import itertools
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import httpx
 
@@ -100,6 +102,38 @@ def one_session() -> Iterator[None]:
         yield
     finally:
         _operation.reset(reset)
+
+
+_Poll = TypeVar("_Poll", bound=Callable[..., Any])
+
+
+def bound_to_session(poll: _Poll) -> _Poll:
+    """A device or CIBA poll acts for the session it began under: nothing more is sent, and
+    nothing is returned, once that session changes (§9 rule 10)."""
+
+    if inspect.iscoroutinefunction(poll):
+
+        @functools.wraps(poll)
+        async def run_async(client: Any, *args: Any, **kwargs: Any) -> Any:
+            """``poll``, pinned to one session (coroutine form)."""
+            with one_session():
+                client._require_poll_allowed()
+                result = await poll(client, *args, **kwargs)
+                client._require_poll_allowed()
+                return result
+
+        return cast("_Poll", run_async)
+
+    @functools.wraps(poll)
+    def run(client: Any, *args: Any, **kwargs: Any) -> Any:
+        """``poll``, pinned to one session."""
+        with one_session():
+            client._require_poll_allowed()
+            result = poll(client, *args, **kwargs)
+            client._require_poll_allowed()
+            return result
+
+    return cast("_Poll", run)
 
 
 def operation_epoch(session: Any, current_epoch: int) -> int:

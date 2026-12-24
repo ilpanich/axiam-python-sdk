@@ -20,8 +20,10 @@ import grpc
 import httpx
 import pytest
 import respx
+from pydantic import SecretStr
 
 from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient, _opaque
+from axiam_sdk._ciba import CibaInitiateResponse
 from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
 from axiam_sdk.management.manifest._spec import ManagementManifest, PermissionSpec
 from tests._opaque_fake import FakeOpaqueLibrary
@@ -1638,3 +1640,140 @@ def test_row18_a_device_poll_stops_when_the_client_is_closed(
     with pytest.raises(AuthError):
         c.device_login(lambda _: None, tenant_id=tenant)
     assert polls.call_count == 0
+
+
+# -- row 18: device grant and CIBA polls act for the session they began under -------------------
+
+POLL_TENANT = "00000000-0000-0000-0000-000000000001"
+
+
+def ciba_started() -> CibaInitiateResponse:
+    return CibaInitiateResponse(
+        auth_req_id=SecretStr("r"), expires_in=600, interval=1, received_at=time.time()
+    )
+
+
+def change_session(c: AxiamClient, change: str) -> None:
+    if change == "login":
+        c.login("b@example.test", "pw")
+    elif change == "logout":
+        c.logout()
+    else:
+        c.close()
+
+
+async def change_session_async(c: AsyncAxiamClient, change: str) -> None:
+    if change == "login":
+        await c.login("b@example.test", "pw")
+    elif change == "logout":
+        await c.logout()
+    else:
+        await c.aclose()
+
+
+@pytest.mark.parametrize("when", ["waiting", "answered"])
+@pytest.mark.parametrize("change", ["login", "logout", "close"])
+@pytest.mark.parametrize("kind", ["device", "ciba"])
+def test_row18_a_poll_is_abandoned_on_a_session_change(
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    change: str,
+    when: str,
+) -> None:
+    Server(respx_mock)
+    polls = oidc_routes(respx_mock)
+    c = client(client_id="app", client_secret="s")
+    c.login("a@example.test", "pw")
+    done: list[bool] = []
+
+    def once() -> None:
+        if not done:
+            done.append(True)
+            change_session(c, change)
+
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        assert len(waits) < 5, "the poll goes on"
+        if when == "waiting":
+            once()
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        once()
+        return httpx.Response(
+            200, json={"access_token": "late", "token_type": "Bearer", "expires_in": 900}
+        )
+
+    if when == "answered":
+        polls.mock(side_effect=answer)
+    monkeypatch.setattr(
+        "axiam_sdk._client.time",
+        SimpleNamespace(sleep=sleep, time=time.time, monotonic=time.monotonic),
+    )
+    clock = SimpleNamespace(now=time.time, sleep=sleep)
+
+    with pytest.raises(AuthError):
+        if kind == "device":
+            c.device_login(lambda _: None, tenant_id=POLL_TENANT)
+        else:
+            c.ciba_await(ciba_started(), tenant_id=POLL_TENANT, clock=clock)
+    assert polls.call_count == (0 if when == "waiting" else 1)
+
+
+@pytest.mark.parametrize("when", ["waiting", "answered"])
+@pytest.mark.parametrize("change", ["login", "logout", "close"])
+@pytest.mark.parametrize("kind", ["device", "ciba"])
+async def test_row18_async_a_poll_is_abandoned_on_a_session_change(
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    change: str,
+    when: str,
+) -> None:
+    Server(respx_mock)
+    polls = oidc_routes(respx_mock)
+    c = AsyncAxiamClient(
+        base_url=BASE_URL,
+        tenant_slug="acme",
+        org_slug="acme",
+        client_id="app",
+        client_secret="s",
+    )
+    await c.login("a@example.test", "pw")
+    done: list[bool] = []
+
+    async def once() -> None:
+        if not done:
+            done.append(True)
+            await change_session_async(c, change)
+
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        assert len(waits) < 5, "the poll goes on"
+        if when == "waiting":
+            await once()
+
+    async def answer(_: httpx.Request) -> httpx.Response:
+        await once()
+        return httpx.Response(
+            200, json={"access_token": "late", "token_type": "Bearer", "expires_in": 900}
+        )
+
+    if when == "answered":
+        polls.mock(side_effect=answer)
+    monkeypatch.setattr(
+        "axiam_sdk._async_client.asyncio",
+        SimpleNamespace(**{**vars(asyncio), "sleep": sleep}),
+    )
+    clock = SimpleNamespace(now=time.time, sleep=sleep)
+
+    with pytest.raises(AuthError):
+        if kind == "device":
+            await c.device_login(lambda _: None, tenant_id=POLL_TENANT)
+        else:
+            await c.ciba_await(ciba_started(), tenant_id=POLL_TENANT, clock=clock)
+    assert polls.call_count == (0 if when == "waiting" else 1)

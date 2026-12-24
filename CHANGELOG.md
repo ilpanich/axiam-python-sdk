@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: device grant and CIBA polling
+
+- **`device_login` and `ciba_await` are abandoned when a login, logout or `close()` happens**
+  (CONTRACT §9 rule 10): no further request goes out and the call raises `AuthError`. A client that
+  signs in or out while it polls for something unrelated should poll on a client of its own.
+
 ### Fixed: replay stores
 
 - **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
