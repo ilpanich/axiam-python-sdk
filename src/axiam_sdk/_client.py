@@ -889,6 +889,9 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         self._principal_scope = None
         self._decision_memo.clear()
 
+        if detached.sessionless:
+            return  # §6.1 rule 11: the device token is discarded and nothing is sent
+
         refreshed = False
         failure: Exception | None = None
         if detached.inflight is not None:
@@ -942,8 +945,6 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
     @staticmethod
     def _usable_token(detached: _Detached) -> str | None:
         """The detached access token a logout can still be sent with."""
-        if detached.bearer is not None:
-            return detached.bearer.get_secret_value()
         access = detached.live_cookie(ACCESS_COOKIE)
         if access is None:
             return None
@@ -959,9 +960,6 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         request = httpx.Request("POST", self._session.url(path), json=body)
         request.headers["X-Tenant-ID"] = self._session.tenant_slug
         self._apply_acting_tenant(request)
-        if detached.bearer is not None:
-            request.headers["Authorization"] = f"Bearer {detached.bearer.get_secret_value()}"
-            return request
         httpx.Cookies(detached.jar).set_cookie_header(request)
         if detached.csrf:
             request.headers["X-CSRF-Token"] = detached.csrf

@@ -230,7 +230,8 @@ class _Detached:
 
     jar: http.cookiejar.CookieJar
     csrf: str | None
-    bearer: SecretStr | None
+    #: The session held a device token, which names no session at the server.
+    sessionless: bool
     org_id: str | None
     #: The refresh of this session that was on the wire, if one was.
     inflight: Future[httpx.Response] | None
@@ -685,7 +686,7 @@ class _Session:
             detached = _Detached(
                 jar=jar,
                 csrf=self._get_csrf_token(),
-                bearer=self.bearer_token,
+                sessionless=self.bearer_token is not None,
                 org_id=self.org_id,
                 inflight=self._inflight,
             )

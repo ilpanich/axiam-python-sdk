@@ -2732,6 +2732,8 @@ device.can("telemetry:publish", f"device/{device_name}")  # adopted, like a logi
 - **There is no refresh token** (D-6 of the dogfooding remediation plan). A
   later `401` on this credential is `AuthError`, with no refresh attempt —
   call `authenticate_device()` again, which costs one TLS handshake.
+- **`logout()` discards a device token and sends nothing**: the token names no session at the
+  server. The call succeeds.
 - **Every refusal is a `401`** — unknown, untrusted, expired, revoked or
   unbound certificate, or a `Server`-type one — mapped to `AuthError` with
   the server's own message. A `429` (the route is rate-limited per client

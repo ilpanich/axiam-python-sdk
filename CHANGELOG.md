@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: logout with a device token
+
+- `logout()` after `authenticate_device()` discards the token, sends nothing and succeeds: the token
+  names no session at the server.
+
 ### Fixed: sign-ins, late answers and the signed-in account
 
 - **Sign-ins are ordered by their start** (contract §9): one that completes after a later-started one
