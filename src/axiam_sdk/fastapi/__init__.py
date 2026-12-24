@@ -542,6 +542,11 @@ def require_access(
             resolver=resolver,
         )
 
+        # §11.2 rule 13: with nobody to ask about, refuse without a call (an empty
+        # `subject_id` must never reach the server).
+        if not user.user_id:
+            raise await _denied(action, target_resource_id, None, challenges, None)
+
         # §11.2 rule 12: an RPT reaches no further than its own permissions, and is not even
         # checked outside them.
         if user.permissions is not None and not rpt_covers(
