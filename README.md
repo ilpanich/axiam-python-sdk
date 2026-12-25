@@ -2520,7 +2520,9 @@ if secret is not None:
   with `roles.assign_to_*`. A subject that does not hold the role yet gets no `tenant_scope`,
   which in an organization's scope reaches every tenant of it. **Several scopes, and moving a
   role, need a server that implements contract 1.75**: an older one answers `409` to the new
-  assignment, and nothing is unassigned.
+  assignment, and nothing is unassigned. A `404` on an unassign means the assignment is already
+  gone: `apply` counts it as removed (a direct `roles.unassign_from_*` call still raises
+  `NotFoundError`).
   **A role the manifest declares `RoleSpec(is_global=True, ...)` also refuses
   a `ScopedRoleBinding(..., inherit=False)`** client-side, before any request:
   the server answers `400` to a non-inheriting binding of a global role, so

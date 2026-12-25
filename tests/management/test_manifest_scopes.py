@@ -15,6 +15,7 @@ import pytest
 import respx
 
 from axiam_sdk import NetworkError
+from axiam_sdk.management import NotFoundError
 from axiam_sdk.management.manifest import (
     GroupSpec,
     ManagementManifest,
@@ -301,3 +302,68 @@ async def test_the_async_reconciler_moves_a_role_the_same_way(kind: Kind) -> Non
         tenant.refuse["assign"] = 409
         assert not (await client.manifest.apply(wanted)).is_complete()
         assert tenant.writes == [("assign", B)]
+
+
+# S2-R6: a 1.75 server answers 404 to an unassign that removed nothing.
+
+
+@every_kind
+def test_a_404_on_a_remove_counts_as_done_and_the_run_goes_on(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(B), kind.row(A), kind.row(None))
+        tenant.refuse["unassign"] = 404
+        report = client.manifest.apply(manifest(kind, at("b")))
+        assert tenant.writes == [("unassign", None), ("unassign", A)]
+        assert report.is_complete()
+        assert [s.outcome.status for s in report.steps].count("removed") == 2
+
+
+@every_kind
+def test_an_update_goes_on_to_the_assign_after_a_404(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse["unassign"] = 404
+        report = client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        assert tenant.writes == [("unassign", A), ("assign", A)]
+        assert report.is_complete()
+
+
+@every_kind
+def test_after_a_404_a_failed_assign_restores_nothing(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse.update(unassign=404, assign=409)
+        report = client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        assert tenant.writes == [("unassign", A), ("assign", A)]
+        (failed,) = [s.outcome for s in report.steps if s.outcome.status == "failed"]
+        assert failed.restore_succeeded is None
+
+
+@every_kind
+def test_another_error_on_an_update_unassign_is_still_reported(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse["unassign"] = 500
+        report = client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        assert tenant.writes == [("unassign", A)]
+        assert report.failure() is not None
+
+
+@every_kind
+def test_a_direct_unassign_still_raises_not_found(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse["unassign"] = 404
+        call = getattr(client.roles, f"unassign_from_{kind.name}")
+        with pytest.raises(NotFoundError):
+            call(ROLE_ID, kind.subject_id, A)
+
+
+@every_kind
+async def test_the_async_reconciler_treats_404_the_same_way(kind: Kind) -> None:
+    async with with_async_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A), kind.row(B, inherit=True))
+        tenant.refuse["unassign"] = 404
+        report = await client.manifest.apply(manifest(kind, at("b", inherit=False)))
+        assert report.is_complete()
+        assert tenant.writes == [("unassign", B), ("assign", B), ("unassign", A)]

@@ -10,6 +10,7 @@ those are the two things that exist in a sync and an async form.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +19,7 @@ from pydantic import SecretStr
 from axiam_sdk._errors import NetworkError
 from axiam_sdk._send_mark import one_session
 from axiam_sdk.management import models
-from axiam_sdk.management._errors import ConflictError, local_refusal
+from axiam_sdk.management._errors import ConflictError, NotFoundError, local_refusal
 from axiam_sdk.management._page import PageRequest
 from axiam_sdk.management.manifest._plan import (
     AppliedStep,
@@ -52,6 +53,28 @@ __all__ = ["AsyncManifestApi", "ManifestApi"]
 
 PLAN_PAGE = PageRequest(limit=200)
 """How many items a planning read asks for per page."""
+
+
+def _unassigned(unassign: Callable[..., None], *args: Any) -> bool:
+    """Unassign for ``apply`` (contract 1.75, S2-R6). A ``404`` says the subject no
+    longer holds what the plan wanted gone, so it counts as done and gives ``False``;
+    every other error propagates. The ``404`` body carries only ``not_found`` and a
+    message, so an unknown role or subject is not told apart from an assignment already
+    removed: in either case nothing is left to remove."""
+    try:
+        unassign(*args)
+    except NotFoundError:
+        return False
+    return True
+
+
+async def _unassigned_async(unassign: Callable[..., Awaitable[None]], *args: Any) -> bool:
+    """Async twin of :func:`_unassigned`."""
+    try:
+        await unassign(*args)
+    except NotFoundError:
+        return False
+    return True
 
 
 class _RebindFailed(NetworkError):
@@ -1322,14 +1345,25 @@ class ManifestApi:
                 models.UpdateServiceAccount(description=p["description"]),
             )
         elif step.kind == "remove-role-from-group":
-            c.roles.unassign_from_group(
-                r.roles[p["role"]], r.groups[p["subject"]], p["resource_id"]
+            _unassigned(
+                c.roles.unassign_from_group,
+                r.roles[p["role"]],
+                r.groups[p["subject"]],
+                p["resource_id"],
             )
         elif step.kind == "remove-role-from-user":
-            c.roles.unassign_from_user(r.roles[p["role"]], r.users[p["subject"]], p["resource_id"])
+            _unassigned(
+                c.roles.unassign_from_user,
+                r.roles[p["role"]],
+                r.users[p["subject"]],
+                p["resource_id"],
+            )
         elif step.kind == "remove-role-from-service_account":
-            c.roles.unassign_from_service_account(
-                r.roles[p["role"]], r.service_accounts[p["subject"]], p["resource_id"]
+            _unassigned(
+                c.roles.unassign_from_service_account,
+                r.roles[p["role"]],
+                r.service_accounts[p["subject"]],
+                p["resource_id"],
             )
         elif step.kind == "assign-role-to-group":
             c.roles.assign_to_group(
@@ -1438,7 +1472,7 @@ class ManifestApi:
         restored = False
         if subject_kind == "group":
             group_id = r.groups[p["subject"]]
-            c.roles.unassign_from_group(role_id, group_id, previous_resource_id)
+            held = _unassigned(c.roles.unassign_from_group, role_id, group_id, previous_resource_id)
             try:
                 c.roles.assign_to_group(
                     role_id,
@@ -1449,6 +1483,8 @@ class ManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     c.roles.assign_to_group(
@@ -1469,7 +1505,7 @@ class ManifestApi:
                     restore_err = err
         elif subject_kind == "user":
             user_id = r.users[p["subject"]]
-            c.roles.unassign_from_user(role_id, user_id, previous_resource_id)
+            held = _unassigned(c.roles.unassign_from_user, role_id, user_id, previous_resource_id)
             try:
                 c.roles.assign_to_user(
                     role_id,
@@ -1480,6 +1516,8 @@ class ManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     c.roles.assign_to_user(
@@ -1500,7 +1538,12 @@ class ManifestApi:
                     restore_err = err
         else:
             service_account_id = r.service_accounts[p["subject"]]
-            c.roles.unassign_from_service_account(role_id, service_account_id, previous_resource_id)
+            held = _unassigned(
+                c.roles.unassign_from_service_account,
+                role_id,
+                service_account_id,
+                previous_resource_id,
+            )
             try:
                 c.roles.assign_to_service_account(
                     role_id,
@@ -1515,6 +1558,8 @@ class ManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     c.roles.assign_to_service_account(
@@ -1721,16 +1766,25 @@ class AsyncManifestApi:
                 models.UpdateServiceAccount(description=p["description"]),
             )
         elif step.kind == "remove-role-from-group":
-            await c.roles.unassign_from_group(
-                r.roles[p["role"]], r.groups[p["subject"]], p["resource_id"]
+            await _unassigned_async(
+                c.roles.unassign_from_group,
+                r.roles[p["role"]],
+                r.groups[p["subject"]],
+                p["resource_id"],
             )
         elif step.kind == "remove-role-from-user":
-            await c.roles.unassign_from_user(
-                r.roles[p["role"]], r.users[p["subject"]], p["resource_id"]
+            await _unassigned_async(
+                c.roles.unassign_from_user,
+                r.roles[p["role"]],
+                r.users[p["subject"]],
+                p["resource_id"],
             )
         elif step.kind == "remove-role-from-service_account":
-            await c.roles.unassign_from_service_account(
-                r.roles[p["role"]], r.service_accounts[p["subject"]], p["resource_id"]
+            await _unassigned_async(
+                c.roles.unassign_from_service_account,
+                r.roles[p["role"]],
+                r.service_accounts[p["subject"]],
+                p["resource_id"],
             )
         elif step.kind == "assign-role-to-group":
             await c.roles.assign_to_group(
@@ -1829,7 +1883,9 @@ class AsyncManifestApi:
         restored = False
         if subject_kind == "group":
             group_id = r.groups[p["subject"]]
-            await c.roles.unassign_from_group(role_id, group_id, previous_resource_id)
+            held = await _unassigned_async(
+                c.roles.unassign_from_group, role_id, group_id, previous_resource_id
+            )
             try:
                 await c.roles.assign_to_group(
                     role_id,
@@ -1840,6 +1896,8 @@ class AsyncManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     await c.roles.assign_to_group(
@@ -1860,7 +1918,9 @@ class AsyncManifestApi:
                     restore_err = err
         elif subject_kind == "user":
             user_id = r.users[p["subject"]]
-            await c.roles.unassign_from_user(role_id, user_id, previous_resource_id)
+            held = await _unassigned_async(
+                c.roles.unassign_from_user, role_id, user_id, previous_resource_id
+            )
             try:
                 await c.roles.assign_to_user(
                     role_id,
@@ -1871,6 +1931,8 @@ class AsyncManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     await c.roles.assign_to_user(
@@ -1891,8 +1953,11 @@ class AsyncManifestApi:
                     restore_err = err
         else:
             service_account_id = r.service_accounts[p["subject"]]
-            await c.roles.unassign_from_service_account(
-                role_id, service_account_id, previous_resource_id
+            held = await _unassigned_async(
+                c.roles.unassign_from_service_account,
+                role_id,
+                service_account_id,
+                previous_resource_id,
             )
             try:
                 await c.roles.assign_to_service_account(
@@ -1908,6 +1973,8 @@ class AsyncManifestApi:
                     ),
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+                if not held:  # this run removed nothing: nothing to restore
+                    raise
                 assign_err = err
                 try:
                     await c.roles.assign_to_service_account(
