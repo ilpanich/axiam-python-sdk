@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
+
+- `verify_webhook` checks the `v2` signature, which covers the delivery id and the event type, when
+  `delivery_id` and `event_type` are passed. With a `v2` present and both given, a wrong `v2` is
+  refused whatever `v1` says.
+- New keyword `require_v2` (off by default) and new `WebhookEvent.signature_version`. A header with
+  only `v2` is accepted.
+- **Behaviour changes:** header values are no longer echoed unverified. After `v1` (for example
+  against a server older than 1.75) `delivery_id` is `None` and `event_type` is the body's `event`
+  member. `t` must be digits only.
+- Deduplicate on webhook plus `delivery_id` from a `v2` result only, keep it at least 24 hours, mark
+  it done after the work succeeded.
+- Upgrade order: the server, then the SDK, pass the two headers, then switch `require_v2` on.
+
 ### Fixed: account operations after the access token expired
 
 - `mfa_enroll`, `webauthn_register_start`, `list_my_provider_links` and `resend_own_verification`

@@ -1,9 +1,9 @@
 """AXIAM SDK webhook signature verification (CONTRACT.md §13, T-145).
 
-Verifies the Stripe-style signed-timestamp scheme the AXIAM server uses for
-every webhook delivery (``crates/axiam-api-rest/src/webhook.rs``,
-``compute_signature_v2``): ``v1 = HMAC-SHA256(secret, "<timestamp>.<raw_body>")``,
-carried in the ``X-Axiam-Signature: t=<unix_seconds>,v1=<hex>`` header.
+Verifies the ``X-Axiam-Signature`` header of a webhook delivery: ``v2``
+(HMAC-SHA-512 over timestamp, delivery id, event type and body) when it can be
+checked, else ``v1`` (HMAC-SHA256 over timestamp and body) unless ``require_v2``
+is set.
 
 Public surface:
 

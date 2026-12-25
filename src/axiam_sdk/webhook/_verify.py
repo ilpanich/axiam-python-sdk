@@ -1,12 +1,16 @@
-"""Webhook signature verification implementation (CONTRACT.md §13, T-145).
+"""Webhook signature verification implementation (CONTRACT.md §13, T-145;
+``v2`` since contract 1.75).
 
-Byte-for-byte port of the server's signed-timestamp scheme
-(``crates/axiam-api-rest/src/webhook.rs::compute_signature_v2``): the server
-signs ``HMAC-SHA256(secret_utf8_bytes, "<timestamp>.<raw_body>")`` and sends
-it as ``X-Axiam-Signature: t=<unix_seconds>,v1=<hex_lowercase>``. This module
-cannot import the server crate (the SDK MUST NOT depend on server crates), so
-the algorithm is reimplemented here and pinned against a self-computed
-cross-SDK vector in ``tests/test_webhook_verify.py`` (CONTRACT.md §13.4).
+The server sends ``X-Axiam-Signature: t=<unix_seconds>,v1=<hex>[,v1=<hex>],v2=<hex>[,v2=<hex>]``:
+
+- ``v1 = HMAC-SHA256(secret, "<t>.<raw_body>")``
+- ``v2 = HMAC-SHA-512(secret, message)``, where ``message`` is ``"axiam-webhook-v2"``, ``t``,
+  ``X-Axiam-Delivery`` and ``X-Axiam-Event``, each followed by one line feed, then the raw body
+
+``v2`` covers the delivery id and the event type; ``v1`` covers neither. A
+version occurs twice while a rotated secret is in its grace window. The SDK
+cannot import the server crate, so the algorithm is reimplemented here and
+pinned against the shared vectors in ``tests/fixtures``.
 
 **Raw body only.** ``body`` MUST be the exact, untouched bytes received off
 the wire — never a re-serialized/re-encoded copy of a parsed JSON payload,
@@ -20,8 +24,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import math
+import re
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, SecretStr
 
@@ -29,6 +36,15 @@ from pydantic import BaseModel, SecretStr
 #: (CONTRACT.md §13.2). Two-sided: a timestamp more than this many seconds
 #: in the past OR the future is rejected.
 DEFAULT_TOLERANCE_SECONDS: float = 300.0
+
+_DIGITS = re.compile(r"[0-9]+")
+_HEX = re.compile(r"[0-9a-fA-F]+")
+#: Visible ASCII, the only characters a signed delivery id or event type may hold.
+_VISIBLE_ASCII = re.compile(r"[\x21-\x7e]+")
+_MAX_DELIVERY_ID = 128
+_MAX_EVENT_TYPE = 255
+#: 9999-12-31T23:59:59Z; a larger ``t`` is not a time.
+_MAX_TIMESTAMP = 253402300799
 
 
 class WebhookVerifyError(Exception):
@@ -58,20 +74,23 @@ class WebhookEvent(BaseModel):
     """A webhook delivery whose signature has already been verified by
     :func:`verify_webhook` (CONTRACT.md §13.2 rule 6).
 
-    ``event_type``/``delivery_id`` are the caller-supplied ``X-Axiam-Event``/
-    ``X-Axiam-Delivery`` header values, passed through unverified (neither
-    header is covered by the HMAC — only ``t`` and ``body`` are) — they are
-    ``None`` unless the caller passed them into :func:`verify_webhook`.
-    ``X-Axiam-Delivery`` is the at-least-once dedup key (CONTRACT.md §13.3
-    rule 7): retries replay a validly-signed delivery within the freshness
-    window, so a receiver that must not double-process an event should keep
-    a short-lived seen-set of ``delivery_id`` values.
+    Only signed data is carried. With ``signature_version == "v2"``,
+    ``event_type`` and ``delivery_id`` are the signed ``X-Axiam-Event`` and
+    ``X-Axiam-Delivery`` values. With ``"v1"``, ``delivery_id`` is ``None`` and
+    ``event_type`` is the string member ``event`` of the (signed) JSON body, or
+    ``None``.
+
+    Deduplication is the receiver's job: the key is the webhook plus
+    ``delivery_id``, from a ``v2`` result only; keep it at least as long as the
+    webhook retries and never under 24 hours, and mark it done after the work
+    succeeded. Never key on the signature, ``t`` or the body.
     """
 
     event_type: str | None
     delivery_id: str | None
     body: bytes
     timestamp: int
+    signature_version: Literal["v1", "v2"] = "v1"
 
     model_config = {"frozen": True}
 
@@ -87,22 +106,19 @@ def _secret_bytes(secret: SecretStr | str) -> bytes:
     return secret.encode("utf-8")
 
 
-def _parse_signature_header(header: str) -> tuple[int, list[str]]:
-    """Parse ``X-Axiam-Signature: t=<unix_seconds>,v1=<hex>[,v1=<hex>...]``
-    (CONTRACT.md §13.3 rule 3) into ``(timestamp, [v1_hex, ...])``.
+def _parse_signature_header(header: str) -> tuple[str, int, list[str], list[str]]:
+    """Parse the signature header into ``(t as sent, timestamp, [v1_hex, ...], [v2_hex, ...])``
+    (CONTRACT.md §13.3 rule 3).
 
-    Splits on commas into ``key=value`` pairs. Exactly one ``t`` is
-    required; unknown keys are ignored for forward compatibility. At least
-    one ``v1`` is required — a header with no ``v1`` at all is a failure,
-    never treated as "nothing to check" (rule 3). ``t`` must parse as a
-    base-10 integer.
+    Splits on commas into ``key=value`` pairs; unknown keys are ignored.
 
     Raises:
-        WebhookVerifyError: if the header is empty, has no ``t``, has a
-            duplicate ``t``, has a non-numeric ``t``, or has no ``v1``.
+        WebhookVerifyError: unless there is exactly one ``t``, of digits only
+            and not beyond year 9999, and at least one ``v1`` or ``v2``.
     """
     timestamp_raw: str | None = None
     v1_values: list[str] = []
+    v2_values: list[str] = []
     for part in header.split(","):
         part = part.strip()
         if not part or "=" not in part:
@@ -116,17 +132,43 @@ def _parse_signature_header(header: str) -> tuple[int, list[str]]:
             timestamp_raw = value
         elif key == "v1":
             v1_values.append(value)
+        elif key == "v2":
+            v2_values.append(value)
         # Unknown keys/schemes are ignored (forward compat, rule 3).
 
     if timestamp_raw is None:
         raise WebhookVerifyError("malformed signature header (missing t)")
-    if not v1_values:
-        raise WebhookVerifyError("malformed signature header (missing v1)")
+    if not v1_values and not v2_values:
+        raise WebhookVerifyError("malformed signature header (missing v1 and v2)")
+    if not _DIGITS.fullmatch(timestamp_raw) or len(timestamp_raw) > 20:
+        raise WebhookVerifyError("malformed signature header (non-numeric t)")
+    timestamp = int(timestamp_raw)
+    if timestamp > _MAX_TIMESTAMP:
+        raise WebhookVerifyError("timestamp outside tolerance")
+    return timestamp_raw, timestamp, v1_values, v2_values
+
+
+def _matches_any(candidates: list[str], expected: bytes) -> bool:
+    """Compare every candidate with ``expected`` in constant time, on decoded
+    bytes. A candidate that does not decode to the right length does not match
+    and does not stop the others."""
+    matched = False
+    for candidate in candidates:
+        if len(candidate) != 2 * len(expected) or not _HEX.fullmatch(candidate):
+            continue
+        if hmac.compare_digest(expected, bytes.fromhex(candidate)):
+            matched = True
+    return matched
+
+
+def _body_event(body: bytes) -> str | None:
+    """The string member ``event`` of a JSON object body, else ``None``."""
     try:
-        timestamp = int(timestamp_raw)
-    except ValueError:
-        raise WebhookVerifyError("malformed signature header (non-numeric t)") from None
-    return timestamp, v1_values
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    event = parsed.get("event") if isinstance(parsed, dict) else None
+    return event if isinstance(event, str) else None
 
 
 def _reference_epoch(now: datetime | None) -> float:
@@ -155,18 +197,21 @@ def verify_webhook(
     timestamp_header: str | None = None,
     event_type: str | None = None,
     delivery_id: str | None = None,
+    require_v2: bool = False,
 ) -> WebhookEvent:
     """Verify an AXIAM webhook delivery's ``X-Axiam-Signature`` header
     (CONTRACT.md §13).
 
-    Runs the §13.3 algorithm in order: (1) parse ``signature_header`` into
-    its ``t``/``v1`` components — a header with no ``v1`` is a failure, not
-    "nothing to verify"; (2) recompute ``HMAC-SHA256(secret,
-    f"{t}.{body}")``; (3) compare it against every supplied ``v1`` in
-    constant time (:func:`hmac.compare_digest`, on DECODED bytes — a
-    non-hex ``v1`` fails closed for that candidate rather than falling back
-    to a string compare); (4) enforce the two-sided freshness window
-    ``abs(now - t) <= tolerance``.
+    In order: parse the header; check the two-sided freshness window
+    ``abs(now - t) <= tolerance``; if the header has a ``v2`` and both
+    ``delivery_id`` and ``event_type`` were given, check ``v2`` only (a
+    mismatch is final, whatever ``v1`` says); otherwise check ``v1``, unless
+    ``require_v2`` is set. Comparisons are constant-time.
+
+    Pass the ``X-Axiam-Delivery`` and ``X-Axiam-Event`` headers. When your AXIAM
+    server is 1.75 or later, switch on ``require_v2``: without it, somebody who
+    captured a delivery can strip the new signature and replay the body for up
+    to five minutes under another delivery id.
 
     Args:
         secret: The webhook's plaintext secret, as this SDK's §7
@@ -187,13 +232,11 @@ def verify_webhook(
             with (and NOT covered by the MAC the way) the signature header's
             ``t=`` field is — when supplied, it MUST equal the parsed ``t``
             or verification fails (CONTRACT.md §13.3 rule 2).
-        event_type: The raw ``X-Axiam-Event`` header value, if the caller
-            wants it carried on the returned :class:`WebhookEvent`. Passed
-            through unverified — it is not covered by the MAC.
-        delivery_id: The raw ``X-Axiam-Delivery`` header value (the
-            at-least-once dedup key, §13.3 rule 7), if the caller wants it
-            carried on the returned :class:`WebhookEvent`. Passed through
-            unverified — it is not covered by the MAC.
+        event_type: The ``X-Axiam-Event`` header exactly as received. Signed
+            by ``v2``.
+        delivery_id: The ``X-Axiam-Delivery`` header exactly as received.
+            Signed by ``v2``.
+        require_v2: Refuse a delivery that cannot be checked with ``v2``.
 
     Returns:
         The verified :class:`WebhookEvent`.
@@ -208,7 +251,7 @@ def verify_webhook(
     if not secret:  # anyone can compute a MAC under an empty secret (§13.3 rule 8)
         raise WebhookVerifyError("secret must not be empty")
 
-    timestamp, candidates = _parse_signature_header(signature_header)
+    t_raw, timestamp, v1_values, v2_values = _parse_signature_header(signature_header)
 
     if timestamp_header is not None:
         try:
@@ -218,29 +261,39 @@ def verify_webhook(
         if separate_timestamp != timestamp:
             raise WebhookVerifyError("X-Axiam-Timestamp does not match signature header's t=")
 
-    signed_payload = f"{timestamp}.".encode("ascii") + body
-    expected_mac = hmac.new(_secret_bytes(secret), signed_payload, hashlib.sha256).digest()
-
-    matched = False
-    for candidate_hex in candidates:
-        try:
-            candidate_mac = bytes.fromhex(candidate_hex)
-        except ValueError:
-            # Fail closed for this candidate (§13.3 rule 4) — never fall
-            # back to comparing raw hex strings.
-            continue
-        if hmac.compare_digest(expected_mac, candidate_mac):
-            matched = True
-    if not matched:
-        raise WebhookVerifyError("signature mismatch")
-
     # A tolerance that is not finite would accept a delivery of any age.
     if not (math.isfinite(tolerance) and abs(_reference_epoch(now) - timestamp) <= tolerance):
         raise WebhookVerifyError("timestamp outside tolerance")
 
+    key_bytes = _secret_bytes(secret)
+    signed: tuple[str, str] | None = None
+    if v2_values and delivery_id is not None and event_type is not None:
+        if not (
+            len(delivery_id) <= _MAX_DELIVERY_ID
+            and _VISIBLE_ASCII.fullmatch(delivery_id)
+            and len(event_type) <= _MAX_EVENT_TYPE
+            and _VISIBLE_ASCII.fullmatch(event_type)
+        ):
+            raise WebhookVerifyError("delivery id or event type is not visible ASCII in range")
+        message = f"axiam-webhook-v2\n{t_raw}\n{delivery_id}\n{event_type}\n".encode("ascii")
+        expected = hmac.new(key_bytes, message + body, hashlib.sha512).digest()
+        # A wrong v2 is final: falling back to v1 would let a good old v1 carry
+        # a changed delivery id or event type.
+        if not _matches_any(v2_values, expected):
+            raise WebhookVerifyError("signature mismatch")
+        signed = (delivery_id, event_type)
+    else:
+        if require_v2:
+            raise WebhookVerifyError("a v2 signature is required and could not be checked")
+        message = f"{t_raw}.".encode("ascii") + body
+        expected = hmac.new(key_bytes, message, hashlib.sha256).digest()
+        if not _matches_any(v1_values, expected):
+            raise WebhookVerifyError("signature mismatch")
+
     return WebhookEvent(
-        event_type=event_type,
-        delivery_id=delivery_id,
+        event_type=signed[1] if signed else _body_event(body),
+        delivery_id=signed[0] if signed else None,
         body=body,
         timestamp=timestamp,
+        signature_version="v2" if signed else "v1",
     )

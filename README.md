@@ -2596,10 +2596,22 @@ same tool the lint job checks with. Do not edit anything under
 
 ## Webhook signature verification (§13)
 
-`axiam_sdk.webhook.verify_webhook(secret, signature_header, body)` verifies the
-`X-Axiam-Signature: t=<unix_seconds>,v1=<hex>` header AXIAM sends on every webhook
-delivery — HMAC-SHA256 over `"<timestamp>.<raw_body>"`, compared in constant time,
-with a two-sided freshness window (default 300s):
+AXIAM signs every webhook delivery:
+
+```
+X-Axiam-Signature: t=<unix_seconds>,v1=<hex>,v2=<hex>
+v1 = HMAC-SHA256(secret, "<t>.<raw_body>")
+v2 = HMAC-SHA-512(secret, "axiam-webhook-v2\n<t>\n<X-Axiam-Delivery>\n<X-Axiam-Event>\n<raw_body>")
+```
+
+`v2` covers the delivery id and the event type; `v1` covers neither. After a secret change the
+server signs with the new and the previous secret until the grace window ends, so a version may
+occur twice. `verify_webhook` compares in constant time, with a two-sided freshness window
+(default 300s).
+
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your AXIAM server is 1.75 or later,
+switch on `require_v2`: without it, somebody who captured a delivery can strip the new signature and
+replay the body for up to five minutes under another delivery id.
 
 ```python
 from axiam_sdk.webhook import WebhookVerifyError, verify_webhook
@@ -2615,15 +2627,21 @@ def axiam_webhook():
             secret=WEBHOOK_SECRET,  # a pydantic.SecretStr or plain str
             signature_header=request.headers["X-Axiam-Signature"],
             body=request.get_data(),  # raw bytes, NOT re-serialized JSON
+            delivery_id=request.headers.get("X-Axiam-Delivery"),
+            event_type=request.headers.get("X-Axiam-Event"),
+            require_v2=True,  # server 1.75 or later
         )
     except WebhookVerifyError:
         return "invalid signature", 400
 
-    # X-Axiam-Delivery (event.delivery_id, if you pass it through — see
-    # below) is the at-least-once dedup key: retries replay a validly-
-    # signed delivery inside the freshness window, so keep a short-lived
-    # seen-set if double-processing an event would be unsafe.
-    ...
+    key = None
+    if event.signature_version == "v2":
+        key = ("orders-webhook", event.delivery_id)
+        if seen.contains(key):
+            return "", 200
+    handle(event)
+    if key:
+        seen.add(key, ttl_seconds=24 * 3600)  # only after the work succeeded
     return "", 200
 ```
 
@@ -2631,12 +2649,15 @@ FastAPI is the same shape with `await request.body()` in place of
 `request.get_data()` — both give you the exact raw bytes the server signed;
 `await request.json()` does not, for the same re-serialization reason.
 
-`verify_webhook` also accepts `event_type`/`delivery_id` (pass the raw
-`X-Axiam-Event`/`X-Axiam-Delivery` header values straight through — neither
-is covered by the MAC) so the returned `WebhookEvent` carries them, a
-`tolerance` override (seconds, default 300), and a `now` injection seam for
-tests. `WebhookVerifyError`'s message never includes the expected/computed
-signature or the secret.
+**Deduplication.** The SDK ships no store. The key is the webhook plus `delivery_id`, only from a
+result verified with `v2`; keep it at least as long as the webhook retries and never less than
+24 hours; mark it done after the work succeeded. Never key on the signature, `t` or the body. With
+a `v1` result there is no safe key. Give each webhook its own secret.
+
+The result also carries `event_type` (signed after `v2`; after `v1` the body's `event` member) and
+`signature_version`. `verify_webhook` accepts a `tolerance` override (seconds, default 300) and a
+`now` injection seam for tests. `WebhookVerifyError`'s message never includes the
+expected/computed signature or the secret.
 
 ## gRPC stub generation (D-04)
 
