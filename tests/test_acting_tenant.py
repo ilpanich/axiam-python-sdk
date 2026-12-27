@@ -132,14 +132,14 @@ def test_refresh_sends_no_header_when_unset() -> None:
 
 def test_logout_carries_the_header_when_set() -> None:
     with with_client(acting_tenant=TENANT_A) as (router, client):
-        route = mount_json(router, "POST", "/api/v1/auth/logout", 200, None)
+        route = mount_json(router, "POST", "/api/v1/auth/logout", 204, None)
         client.logout()
         assert route.calls.last.request.headers[ACTING_TENANT_HEADER] == TENANT_A
 
 
 def test_logout_sends_no_header_when_unset() -> None:
     with with_client() as (router, client):
-        route = mount_json(router, "POST", "/api/v1/auth/logout", 200, None)
+        route = mount_json(router, "POST", "/api/v1/auth/logout", 204, None)
         client.logout()
         assert ACTING_TENANT_HEADER not in route.calls.last.request.headers
 
@@ -279,7 +279,7 @@ def test_logout_resets_the_gate_to_unknown_not_to_false() -> None:
         with pytest.raises(AuthzError):
             client.acting_tenant(TENANT_A)
 
-        mount_json(router, "POST", "/api/v1/auth/logout", 200, None)
+        mount_json(router, "POST", "/api/v1/auth/logout", 204, None)
         client.logout()
 
         # No login result held any more -- nothing to gate on.

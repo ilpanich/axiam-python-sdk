@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: only a confirmed logout is success (CONTRACT §9 rule 9, contract 1.75)
+
+- **Upgrade note:** `logout()` now raises when the refresh it needs is refused with `401` (before:
+  it returned), and for any answer of the logout other than `204`. The client is cleared either way.
+  After an error, do not tell the person that they are signed out.
+- A refresh already running that fails, a `401` included, no longer ends the call: the logout is
+  sent once with the access token held.
+
 ### Added: provider step-up, proof choice and link offers (contract 1.75, §38)
 
 On both clients; released operations are unchanged.

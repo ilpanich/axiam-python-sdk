@@ -426,8 +426,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
 
         The client holds nothing of the session from the start of the call, whatever the
         server answers. An expired or refused access token is renewed once, privately, so
-        that the session also ends at the server (§9 rule 9). A refresh the server refuses
-        means the session is already over, and the logout succeeds.
+        that the session also ends at the server (§9 rule 9). Only a ``204`` is success: a
+        refused refresh raises like any other failure. After an error, do not tell the person
+        that they are signed out.
 
         Raises:
             AuthError: if there was no session, or the server refused the logout.

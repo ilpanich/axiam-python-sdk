@@ -120,7 +120,7 @@ async def test_async_logout_success_resets_refresh_guard(respx_mock: respx.MockR
     client = await _login_async(respx_mock)
     guard_before = client._session.refresh_guard
     logout_route = respx_mock.post(f"{BASE_URL}/api/v1/auth/logout").mock(
-        return_value=httpx.Response(200, json={})
+        return_value=httpx.Response(204)
     )
 
     await client.logout()

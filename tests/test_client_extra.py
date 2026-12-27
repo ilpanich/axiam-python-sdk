@@ -167,9 +167,7 @@ def test_sync_logout_success(respx_mock: respx.MockRouter) -> None:
             headers=[_set_cookie("axiam_access", access)],
         )
     )
-    route = respx_mock.post(f"{BASE_URL}/api/v1/auth/logout").mock(
-        return_value=httpx.Response(200, json={})
-    )
+    route = respx_mock.post(f"{BASE_URL}/api/v1/auth/logout").mock(return_value=httpx.Response(204))
 
     client = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
     client.login("user@example.com", "password123")

@@ -899,15 +899,14 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         failure: Exception | None = None
         if detached.inflight is not None:
             # Its refresh token is spent: use what it returns rather than
-            # presenting the same token a second time.
+            # presenting the same token a second time. However it ends, the
+            # logout is still sent once, with the access token held.
             refreshed = True
             try:
                 response = yield ("wait", detached.inflight)
             except Exception as exc:  # noqa: BLE001 - reported below unless moot
                 failure = exc
             else:
-                if response.status_code == httpx.codes.UNAUTHORIZED:
-                    return
                 if response.status_code == httpx.codes.OK:
                     detached.absorb(response)
                 else:
@@ -915,9 +914,11 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
         rejected: Exception = AuthError("no active session to log out")
         token = self._usable_token(detached)
+        if failure is not None:
+            token = detached.live_cookie(ACCESS_COOKIE)
         if token is not None:
             response = yield ("send", self._detached_logout(detached, token))
-            if response.status_code < 300:
+            if response.status_code == httpx.codes.NO_CONTENT:
                 return
             rejected = self._logout_error(response)
             if response.status_code != httpx.codes.UNAUTHORIZED:
@@ -928,8 +929,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             raise rejected
 
         response = yield ("send", self._detached_refresh(detached))
-        if response.status_code == httpx.codes.UNAUTHORIZED:
-            return  # the session is already over at the server
+        # A 401 is a failure like any other: it does not prove the session is over.
         if response.status_code != httpx.codes.OK:
             raise self._logout_error(response)
         detached.absorb(response)
@@ -937,7 +937,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         if token is None:
             raise AuthError("refresh response did not set axiam_access")
         response = yield ("send", self._detached_logout(detached, token))
-        if response.status_code >= 300:
+        if response.status_code != httpx.codes.NO_CONTENT:
             raise self._logout_error(response)
 
     @staticmethod
@@ -1779,8 +1779,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
 
         The client holds nothing of the session from the start of the call, whatever the
         server answers. An expired or refused access token is renewed once, privately, so
-        that the session also ends at the server (§9 rule 9). A refresh the server refuses
-        means the session is already over, and the logout succeeds.
+        that the session also ends at the server (§9 rule 9). Only a ``204`` is success: a
+        refused refresh raises like any other failure. After an error, do not tell the person
+        that they are signed out.
 
         Raises:
             AuthError: if there was no session, or the server refused the logout.

@@ -3325,9 +3325,13 @@ if ending the session is what you want.
 
 **`logout()` ends the session at both ends.** The client holds nothing of it from the start of the
 call, whatever the server answers. If the access cookie has expired, or is refused, and a refresh
-cookie is held, the SDK refreshes once, privately, and logs out with the result. A refresh the
-server refuses means the session is already over, and `logout()` succeeds; any other failure is
-raised, because the session may still be live at the server.
+cookie is held, the SDK refreshes once, privately, and logs out with the result. Only a `204` of
+the logout is success. Every other answer raises, a refused refresh (`401`) included: it does not
+prove that the session is over, and no logout is then sent. If a refresh was already running and
+failed, the logout is still sent once with the access token held.
+
+**After a failed `logout()` do not tell the person that they are signed out.** Say that the
+sign-out could not be confirmed: the session may still be live at the server.
 
 **One client, one session at a time.** A login, logout or `close()` overtakes everything sent
 before it: late answers store no cookie or CSRF token, their requests are not repeated, waiting

@@ -543,7 +543,7 @@ def test_row06_a_late_logout_answer_leaves_the_next_login_alone(
     held.release.set()
     error = caller.join()
 
-    assert (error is None) == (kind in ("204", "204-clearing", "401"))
+    assert (error is None) == (kind in ("204", "204-clearing"))
     assert_holds(c, "b")
     assert c.check_access("read", "r").allowed
 
@@ -1391,11 +1391,10 @@ def test_row17_the_private_refresh_fails(
     c.login("a@x", "pw")
     expire_access_cookie(monkeypatch)
 
-    if status == 401:
-        c.logout()  # the session is already over at the server
-    else:
-        with pytest.raises(Exception):  # noqa: B017, PT011 - NetworkError or the transport's
-            c.logout()
+    # A 401 proves no more than a 500 does: the session may still be live.
+    expected: type[Exception] = AuthError if status == 401 else Exception
+    with pytest.raises(expected):
+        c.logout()
 
     assert server.logout.call_count == 0
     assert server.refresh.call_count == 1
@@ -1422,7 +1421,7 @@ async def test_row17_logout_uses_the_result_of_the_refresh_in_flight(
         await asyncio.sleep(0)
     assert server.logout.call_count == 0
     held.release.set()
-    if status == 500:
+    if status != 200:
         with pytest.raises(Exception):  # noqa: B017, PT011
             await ending
     else:
@@ -1432,6 +1431,62 @@ async def test_row17_logout_uses_the_result_of_the_refresh_in_flight(
 
     assert server.refresh.call_count == 1
     assert server.seen == ([("refresh", "refresh-a-1"), ("logout", "a-2")] if status == 200 else [])
+    assert_holds_nothing(c)
+
+
+@pytest.mark.parametrize("answer", [204, 401])
+@pytest.mark.parametrize("status", [401, 500, "network"])
+async def test_row17_a_failed_refresh_in_flight_still_sends_the_logout_once(
+    respx_mock: respx.MockRouter, status: Any, answer: int
+) -> None:
+    server = Server(respx_mock)
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        if status == "network":
+            raise httpx.ConnectError("down")
+        return httpx.Response(status)
+
+    held = AsyncGate(fail)
+    server.refresh.mock(side_effect=held)
+    sent: list[str] = []
+
+    def log_out(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["cookie"])
+        return httpx.Response(answer)
+
+    server.logout.mock(side_effect=log_out)
+    c = aclient()
+    await c.login("a@x", "pw")
+
+    renewing = asyncio.ensure_future(c.refresh())
+    await asyncio.wait_for(held.started.wait(), TIMEOUT)
+    ending = asyncio.ensure_future(c.logout())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    held.release.set()
+    if answer == 204:
+        await ending
+    else:
+        with pytest.raises(Exception):  # noqa: B017, PT011
+            await ending
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        await renewing
+
+    assert server.refresh.call_count == 1
+    assert len(sent) == 1
+    assert_holds_nothing(c)
+
+
+@pytest.mark.parametrize("status", [200, 202])
+def test_row17_only_a_204_is_success(respx_mock: respx.MockRouter, status: int) -> None:
+    server = Server(respx_mock)
+    server.logout.mock(return_value=httpx.Response(status))
+    c = client()
+    c.login("a@x", "pw")
+
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        c.logout()
+
     assert_holds_nothing(c)
 
 
