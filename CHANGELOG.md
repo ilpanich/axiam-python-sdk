@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OAuthProtocolError` has `reason_code` and `server_message` (both `None`), so code that reads them
   in `except AuthError:` no longer raises `AttributeError`.
 
+### Fixed
+
+- `logout` raises `NetworkError` for a connection, TLS or timeout failure, on both clients. It
+  used to let the `httpx` exception or `TimeoutError` out. **Upgrade note:** code that caught
+  `httpx` errors around `logout` has to catch `axiam_sdk.NetworkError`; the local session is
+  cleared either way, as before.
+- The packaged login handlers (`axiam_sdk.fastapi.oidc_login_router`,
+  `axiam_sdk.django.oidc.oidc_login_views`) know their tenant or say so (CONTRACT §12.8 rule 5):
+  the `tenant_id` option, else a `tenant_slug` that is a UUID, else what an earlier `login()`
+  resolved. **Upgrade note:** with none of these the login route now answers `500`, naming the
+  setting, where it used to redirect the user to sign in and fail at the callback; pass
+  `tenant_id`.
+
 ### Added: `MyProviderLinks.managed` (CONTRACT §38 rule 19, contract 1.75)
 
 - `True` when a provider manages the account's links; `False` when the server does not send it.

@@ -860,6 +860,7 @@ _OIDC_INVALID_REQUEST_STATUS = 400
 _OIDC_AUTH_FAILED_STATUS = 401
 _OIDC_UNAVAILABLE_STATUS = 503
 _OIDC_SERVER_ERROR_STATUS = 500
+_OIDC_NO_TENANT_MESSAGE = "sign-in is not configured: set tenant_id to the tenant UUID"
 
 _LOGGER = logging.getLogger("axiam_sdk")
 
@@ -943,8 +944,10 @@ def oidc_login_router(
             absent (§12.1 rule 4).
         tenant_id: Tenant UUID for the token endpoint's required
             ``tenant_id`` query parameter (CONTRACT.md §12.3 rule 4).
-            Defaults to the client's own resolved tenant context (e.g. from
-            a prior ``login()``) when omitted.
+            When omitted: the client's configured ``tenant_slug`` when that is a
+            UUID, else the tenant an earlier ``login()`` resolved. With none of
+            these, both routes answer 500 naming this setting, before the user
+            is sent to sign in (CONTRACT.md §12.8 rule 5).
         login_path: The login-redirect route path, relative to the router.
         callback_path: The callback route path, relative to the router.
         success_redirect: Where to send the browser after a successful
@@ -986,10 +989,20 @@ def oidc_login_router(
     cookie_spec = binding_cookie_spec(redirect_uri)
     router = APIRouter()
 
-    @router.get(login_path)
-    async def login(return_to: str | None = None) -> RedirectResponse:
+    def _no_tenant() -> JSONResponse:
+        """§12.8 rule 5: fail before the sign-in, naming the setting to fill in."""
+        _LOGGER.error("axiam_sdk: %s", _OIDC_NO_TENANT_MESSAGE)
+        return _error_response(
+            _OIDC_SERVER_ERROR_STATUS,
+            {"error": "server_error", "message": _OIDC_NO_TENANT_MESSAGE},
+        )
+
+    @router.get(login_path, response_model=None)
+    async def login(return_to: str | None = None) -> Response:
         """Step 1 — build the authorization request, park its state, and
         redirect the browser (CONTRACT.md §12.1 ``oidc_begin``)."""
+        if client._callback_tenant_id(tenant_id) is None:
+            return _no_tenant()
         try:
             configuration = await client.oidc_discover()
             request = await client.oidc_begin(
@@ -1107,13 +1120,17 @@ def oidc_login_router(
                 _oidc_auth_failed_detail("unknown, expired, or already-used login state"),
             )
 
+        exchange_tenant = client._callback_tenant_id(tenant_id)
+        if exchange_tenant is None:
+            return _no_tenant()
+
         try:
             tokens = await client.oidc_exchange(
                 code=code,
                 code_verifier=entry.code_verifier,
                 redirect_uri=entry.redirect_uri,
                 nonce=entry.nonce,
-                tenant_id=tenant_id,
+                tenant_id=exchange_tenant,
             )
         except (NetworkError, httpx.HTTPError):
             return _error_response(

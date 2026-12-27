@@ -1788,22 +1788,27 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             NetworkError: for any other failure: the session may still be live at the server.
         """
         self._ensure_open()
-        steps = self._logout_steps()
-        reply: Any = None
-        error: BaseException | None = None
-        while True:
-            try:
-                kind, arg = steps.send(reply) if error is None else steps.throw(error)
-            except StopIteration:
-                return
-            reply = error = None
-            try:
-                if kind == "send":
-                    reply = self._session.exchange_sync(self._session.bare_sync_client, arg)
-                else:
-                    reply = arg.result(self._session.deadline)
-            except BaseException as exc:  # noqa: BLE001 - handed to the steps
-                error = exc
+        try:
+            steps = self._logout_steps()
+            reply: Any = None
+            error: BaseException | None = None
+            while True:
+                try:
+                    kind, arg = steps.send(reply) if error is None else steps.throw(error)
+                except StopIteration:
+                    return
+                reply = error = None
+                try:
+                    if kind == "send":
+                        reply = self._session.exchange_sync(self._session.bare_sync_client, arg)
+                    else:
+                        reply = arg.result(self._session.deadline)
+                except BaseException as exc:  # noqa: BLE001 - handed to the steps
+                    error = exc
+        except (httpx.HTTPError, TimeoutError) as exc:
+            # §2: a connection, TLS or timeout failure is a NetworkError, never the
+            # transport library's own exception.
+            raise network_error_from_transport("logout", exc) from None
 
     # ------------------------------------------------------------------
     # REST authz: check_access / can / batch_check (Task 3)

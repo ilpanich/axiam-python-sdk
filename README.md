@@ -657,7 +657,9 @@ Against a minimal-profile server use REST or gRPC; `GET /health` reports
 `AuthzRequester` is the publishing side of AMQP authorization: it sends a signed `AuthzRequest`
 on `axiam.authz.request` (default exchange) with a **private** `reply_to` queue — an exclusive,
 auto-delete, broker-named `amq.gen-…` queue only this requester consumes — and accepts only the
-server's signed answer to *that* request.
+server's signed answer to *that* request. If you supply your own `AuthzTransport` and it replies to
+a **named** queue (neither a broker-named `amq.gen-…` one nor direct reply-to), the operator must
+list that queue in the server's `AXIAM__AMQP__AUTHZ_REPLY_QUEUES`, or every check times out.
 
 ```python
 from axiam_sdk.amqp import AioPikaAuthzTransport, AuthzRequester
@@ -2457,6 +2459,8 @@ organization scope existed — read it as `standard`.
 `MtlsTrustAnchorResponse.trusted_anchors` is `None` when nothing was reloaded,
 which is *not* zero: "the listener trusts no CAs" and "there was no listener to
 ask" are different states, and only one is a problem.
+`restart_required` can be `true` beside a number (another listener could not be reloaded), so do
+not derive one from the other; `message` explains.
 `Certificate.bound_service_account_id` is resolved by `certificates.list()` and
 `None` on `get`; the SDK does not issue a second request to fill it in.
 
@@ -2591,8 +2595,9 @@ if secret is not None:
   which in an organization's scope reaches every tenant of it. **Several scopes, and moving a
   role, need AXIAM 1.8.0 or later**: an older one answers `409` to the new
   assignment, and nothing is unassigned. A `404` on an unassign means the assignment is already
-  gone: `apply` counts it as removed (a direct `roles.unassign_from_*` call still raises
-  `NotFoundError`).
+  gone only when it is AXIAM's own (`error` is `not_found`): `apply` then counts it as removed.
+  Any other `404`, a gateway's for example, fails the step. A direct `roles.unassign_from_*` call
+  still raises `NotFoundError`.
   **A role the manifest declares `RoleSpec(is_global=True, ...)` also refuses
   a `ScopedRoleBinding(..., inherit=False)`** client-side, before any request:
   the server answers `400` to a non-inheriting binding of a global role, so
@@ -3171,6 +3176,10 @@ client.federation.update_config(
     config_id, models.UpdateFederationConfigRequest(idp_metadata_signing_cert_pem=None)
 )
 ```
+
+**The directory's `external_id` attribute** (`user_attribute_map.external_id`) is what binds an
+AXIAM account to its directory entry, so it must be one users cannot write on their own entry.
+Keep the defaults, `entryUUID` / `objectGUID`.
 
 `SamlIdpCredential`, `DirectoryConfig`, `ScimTargetResponse` and `SsfStream` have no
 secret member, and a decoder that meets one drops it. Open enums and the open

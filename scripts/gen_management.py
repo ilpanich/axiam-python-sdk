@@ -845,6 +845,16 @@ def open_enum_values(schema: Any) -> list[str]:
     return []
 
 
+#: What the contract says a schema means and the spec's description does not.
+SCHEMA_NOTES = {
+    "UserAttributeMap": (
+        "``external_id`` is what binds an AXIAM account to its directory entry, so map it "
+        "only to an attribute that users cannot write on their own entry (the default is "
+        "``entryUUID`` / ``objectGUID``)."
+    ),
+}
+
+
 def emit_model_class(
     class_name: str,
     props: dict[str, Any],
@@ -858,6 +868,8 @@ def emit_model_class(
     # exactly-one-of shapes, which are not updates at all.
     all_optional = bool(props) and not required and class_name not in EXACTLY_ONE_OF
     text = description or f"``{class_name}`` (generated from openapi.json)."
+    if note := SCHEMA_NOTES.get(class_name):
+        text += f"\n\n{note}"
     if all_optional:
         text += (
             "\n\nEvery field is optional, so this is a **sparse** body: what you leave "

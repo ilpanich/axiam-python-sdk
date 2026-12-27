@@ -8202,7 +8202,12 @@ class UpdateWebhookRequest(ManagementModel):
 
 
 class UserAttributeMap(ManagementModel):
-    """Which directory attribute feeds each AXIAM user field."""
+    """Which directory attribute feeds each AXIAM user field.
+
+    ``external_id`` is what binds an AXIAM account to its directory entry,
+    so map it only to an attribute that users cannot write on their own
+    entry (the default is ``entryUUID`` / ``objectGUID``).
+    """
 
     display_name: str
     """The attribute holding the human-readable name."""

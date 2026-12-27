@@ -58,7 +58,7 @@ def test_login_redirects_to_authorization_endpoint_and_saves_state(
     _mock_discovery(respx_mock)
     client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
     store = MemoryOidcStateStore()
-    app = _build_app(client, store)
+    app = _build_app(client, store, tenant_id="44444444-4444-4444-4444-444444444444")
 
     response = app.get("/login")
 
@@ -75,7 +75,7 @@ def test_login_preserves_return_to(respx_mock: respx.MockRouter) -> None:
     _mock_discovery(respx_mock)
     client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
     store = MemoryOidcStateStore()
-    app = _build_app(client, store)
+    app = _build_app(client, store, tenant_id="44444444-4444-4444-4444-444444444444")
 
     response = app.get("/login", params={"return_to": "/dashboard"})
     location = response.headers["location"]
@@ -91,7 +91,9 @@ def test_login_unavailable_maps_to_503(respx_mock: respx.MockRouter) -> None:
         side_effect=httpx.ConnectError("boom")
     )
     client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
-    app = _build_app(client, MemoryOidcStateStore())
+    app = _build_app(
+        client, MemoryOidcStateStore(), tenant_id="44444444-4444-4444-4444-444444444444"
+    )
 
     response = app.get("/login")
 

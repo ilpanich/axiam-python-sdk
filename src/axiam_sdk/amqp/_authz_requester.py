@@ -126,7 +126,11 @@ class AuthzDelivery(Protocol):
 class AuthzTransport(Protocol):
     """The seam between the requester and a broker: it declares the private reply queue and
     publishes requests. :class:`AioPikaAuthzTransport` is the ``aio-pika`` implementation; tests
-    supply a fake."""
+    supply a fake.
+
+    A transport that replies to a NAMED queue (neither a broker-named ``amq.gen-...`` one nor
+    direct reply-to) needs the operator to list that queue in the server's
+    ``AXIAM__AMQP__AUTHZ_REPLY_QUEUES``, or every check times out (§8 rule 5)."""
 
     async def declare_reply_queue(self) -> tuple[str, AsyncIterator[AuthzDelivery]]:
         """Declare an EXCLUSIVE, auto-delete, broker-named queue only this requester consumes (an

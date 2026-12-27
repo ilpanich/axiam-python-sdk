@@ -1793,6 +1793,19 @@ class _OidcMixin:
         is exactly what is sent, whatever the spelling the caller passed."""
         return str(uuid.UUID(self._resolve_oauth2_tenant_id(explicit)))
 
+    def _callback_tenant_id(self, option: str | None) -> str | None:
+        """The tenant of a packaged callback handler's code exchange (§12.8 rule 5):
+        the handler's ``option``, else the client's configured tenant when that is a
+        UUID, else the one an earlier sign-in resolved. ``None`` when there is none,
+        or when ``option`` is not a UUID."""
+        if option:
+            return option if _UUID_RE.match(option) else None
+        configured = self._session.tenant_slug
+        for candidate in (configured, self._resolved_tenant_id):
+            if candidate and _UUID_RE.match(candidate):
+                return candidate
+        return None
+
     def _resolve_oauth2_tenant_id(self, explicit: str | None) -> str:
         """Resolve the tenant UUID for the ``/oauth2/*`` ``tenant_id`` query
         parameter (CONTRACT.md §12.3 rule 4): the explicit argument, else
