@@ -2692,16 +2692,18 @@ def axiam_webhook():
 
     key = ("orders-webhook", event.delivery_id)
     # Claim the key atomically: set-if-absent with a short lease
-    # (Redis: SET key 1 NX EX 60). A separate "seen?" check lets two
+    # (Redis: SET key running NX EX 30). A separate "seen?" check lets two
     # copies that arrive together both do the work.
-    if not seen.set_if_absent(key, ttl_seconds=60):
-        return "", 200  # done, or another copy is doing it
+    if not seen.set_if_absent(key, "running", ttl_seconds=30):
+        if seen.get(key) == "done":
+            return "", 200  # the work is done; do not repeat it
+        return "in progress", 503  # the server tries again
     try:
         handle(event)
     except Exception:
         seen.delete(key)  # release, so that the retry can do the work
         raise
-    seen.set(key, ttl_seconds=24 * 3600)  # done: keep it for 24 hours
+    seen.set(key, "done", ttl_seconds=24 * 3600)  # only after the work succeeded
     return "", 200
 ```
 
@@ -2710,11 +2712,14 @@ FastAPI is the same shape with `await request.body()` in place of
 `await request.json()` does not, for the same re-serialization reason.
 
 **Deduplication.** The SDK ships no store. The key is the webhook plus `delivery_id`, only from a
-result verified with `v2`; keep it at least as long as the webhook retries and never less than
-24 hours. Claim the key atomically with a short lease (set-if-absent), do the work, extend the
-claim to 24 hours after success and release it on failure; the lease must outlast the work. Never
-key on the signature, `t` or the body. With a `v1` result there is no safe key. Give each webhook
-its own secret.
+result verified with `v2`. A key that is **done** is answered `2xx` without doing the work again.
+One that is **in progress** is answered `503`, so the server tries again. A **new** one is claimed
+atomically with a short lease, then the work is done, then the key is marked done and kept at least
+as long as the webhook retries and never under 24 hours; release it when the work fails. A `2xx`
+for a delivery still in progress loses the event if that work fails. The server retries at most
+`retry_policy.max_retries` times (5 by default, possibly 0), so the lease must be shorter than the
+retry time that remains. Never key on the signature, `t` or the body. With a `v1` result there is
+no safe key. Give each webhook its own secret.
 
 **Event type after `v1`.** AXIAM's user-event bodies have no `event` member, so `event_type` is
 `None` for them after a `v1` result. Do not read the `X-Axiam-Event` header instead: `v1` does not

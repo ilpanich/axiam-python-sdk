@@ -83,7 +83,8 @@ class WebhookEvent(BaseModel):
     Deduplication is the receiver's job: the key is the webhook plus
     ``delivery_id``, from a ``v2`` result only; keep it at least as long as the
     webhook retries and never under 24 hours, and mark it done after the work
-    succeeded. Never key on the signature, ``t`` or the body.
+    succeeded. Answer a done key with ``2xx`` and one still in progress with
+    ``503``. Never key on the signature, ``t`` or the body.
     """
 
     event_type: str | None
@@ -110,7 +111,10 @@ def _parse_signature_header(header: str) -> tuple[str, int, list[str], list[str]
     """Parse the signature header into ``(t as sent, timestamp, [v1_hex, ...], [v2_hex, ...])``
     (CONTRACT.md §13.3 rule 3).
 
-    Splits on commas into ``key=value`` pairs; unknown keys are ignored.
+    Splits at each comma, and each element at its first ``=``; spaces and tabs
+    around an element, a key and a value are removed. An element without ``=``
+    is a key with an empty value. Unknown keys, the empty one included, are
+    ignored.
 
     Raises:
         WebhookVerifyError: unless there is exactly one ``t``, of digits only
@@ -120,12 +124,9 @@ def _parse_signature_header(header: str) -> tuple[str, int, list[str], list[str]
     v1_values: list[str] = []
     v2_values: list[str] = []
     for part in header.split(","):
-        part = part.strip()
-        if not part or "=" not in part:
-            continue
         key, _, value = part.partition("=")
-        key = key.strip()
-        value = value.strip()
+        key = key.strip(" \t")
+        value = value.strip(" \t")
         if key == "t":
             if timestamp_raw is not None:
                 raise WebhookVerifyError("malformed signature header (duplicate t)")

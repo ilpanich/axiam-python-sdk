@@ -34,7 +34,7 @@ def _run(case: dict[str, Any], header: str | None = None) -> WebhookEvent:
 
 
 def test_there_are_17_vectors() -> None:
-    assert len(CASES) == 17
+    assert len(CASES) == 40
 
 
 @pytest.mark.parametrize("name", list(CASES))
