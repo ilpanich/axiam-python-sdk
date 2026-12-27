@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: provider step-up, proof choice and link offers (contract 1.75, §38)
+
+On both clients; released operations are unchanged.
+
+- `start_provider_link_step_up`, `complete_provider_link_step_up` (`ProviderLinkStepUp`).
+- `LinkProof.password` / `LinkProof.step_up_token`, with `start_provider_link_with_proof` and
+  `unlink_provider_with_proof`.
+- `get_provider_link_offer` (`ProviderLinkOffer`), `decline_provider_link_offer`,
+  `accept_provider_link_offer`.
+- `AuthzError.link_offer` on a `409` of `sso_complete`, `sso_complete_oauth2` and
+  `sso_complete_handoff`.
+- `AuthError` and `AuthzError` carry `error`, `reason_code` and `server_message` from a refused
+  REST call.
+- `MyProviderLinks.step_up` and `first_password`, `LinkedProvider.can_step_up`; all optional.
+
 ### Fixed: only AXIAM's own `404` counts as removed in a manifest `apply`
 
 - `manifest.apply` (sync and async) took any `404` on an unassign for "already gone", a proxy's or

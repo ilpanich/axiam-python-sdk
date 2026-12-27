@@ -40,8 +40,11 @@ from axiam_sdk._federation_links import (
     FederationLinkResult,
     LinkableProvider,
     LinkedProvider,
+    LinkProof,
     MyProviderLinks,
+    ProviderLinkOffer,
     ProviderLinkStart,
+    ProviderLinkStepUp,
 )
 from axiam_sdk._mcp import (
     ProtectedResourceMetadata,
@@ -212,9 +215,12 @@ __all__ = [
     "FederationLinkResult",
     "LinkableProvider",
     "LinkedProvider",
+    "LinkProof",
     "MfaEnrollment",
     "MyProviderLinks",
+    "ProviderLinkOffer",
     "ProviderLinkStart",
+    "ProviderLinkStepUp",
     "PasswordResetContext",
     # §26 pushed authorization requests (RFC 9126).
     "PushedAuthorizationRequest",

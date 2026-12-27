@@ -50,6 +50,7 @@ from axiam_sdk._errors import (
     error_from_oauth2_response,
     retry_after_ms_of,
 )
+from axiam_sdk._federation_links import _federation_sign_in_failure
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import (
     AuthorizationRequest,
@@ -1587,9 +1588,7 @@ class _OidcMixin:
         SDK on the federation path.
         """
         if response.status_code != httpx.codes.OK:
-            raise error_from_http_status(
-                response.status_code, "ssoComplete request failed", response=response
-            )
+            raise _federation_sign_in_failure(response, "ssoComplete")
         self._absorb_session_cookies()
         return SsoCompleteResult.model_validate(response.json())
 
@@ -1739,9 +1738,7 @@ class _OidcMixin:
         minted at redemption.
         """
         if response.status_code != httpx.codes.OK:
-            raise error_from_http_status(
-                response.status_code, f"{operation} request failed", response=response
-            )
+            raise _federation_sign_in_failure(response, operation)
         self._absorb_session_cookies()
         return SsoCompleteResult.model_validate(response.json())
 

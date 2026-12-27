@@ -58,8 +58,11 @@ from axiam_sdk._errors import (
 )
 from axiam_sdk._federation_links import (
     FederationLinkResult,
+    LinkProof,
     MyProviderLinks,
+    ProviderLinkOffer,
     ProviderLinkStart,
+    ProviderLinkStepUp,
     _FederationLinksMixin,
 )
 from axiam_sdk._models import (
@@ -3613,6 +3616,113 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             json=self._link_unlink_body(current_password),
         )
         self._parse_unlinked(self._rest_send_sync(request))
+
+    def start_provider_link_step_up(self, *, link_id: str, redirect_uri: str) -> ProviderLinkStart:
+        """``POST /api/v1/users/me/federation-links/step-up/start`` (contract 1.75).
+
+        Starts a new sign-in at a provider that is already linked, to confirm a
+        change without a password. Send the browser to ``authorize_url`` and
+        complete **on this same client** with
+        :meth:`complete_provider_link_step_up`: the start sets the browser-binding
+        cookie. Issued exactly once. A ``403`` with ``error``
+        ``step_up_unavailable`` says why in ``reason_code``.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.sync_client.build_request(
+            "POST",
+            self._FL_STEP_UP_START,
+            json={"link_id": link_id, "redirect_uri": redirect_uri},
+        )
+        return self._parse_link_start(self._rest_send_sync(request), "start_provider_link_step_up")
+
+    def complete_provider_link_step_up(
+        self, *, state: str, code: SecretStr | str
+    ) -> ProviderLinkStepUp:
+        """``POST /api/v1/users/me/federation-links/step-up/complete`` (contract 1.75).
+
+        Returns the ``step_up_token`` to pass, as ``LinkProof.step_up_token``, to one
+        start, unlink or accept. Issued exactly once.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.sync_client.build_request(
+            "POST", self._FL_STEP_UP_COMPLETE, json=self._link_complete_body(state, code)
+        )
+        return self._parse_step_up(self._rest_send_sync(request))
+
+    def start_provider_link_with_proof(
+        self,
+        *,
+        federation_config_id: str,
+        redirect_uri: str,
+        proof: LinkProof,
+        invitation_token: SecretStr | str | None = None,
+    ) -> ProviderLinkStart:
+        """:meth:`start_provider_link` with a :class:`LinkProof` in place of the password
+        (contract 1.75). Issued exactly once."""
+        self._ensure_open()
+        self._require_signed_in()
+        body = self._link_proof_start_body(
+            federation_config_id, redirect_uri, proof, invitation_token
+        )
+        request = self._session.sync_client.build_request("POST", self._FL_START, json=body)
+        return self._parse_link_start(
+            self._rest_send_sync(request), "start_provider_link_with_proof"
+        )
+
+    def unlink_provider_with_proof(self, *, link_id: str, proof: LinkProof) -> None:
+        """:meth:`unlink_provider` with a :class:`LinkProof` in place of the password
+        (contract 1.75). Issued exactly once."""
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.sync_client.build_request(
+            "DELETE", self._link_path(link_id), json=proof._body()
+        )
+        self._parse_unlinked(self._rest_send_sync(request), "unlink_provider_with_proof")
+
+    def get_provider_link_offer(self, *, offer: SecretStr | str) -> ProviderLinkOffer:
+        """``POST /api/v1/auth/federation/link-offer`` (contract 1.75, §38.3).
+
+        Who the offer of a refused sign-in would link. No session is needed, but the
+        offer works only on the client (cookie jar) of that sign-in. An offer that is
+        gone raises ``AuthError`` with ``reason_code`` ``link_offer_invalid``.
+        """
+        self._ensure_open()
+        request = self._session.sync_client.build_request(
+            "POST", self._FL_OFFER, json=self._link_offer_body(offer)
+        )
+        return self._parse_link_offer(self._rest_send_sync(request))
+
+    def decline_provider_link_offer(self, *, offer: SecretStr | str) -> None:
+        """``POST /api/v1/auth/federation/link-offer/decline`` (contract 1.75).
+
+        Drops the offer; succeeds too when it is already gone. No session is needed.
+        """
+        self._ensure_open()
+        request = self._session.sync_client.build_request(
+            "POST", self._FL_OFFER_DECLINE, json=self._link_offer_body(offer)
+        )
+        self._parse_declined(self._rest_send_sync(request))
+
+    def accept_provider_link_offer(
+        self, *, offer: SecretStr | str, proof: LinkProof | None = None
+    ) -> FederationLinkResult:
+        """``POST /api/v1/users/me/federation-links/offer/complete`` (contract 1.75).
+
+        Links the offered identity to the signed-in account. Call it after an ordinary
+        sign-in (MFA included) on the client of the refused sign-in. Pass ``proof``
+        when a ``403`` asks for it (``reason_code`` ``current_password``, or ``error``
+        ``step_up_required``). A ``409`` with ``reason_code``
+        ``signed_in_to_another_account`` leaves the offer usable. Issued exactly once;
+        show the person ``result.link.external_account``.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.sync_client.build_request(
+            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof)
+        )
+        return self._parse_link_result(self._rest_send_sync(request), "accept_provider_link_offer")
 
     def mfa_setup_enroll(self, *, setup_token: SecretStr | str) -> MfaEnrollment:
         """``POST /api/v1/auth/mfa/setup/enroll`` (CONTRACT.md §25.1) — start

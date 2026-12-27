@@ -22,10 +22,15 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
+
+from pydantic import SecretStr
 
 if TYPE_CHECKING:
     import httpx
+
+
+_Refusal = TypeVar("_Refusal", "AuthError", "AuthzError")
 
 
 class AuthError(Exception):
@@ -49,6 +54,12 @@ class AuthError(Exception):
         super().__init__(f"authentication failed: {message}")
         self.message = message
         self.reason = reason
+        #: The body's ``error``, ``reason_code`` and ``message`` members of a
+        #: refused REST call, when it carried them (contract 1.75). Branch on
+        #: ``reason_code``; ``server_message`` is for a person.
+        self.error: str | None = None
+        self.reason_code: str | None = None
+        self.server_message: str | None = None
 
 
 class OAuthProtocolError(AuthError):
@@ -111,6 +122,16 @@ class AuthzError(Exception):
         self.message = message
         self.action = action
         self.resource_id = resource_id
+        #: The body's ``error``, ``reason_code`` and ``message`` members of a
+        #: refused REST call, when it carried them (contract 1.75). Branch on
+        #: ``reason_code``; ``server_message`` is for a person.
+        self.error: str | None = None
+        self.reason_code: str | None = None
+        self.server_message: str | None = None
+        #: The link offer of a ``409`` from a sign-in through a provider
+        #: (CONTRACT.md §38.3), for ``get_provider_link_offer``. ``None``
+        #: everywhere else.
+        self.link_offer: SecretStr | None = None
 
 
 class NetworkError(Exception):
@@ -216,6 +237,22 @@ def _sanitize_grpc_message(message: str) -> str:
     return redacted
 
 
+def _with_error_body(error: _Refusal, response: httpx.Response | None) -> _Refusal:
+    """Copy the body's ``error``, ``reason_code`` and ``message`` onto ``error``. None of
+    them goes into ``str()`` or ``repr()``, and no other member is read."""
+    if response is not None:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            code, reason, said = (body.get(k) for k in ("error", "reason_code", "message"))
+            error.error = code if isinstance(code, str) else None
+            error.reason_code = reason if isinstance(reason, str) else None
+            error.server_message = said if isinstance(said, str) else None
+    return error
+
+
 def error_from_http_status(
     status: int,
     message: str,
@@ -250,7 +287,7 @@ def error_from_http_status(
     body is missing/not JSON/not an object.
     """
     if status == 401:
-        return AuthError(message)
+        return _with_error_body(AuthError(message), response)
     if status in (403, 409):
         action: str | None = None
         resource_id: str | None = None
@@ -268,7 +305,9 @@ def error_from_http_status(
             if isinstance(body, dict):
                 action = body.get("action")
                 resource_id = body.get("resource_id")
-        return AuthzError(message, action=action, resource_id=resource_id)
+        return _with_error_body(
+            AuthzError(message, action=action, resource_id=resource_id), response
+        )
 
     cause: BaseException | None = None
     if response is not None:

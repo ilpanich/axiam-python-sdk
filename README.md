@@ -1897,6 +1897,56 @@ client.unlink_provider(link_id=result.link.id, current_password=password)
 - The administrator's invitation is `client.users.invite_provider_link(user_id, body)`. The native
   ID-token link (§38 row 3) is a MAY for this SDK and is not provided.
 
+### Confirming with a provider (contract 1.75)
+
+An account without a password confirms a change with a new sign-in at a provider that is already
+linked. `list_my_provider_links()` says which applies: `step_up` is `password`, `provider` or
+`unavailable`, and each link says `can_step_up` (`None` from an older server: unknown).
+
+```python
+started = client.start_provider_link_step_up(link_id=link.id, redirect_uri=callback)
+# Browser to started.authorize_url; back on your callback, on the SAME client:
+done = client.complete_provider_link_step_up(state=state, code=code)
+proof = LinkProof.step_up_token(done.step_up_token)  # or LinkProof.password(password)
+client.unlink_provider_with_proof(link_id=other.id, proof=proof)
+client.start_provider_link_with_proof(
+    federation_config_id=provider.id, redirect_uri=callback, proof=proof
+)
+```
+
+A token is good for one change. The SDK never starts a step-up by itself after a `403`: read
+`error` (`step_up_required`, `step_up_unavailable`), `reason_code` and `server_message` on the
+`AuthzError`. Whether an account without a password can set one by 'forgot password' depends on
+its providers. Show the server's message, or use `first_password`; do not add advice of your own.
+
+### A sign-in refused because the account exists (contract 1.75, §38.3)
+
+```python
+try:
+    client.sso_complete(state=state, code=code)
+except AuthzError as err:
+    if err.link_offer is None:
+        raise
+    offer = client.get_provider_link_offer(offer=err.link_offer)
+    # Show offer.provider_name, offer.external_name AND offer.external_account, and ask.
+    # Yes: an ordinary sign-in as offer.email on the same client, MFA included.
+    result = client.login(offer.email, password)
+    if result.mfa_required:
+        client.verify_mfa(result.mfa_token, totp_code)
+    client.accept_provider_link_offer(offer=err.link_offer)
+    # No: client.decline_provider_link_offer(offer=err.link_offer)
+```
+
+- Use **one client** throughout: the offer is bound to its cookie jar. `logout()` empties the jar
+  and with it the offer. After a `409` with `reason_code` `signed_in_to_another_account`, sign in
+  with the other account on the same client without logging out.
+- A `403` asks for a proof: pass `proof=`. A `401` with `reason_code` `link_offer_invalid` means
+  the offer is gone; a `401` without it is about the password or token.
+- An offer does not mean that the account has a password.
+- The SDK signs nobody in and neither accepts nor declines by itself.
+- If the provider returns the browser to your own callback page, read `axiam_link_offer` beside
+  `error=account_exists`, and only after comparing `state`.
+
 ## Pushed authorization requests (§26)
 
 PAR (RFC 9126) moves the authorization request off the browser: the client POSTs
