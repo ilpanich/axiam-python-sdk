@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: only AXIAM's own `404` counts as removed in a manifest `apply`
+
+- `manifest.apply` (sync and async) took any `404` on an unassign for "already gone", a proxy's or
+  an ingress's error page included, and reported the removal as done while the assignment was still
+  in place. Only a JSON body whose `error` is `not_found` counts now; any other `404` fails the
+  step. `NotFoundError` has a new `code` attribute with that body member (`None` without one).
+- When an `Update`'s unassign found nothing and the assign then fails, the failure now says that
+  the previous assignment was already gone and the subject holds no such binding.
+- **Webhooks, after a `v1` result:** AXIAM's user-event bodies have no `event` member, so
+  `event_type` is `None` for them. Do not read `X-Axiam-Event` instead; upgrade the server first.
+  The README's deduplication example now claims the key atomically.
+
 ### Fixed: a manifest `apply` treats a `404` on an unassign as removed
 
 - A 1.75 server answers `404` when a role is unassigned on a scope the subject does not hold it on.

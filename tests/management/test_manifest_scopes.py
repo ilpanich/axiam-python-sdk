@@ -100,6 +100,8 @@ class Tenant:
         self.writes: list[tuple[str, str | None]] = []
         self.bodies: list[dict[str, Any]] = []
         self.refuse: dict[str, int] = {}
+        self.unassign_page: str | None = None
+        """The raw body of a refused unassign, in place of AXIAM's JSON."""
         _empty_tenant(
             router,
             resources=[
@@ -147,7 +149,10 @@ class Tenant:
         resource = request.url.params.get("resource_id")
         self.writes.append(("unassign", resource))
         if "unassign" in self.refuse:
-            return httpx.Response(self.refuse["unassign"], json={"error": "no"})
+            status = self.refuse["unassign"]
+            if self.unassign_page is not None:
+                return httpx.Response(status, text=self.unassign_page)
+            return httpx.Response(status, json={"error": "not_found" if status == 404 else "no"})
         self.rows = [r for r in self.rows if r["resource_id"] != resource]
         return httpx.Response(204)
 
@@ -367,3 +372,66 @@ async def test_the_async_reconciler_treats_404_the_same_way(kind: Kind) -> None:
         report = await client.manifest.apply(manifest(kind, at("b", inherit=False)))
         assert report.is_complete()
         assert tenant.writes == [("unassign", B), ("assign", B), ("unassign", A)]
+
+
+# Review F1: only AXIAM's own 404 (a JSON body whose "error" is "not_found") says the
+# assignment is gone. A proxy's or an ingress's 404 removed nothing.
+FOREIGN_404 = [
+    "<html>default backend - 404</html>",
+    "",
+    '{"error":"no_route"}',
+    '["not_found"]',
+    '{"error":404}',
+]
+
+
+@every_kind
+@pytest.mark.parametrize("page", FOREIGN_404, ids=["html", "empty", "other", "array", "number"])
+def test_a_foreign_404_does_not_count_as_removed(kind: Kind, page: str) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(B), kind.row(A))
+        tenant.refuse["unassign"], tenant.unassign_page = 404, page
+        report = client.manifest.apply(manifest(kind, at("b")))
+        assert not report.is_complete()
+        assert report.failure() is not None
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse["unassign"], tenant.unassign_page = 404, page
+        report = client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        assert not report.is_complete()
+        assert tenant.writes == [("unassign", A)]
+
+
+@every_kind
+async def test_the_async_reconciler_does_not_take_a_foreign_404(kind: Kind) -> None:
+    async with with_async_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse["unassign"], tenant.unassign_page = 404, FOREIGN_404[0]
+        report = await client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        assert not report.is_complete()
+        assert tenant.writes == [("unassign", A)]
+
+
+# Review F7: after a 404 the run removed nothing, so a failed assign leaves the subject
+# with neither binding, and the failure says so.
+NEITHER = "the previous assignment was already gone; the subject holds no such binding"
+
+
+@every_kind
+def test_a_failed_assign_after_a_404_says_neither_binding_is_held(kind: Kind) -> None:
+    with with_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse.update(unassign=404, assign=409)
+        report = client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        failure = report.failure()
+        assert failure is not None and NEITHER in failure.message
+
+
+@every_kind
+async def test_the_async_failure_after_a_404_says_it_too(kind: Kind) -> None:
+    async with with_async_client() as (router, client):
+        tenant = Tenant(router, kind, kind.row(A))
+        tenant.refuse.update(unassign=404, assign=409)
+        report = await client.manifest.apply(manifest(kind, at("a", inherit=False)))
+        failure = report.failure()
+        assert failure is not None and NEITHER in failure.message

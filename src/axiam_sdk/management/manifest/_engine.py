@@ -56,14 +56,17 @@ PLAN_PAGE = PageRequest(limit=200)
 
 
 def _unassigned(unassign: Callable[..., None], *args: Any) -> bool:
-    """Unassign for ``apply`` (contract 1.75, S2-R6). A ``404`` says the subject no
-    longer holds what the plan wanted gone, so it counts as done and gives ``False``;
-    every other error propagates. The ``404`` body carries only ``not_found`` and a
-    message, so an unknown role or subject is not told apart from an assignment already
-    removed: in either case nothing is left to remove."""
+    """Unassign for ``apply`` (contract 1.75, S2-R6). AXIAM's own ``404`` says the
+    subject no longer holds what the plan wanted gone, so it counts as done and gives
+    ``False``; every other error propagates, a ``404`` without AXIAM's ``not_found``
+    body (a proxy's or an ingress's) included. AXIAM's body does not tell an unknown
+    role or subject from an assignment already removed: in either case nothing is left
+    to remove."""
     try:
         unassign(*args)
-    except NotFoundError:
+    except NotFoundError as err:
+        if err.code != "not_found":
+            raise
         return False
     return True
 
@@ -72,9 +75,19 @@ async def _unassigned_async(unassign: Callable[..., Awaitable[None]], *args: Any
     """Async twin of :func:`_unassigned`."""
     try:
         await unassign(*args)
-    except NotFoundError:
+    except NotFoundError as err:
+        if err.code != "not_found":
+            raise
         return False
     return True
+
+
+def _note_nothing_held(err: Exception) -> None:
+    """The unassign found nothing and the assign then failed: the subject holds neither
+    binding, and the failure must say so."""
+    err.args = (
+        f"{err} (the previous assignment was already gone; the subject holds no such binding)",
+    )
 
 
 class _RebindFailed(NetworkError):
@@ -1484,6 +1497,7 @@ class ManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:
@@ -1517,6 +1531,7 @@ class ManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:
@@ -1559,6 +1574,7 @@ class ManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:
@@ -1897,6 +1913,7 @@ class AsyncManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:
@@ -1932,6 +1949,7 @@ class AsyncManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:
@@ -1974,6 +1992,7 @@ class AsyncManifestApi:
                 )
             except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
                 if not held:  # this run removed nothing: nothing to restore
+                    _note_nothing_held(err)
                     raise
                 assign_err = err
                 try:

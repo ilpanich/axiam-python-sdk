@@ -46,10 +46,15 @@ class NotFoundError(AuthzError):
     own — in a multi-tenant IAM the two really are one outcome.
     """
 
-    def __init__(self, operation: str, message: str) -> None:
+    def __init__(self, operation: str, message: str, code: str | None = None) -> None:
         """Build the error for ``operation`` (e.g. ``"users.get"``)."""
         super().__init__(message)
         self.operation = operation
+        #: The ``error`` member of the response body, when the body is a JSON
+        #: object that has a string there. AXIAM's own ``404`` carries
+        #: ``"not_found"``; a proxy's or an ingress's 404 page carries none and
+        #: says nothing about the resource.
+        self.code = code
 
 
 class ConflictError(AuthzError):

@@ -249,6 +249,7 @@ def _raise_for_status(call: ManagementCall, response: httpx.Response) -> None:
         raise NotFoundError(
             call.operation,
             f"{call.operation}: not found (or not visible to this tenant){detail}",
+            _error_code(_body(response)),
         )
     if status == httpx.codes.CONFLICT:
         raise ConflictError(
@@ -264,6 +265,15 @@ def _raise_for_status(call: ManagementCall, response: httpx.Response) -> None:
             parse_field_errors(_body(response)),
         )
     raise error_from_http_status(status, f"{call.operation}{detail}", response=response)
+
+
+def _error_code(body: Any) -> str | None:
+    """The ``error`` member of an error body, or ``None``."""
+    if isinstance(body, dict):
+        code = body.get("error")
+        if isinstance(code, str) and code:
+            return code
+    return None
 
 
 def _reason_code(body: Any) -> str | None:

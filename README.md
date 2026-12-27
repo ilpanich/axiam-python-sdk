@@ -2636,14 +2636,22 @@ def axiam_webhook():
     except WebhookVerifyError:
         return "invalid signature", 400
 
-    key = None
-    if event.signature_version == "v2":
-        key = ("orders-webhook", event.delivery_id)
-        if seen.contains(key):
-            return "", 200
-    handle(event)
-    if key:
-        seen.add(key, ttl_seconds=24 * 3600)  # only after the work succeeded
+    if event.signature_version != "v2":
+        handle(event)  # no safe deduplication key
+        return "", 200
+
+    key = ("orders-webhook", event.delivery_id)
+    # Claim the key atomically: set-if-absent with a short lease
+    # (Redis: SET key 1 NX EX 60). A separate "seen?" check lets two
+    # copies that arrive together both do the work.
+    if not seen.set_if_absent(key, ttl_seconds=60):
+        return "", 200  # done, or another copy is doing it
+    try:
+        handle(event)
+    except Exception:
+        seen.delete(key)  # release, so that the retry can do the work
+        raise
+    seen.set(key, ttl_seconds=24 * 3600)  # done: keep it for 24 hours
     return "", 200
 ```
 
@@ -2653,8 +2661,14 @@ FastAPI is the same shape with `await request.body()` in place of
 
 **Deduplication.** The SDK ships no store. The key is the webhook plus `delivery_id`, only from a
 result verified with `v2`; keep it at least as long as the webhook retries and never less than
-24 hours; mark it done after the work succeeded. Never key on the signature, `t` or the body. With
-a `v1` result there is no safe key. Give each webhook its own secret.
+24 hours. Claim the key atomically with a short lease (set-if-absent), do the work, extend the
+claim to 24 hours after success and release it on failure; the lease must outlast the work. Never
+key on the signature, `t` or the body. With a `v1` result there is no safe key. Give each webhook
+its own secret.
+
+**Event type after `v1`.** AXIAM's user-event bodies have no `event` member, so `event_type` is
+`None` for them after a `v1` result. Do not read the `X-Axiam-Event` header instead: `v1` does not
+sign it. Upgrade the server first.
 
 The result also carries `event_type` (signed after `v2`; after `v1` the body's `event` member) and
 `signature_version`. `verify_webhook` accepts a `tolerance` override (seconds, default 300) and a
