@@ -96,6 +96,10 @@ class OAuthProtocolError(AuthError):
         self.reason = None
         self.error = error
         self.error_description = error_description
+        #: The members every :class:`AuthError` has; an OAuth 2.0 error body
+        #: carries neither, so both are ``None``.
+        self.reason_code: str | None = None
+        self.server_message: str | None = None
         #: The ``Retry-After`` of a ``429`` answer in milliseconds, when it
         #: carried one (set by :func:`error_from_oauth2_response`); ``None``
         #: otherwise. The device polling loop waits it out (§14.2 rule 9).

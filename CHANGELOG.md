@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `OAuthProtocolError` has `reason_code` and `server_message` (both `None`), so code that reads them
+  in `except AuthError:` no longer raises `AttributeError`.
+
 ### Added: `MyProviderLinks.managed` (CONTRACT §38 rule 19, contract 1.75)
 
 - `True` when a provider manages the account's links; `False` when the server does not send it.
