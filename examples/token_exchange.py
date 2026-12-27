@@ -57,6 +57,9 @@ def main() -> None:
             scopes=["orders:read"],
             audience="orders-service",
             tenant_id=tenant_id,
+            # The end user's address as this backend saw it, recorded as
+            # unverified; None when you do not have it (§15.2 rule 11).
+            client_ip=os.environ.get("AXIAM_END_USER_IP") or None,
         )
     except OAuthProtocolError as exc:
         # Each names something an operator must fix rather than something to

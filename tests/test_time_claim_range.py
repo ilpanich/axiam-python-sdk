@@ -1,4 +1,4 @@
-"""One range check for signed time claims (contract 1.75 draft, finding of the SDK review).
+"""One range check for signed time claims (contract 1.75, finding of the SDK review).
 
 ``exp``, ``nbf`` and ``iat`` are finite JSON numbers in 0..253402300799 (year 9999) on the access,
 ID, logout, SET and DPoP paths, refused with the path's own failure type before any other time

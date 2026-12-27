@@ -1066,6 +1066,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         resource: str | None = None,
         tenant_id: str | None = None,
         configuration: OidcConfiguration | None = None,
+        client_ip: str | None = None,
     ) -> ExchangedToken:
         """``POST /oauth2/token`` with the RFC 8693 grant (§15.1) — exchange a
         token for a **narrower** one.
@@ -1074,7 +1075,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         docstring for what this method deliberately refuses to do (no
         defaulted ``actor_token``, no auto-narrowing, no adoption) and for
         ``subject_token_type``, which reaches the external exchange of §15.7
-        and is never inferred from the token.
+        and is never inferred from the token. ``client_ip`` is the end user's
+        address as your backend saw it (§15.2 rule 11): a statement, not
+        evidence, sent as given and never logged.
         """
         config = configuration or await self.oidc_discover()
         form = self._token_exchange_form(
@@ -1084,6 +1087,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             scopes=scopes,
             audience=audience,
             resource=resource,
+            client_ip=client_ip,
         )
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.async_client.build_request("POST", url, data=form)

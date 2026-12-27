@@ -2443,6 +2443,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         resource: str | None = None,
         tenant_id: str | None = None,
         configuration: OidcConfiguration | None = None,
+        client_ip: str | None = None,
     ) -> ExchangedToken:
         """``POST /oauth2/token`` with the RFC 8693 grant (CONTRACT.md §15.1)
         — exchange a token for a **narrower** one.
@@ -2486,6 +2487,12 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
                 of token you hold is something only you know, AXIAM refuses
                 refresh and ID token types by name, and the SDK will not retry
                 a refusal as a different type.
+            client_ip: The end user's address as your backend saw it, one IPv4
+                or IPv6 address with no port and no list (§15.2 rule 11), sent
+                as ``axiam_client_ip``. It is your statement, not evidence: the
+                server records it as ``client_ip_unverified`` and decides
+                nothing from it. The SDK sends it as given, never fills it from
+                a request header and does not log it.
 
         Raises:
             AuthError: when no ``client_secret`` was configured — client-side,
@@ -2499,6 +2506,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             scopes=scopes,
             audience=audience,
             resource=resource,
+            client_ip=client_ip,
         )
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.sync_client.build_request("POST", url, data=form)

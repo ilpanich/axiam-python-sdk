@@ -4997,6 +4997,27 @@ async def test_oauth2_clients_list_registration_tokens_async() -> None:
         await client.oauth2_clients.list_registration_tokens()
 
 
+def test_oauth2_clients_revoke_registration_token() -> None:
+    """``oauth2_clients.revoke_registration_token`` -- DELETE
+    /api/v1/oauth2-clients/registration-tokens/{token_id}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/oauth2-clients/registration-tokens/{EXAMPLE_ID}", 204, None
+        )
+        client.oauth2_clients.revoke_registration_token(EXAMPLE_ID)
+
+
+@pytest.mark.asyncio
+async def test_oauth2_clients_revoke_registration_token_async() -> None:
+    """``oauth2_clients.revoke_registration_token`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/oauth2-clients/registration-tokens/{EXAMPLE_ID}", 204, None
+        )
+        await client.oauth2_clients.revoke_registration_token(EXAMPLE_ID)
+
+
 def test_federation_list_configs() -> None:
     """``federation.list_configs`` -- GET /api/v1/federation-configs."""
     with with_client() as (router, client):
@@ -5019,6 +5040,7 @@ def test_federation_list_configs() -> None:
                         "enabled": True,
                         "has_bundled_mark": True,
                         "id": "11111111-1111-4111-8111-111111111111",
+                        "manages_accounts": True,
                         "mints_client_secret": True,
                         "native_login": {
                             "client_ids": [],
@@ -5033,9 +5055,11 @@ def test_federation_list_configs() -> None:
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "token_exchange": {
                             "accepted_audiences": [],
+                            "allowed_client_ids": [],
                             "enabled": True,
                             "max_token_age_secs": 1,
                             "scope_map": {},
+                            "single_use": True,
                             "subject_mapping": "example",
                         },
                         "updated_at": "2026-08-26T00:00:00Z",
@@ -5073,6 +5097,7 @@ async def test_federation_list_configs_async() -> None:
                         "enabled": True,
                         "has_bundled_mark": True,
                         "id": "11111111-1111-4111-8111-111111111111",
+                        "manages_accounts": True,
                         "mints_client_secret": True,
                         "native_login": {
                             "client_ids": [],
@@ -5087,9 +5112,11 @@ async def test_federation_list_configs_async() -> None:
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "token_exchange": {
                             "accepted_audiences": [],
+                            "allowed_client_ids": [],
                             "enabled": True,
                             "max_token_age_secs": 1,
                             "scope_map": {},
+                            "single_use": True,
                             "subject_mapping": "example",
                         },
                         "updated_at": "2026-08-26T00:00:00Z",
@@ -5124,6 +5151,7 @@ def test_federation_create_config() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5134,9 +5162,11 @@ def test_federation_create_config() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -5173,6 +5203,7 @@ async def test_federation_create_config_async() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5183,9 +5214,11 @@ async def test_federation_create_config_async() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -5221,6 +5254,7 @@ def test_federation_get_config() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5231,9 +5265,11 @@ def test_federation_get_config() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -5263,6 +5299,7 @@ async def test_federation_get_config_async() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5273,9 +5310,11 @@ async def test_federation_get_config_async() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -5304,6 +5343,7 @@ def test_federation_update_config() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5314,9 +5354,11 @@ def test_federation_update_config() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -5346,6 +5388,7 @@ async def test_federation_update_config_async() -> None:
                 "enabled": True,
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
+                "manages_accounts": True,
                 "mints_client_secret": True,
                 "native_login": {"client_ids": [], "enabled": True, "max_token_age_secs": 1},
                 "pkce_required": True,
@@ -5356,9 +5399,11 @@ async def test_federation_update_config_async() -> None:
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
+                    "allowed_client_ids": [],
                     "enabled": True,
                     "max_token_age_secs": 1,
                     "scope_map": {},
+                    "single_use": True,
                     "subject_mapping": "example",
                 },
                 "updated_at": "2026-08-26T00:00:00Z",
@@ -9665,6 +9710,7 @@ EXERCISED = [
     "oauth2_clients.get",
     "oauth2_clients.list",
     "oauth2_clients.list_registration_tokens",
+    "oauth2_clients.revoke_registration_token",
     "oauth2_clients.update",
     "organizations.get",
     "organizations.list",
@@ -9807,4 +9853,4 @@ def test_generated_surface_covers_the_registry() -> None:
     that dropped one operation and gained another.
     """
     assert EXERCISED == expected_surface()
-    assert len(EXERCISED) == 206
+    assert len(EXERCISED) == 207

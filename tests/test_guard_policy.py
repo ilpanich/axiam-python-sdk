@@ -1,4 +1,4 @@
-"""CONTRACT.md §10.1 "Rule 6 at start-up" and rule 14, §11.2 rule 12 (contract 1.75 draft).
+"""CONTRACT.md §10.1 "Rule 6 at start-up" and rule 14, §11.2 rule 12 (contract 1.75).
 
 A guard states its audience (or opts out by name), and a UMA permission token (RPT) is not a
 sign-in unless the application accepts permission tokens.

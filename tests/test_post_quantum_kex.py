@@ -569,7 +569,7 @@ def test_no_process_global_tls_state_changes(hybrid_server: int, pki: _Pki) -> N
     assert _global_tls_state() == before
 
 
-# --------------------------------------------------------------------------- rule 7 (1.75 draft)
+# --------------------------------------------------------------------------- rule 7 (contract 1.75)
 
 _FURTHER_GROUPS = [0x11EB, 0x11ED]  # SecP256r1MLKEM768, SecP384r1MLKEM1024
 _PURE_ML_KEM = {0x0200, 0x0201, 0x0202}

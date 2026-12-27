@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: the rest of contract 1.75
+
+- `token_exchange(..., client_ip=None)` on both clients: the end user's address as your backend saw
+  it, sent as `axiam_client_ip` (§15.2 rule 11). It is a statement, not evidence.
+- `client.oauth2_clients.revoke_registration_token` ends an initial access token that was not used
+  (`ConflictError` for a used one), and `RegistrationTokenResponse.revoked_at`.
+- `AccountLockReport.previous_status`. After an unlock, do not assume the account is `Active`.
+- `manages_accounts` on federation configurations and `allowed_client_ids` and `single_use` in the
+  token exchange block; a server up to 1.7.1 does not send them and they read as `False`, `[]`,
+  `False`.
+- Vendored `CONTRACT.md`, `openapi.json` and `management-registry.json` are the final 1.75
+  (207 operations).
+
 ### Fixed
 
 - `OAuthProtocolError` has `reason_code` and `server_message` (both `None`), so code that reads them

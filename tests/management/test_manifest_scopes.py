@@ -1,4 +1,4 @@
-"""CONTRACT §27.6.1 and §27.9 (contract 1.75 draft, RS-1): one role on several scopes.
+"""CONTRACT §27.6.1 and §27.9 (contract 1.75, RS-1): one role on several scopes.
 
 The key of a binding is ``(subject, role, resource)``; the scopes a manifest lists for a subject
 and role are the complete list. Every scenario runs for each of the three subject kinds.

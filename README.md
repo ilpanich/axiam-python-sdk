@@ -27,7 +27,10 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK (**1.4.0**) conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK conforms to **contract 1.75** (see the changelog for what it adds: a logout succeeds only on
+`204`, the webhook header rules, `client_ip` on a token exchange,
+`oauth2_clients.revoke_registration_token` and managed provider links). The released **1.4.0**
+conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -378,7 +381,7 @@ plan's C-3 task. Shipped:
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 206 administrative operations across 29 namespaces,
+§27 is the management API — 207 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -2172,6 +2175,11 @@ deliberate:
   ```
 - **No auto-narrowing after `invalid_scope`.** The server refuses rather than
   silently narrowing precisely so the caller finds out here.
+- **`client_ip` is your statement, not evidence** (§15.2 rule 11). It is the end user's address as
+  your backend saw it, one IPv4 or IPv6 address with no port and no list; leave it `None` to send
+  nothing. The server records it as `client_ip_unverified` and decides nothing from it. The SDK
+  sends it as given, never fills it from a request header and does not log it. A server older than
+  AXIAM 1.8.0 ignores it.
 - **No refresh token, ever** — `ExchangedToken` has no such field, so there is
   nothing to synthesise. Re-run the exchange.
 - **No adoption.** The issued token is handed onward in one call; adopting it
@@ -2378,7 +2386,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-206 administrative operations across 29 namespaces, reached as
+207 administrative operations across 29 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2410,7 +2418,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 206 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 207 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |

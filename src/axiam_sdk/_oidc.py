@@ -2090,6 +2090,7 @@ class _OidcMixin:
         scopes: Sequence[str] | None,
         audience: str | None,
         resource: str | None,
+        client_ip: str | None = None,
     ) -> dict[str, str]:
         """Build the RFC 8693 exchange form body (§15.1).
 
@@ -2120,6 +2121,8 @@ class _OidcMixin:
             form["audience"] = audience
         if resource is not None:
             form["resource"] = resource
+        if client_ip is not None:
+            form["axiam_client_ip"] = client_ip
         return form
 
     def _handle_exchange_response(self, response: httpx.Response) -> ExchangedToken:

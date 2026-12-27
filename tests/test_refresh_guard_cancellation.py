@@ -1,4 +1,4 @@
-"""CONTRACT.md §9 rule 8 (contract 1.75 draft): a cancelled caller does not take the guard with it.
+"""CONTRACT.md §9 rule 8 (contract 1.75): a cancelled caller does not take the guard with it.
 
 Every wait here is on an event or on the guard's own state; nothing sleeps for a fixed time. The
 timeouts only bound a failure.

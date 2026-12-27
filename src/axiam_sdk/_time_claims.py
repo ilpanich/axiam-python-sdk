@@ -1,4 +1,4 @@
-"""The one range check for signed time claims (CONTRACT.md contract 1.75 draft).
+"""The one range check for signed time claims (CONTRACT.md contract 1.75).
 
 ``exp``, ``nbf`` and ``iat`` are finite JSON numbers from 0 to the last second of the year 9999;
 a fraction is a number (RFC 7519 ``NumericDate``). Where whole seconds are needed the rounding

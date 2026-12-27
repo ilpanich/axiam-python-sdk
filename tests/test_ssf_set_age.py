@@ -1,4 +1,4 @@
-"""CONTRACT.md §32.7 steps 8 and 9 (contract 1.75 draft): a captured SET cannot be replayed."""
+"""CONTRACT.md §32.7 steps 8 and 9 (contract 1.75): a captured SET cannot be replayed."""
 
 from __future__ import annotations
 

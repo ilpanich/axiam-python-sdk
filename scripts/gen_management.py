@@ -746,7 +746,13 @@ DEFAULT_TRUE_FIELDS = {"inherit"}
 #: it, and CONTRACT §27.15 note 6 (contract 1.60) has such a response decode as
 #: ``false`` -- the SHA-2-only acceptance a configuration has unless an
 #: administrator turned the escape hatch on.
-DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures"}
+#: ``manages_accounts`` and the token-exchange block's ``single_use`` are the
+#: same for a server up to 1.7.1 (CONTRACT §27.17 (p), contract 1.75).
+DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures", "manages_accounts", "single_use"}
+
+#: The empty-list counterpart: ``token_exchange.allowed_client_ids`` of a server
+#: up to 1.7.1.
+DEFAULT_EMPTY_LIST_FIELDS = {"allowed_client_ids"}
 
 
 def field_lines(
@@ -763,11 +769,18 @@ def field_lines(
     alias = f'Field(alias="{name}")' if ident != name else None
     default_true = required and name in DEFAULT_TRUE_FIELDS
     default_false = required and name in DEFAULT_FALSE_FIELDS
+    default_empty = required and name in DEFAULT_EMPTY_LIST_FIELDS
 
     if default_true:
         default = f' = Field(default=True, alias="{name}")' if alias else " = True"
     elif default_false:
         default = f' = Field(default=False, alias="{name}")' if alias else " = False"
+    elif default_empty:
+        default = (
+            f' = Field(default_factory=list, alias="{name}")'
+            if alias
+            else (" = Field(default_factory=list)")
+        )
     elif required:
         default = f" = {alias}" if alias else ""
     elif annotation.endswith("| None"):
