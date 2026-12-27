@@ -630,8 +630,9 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         """The key-exchange group of the most recent REST response's TLS connection (§6.2 rule 5).
 
         The ``NamedGroup`` name, e.g. ``"X25519MLKEM768"`` or ``"x25519"``, for diagnostics; not
-        a secret. ``None`` before the first response, and always on Python before 3.15, whose
-        ``ssl`` module has no accessor for the negotiated group.
+        a secret. ``"unknown"`` when the TLS library does not name the group, so always on Python
+        before 3.15, whose ``ssl`` module has no accessor for it. ``None`` before the first
+        response.
         """
         return self._session.negotiated_key_exchange_group
 

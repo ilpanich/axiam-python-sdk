@@ -200,7 +200,7 @@ client.negotiated_key_exchange_group()  # after a REST call, Python 3.15+: "X255
 - **Negotiated group (rule 5).** `negotiated_key_exchange_group()` returns the `NamedGroup` name
   (`"X25519MLKEM768"`, `"x25519"`, `"secp256r1"`) of the latest REST response's connection on
   **Python 3.15+** (`SSLObject.group()`); on 3.11 – 3.14 the standard library cannot report it
-  and the accessor returns `None`. The gRPC transport (`grpcio` exposes no TLS details) and the
+  and the accessor returns `"unknown"`. Before the first response it returns `None`. The gRPC transport (`grpcio` exposes no TLS details) and the
   AMQP transport do not report it.
 - **No "require post-quantum" option** is offered (rule 2 permits one; nothing here needs it).
 

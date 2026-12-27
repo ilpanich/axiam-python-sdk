@@ -62,8 +62,11 @@ _GO_SKIP = (
     "no Go >= 1.26 toolchain could build the single-group TLS test server "
     "(tests/pq_tls_server/main.go): skipping only the server-backed §6.2 handshake tests"
 )
-# Python exposes the negotiated group from 3.15 (`SSLObject.group()`).
-_GROUP_REPORTED = sys.version_info >= (3, 15)
+
+
+def _as_reported(group: str) -> str:
+    """What rule 5's accessor answers for ``group``: Python names it from 3.15 only."""
+    return group if sys.version_info >= (3, 15) else "unknown"
 
 
 # --------------------------------------------------------------------------- test PKI
@@ -404,10 +407,10 @@ def test_prefer_hybrid_group_puts_it_first_on_an_sdk_context() -> None:
 
 
 class _FakeTls:
-    def __init__(self, group: str) -> None:
+    def __init__(self, group: str | None) -> None:
         self._group = group
 
-    def group(self) -> str:
+    def group(self) -> str | None:
         return self._group
 
 
@@ -428,12 +431,23 @@ def test_negotiated_group_is_recorded_from_the_response_connection() -> None:
     )
     client._session._record_negotiated_group(response)
     assert client.negotiated_key_exchange_group() == HYBRID_GROUP
-    # A connection whose stack cannot say (Python < 3.15: no `group()`) keeps the last answer.
-    client._session._record_negotiated_group(
-        httpx.Response(200, extensions={"network_stream": _FakeStream(object())})
-    )
+    # A response without a TLS connection of its own says nothing about one.
     client._session._record_negotiated_group(httpx.Response(200))
+    client._session._record_negotiated_group(
+        httpx.Response(200, extensions={"network_stream": _FakeStream(None)})
+    )
     assert client.negotiated_key_exchange_group() == HYBRID_GROUP
+
+
+@pytest.mark.parametrize("tls", [object(), _FakeTls(None), _FakeTls("")], ids=["none", "null", ""])
+def test_a_group_the_stack_cannot_name_is_unknown_and_replaces_a_name(tls: object) -> None:
+    """Rule 5: `object()` is Python before 3.15, whose TLS object has no `group()`."""
+    client = AxiamClient(base_url="https://axiam.example", tenant_slug="acme")
+    for connection, answer in ((_FakeTls("x25519"), "x25519"), (tls, "unknown")):
+        client._session._record_negotiated_group(
+            httpx.Response(200, extensions={"network_stream": _FakeStream(connection)})
+        )
+        assert client.negotiated_key_exchange_group() == answer
 
 
 def test_grpc_answer_follows_the_installed_grpcio() -> None:
@@ -455,8 +469,7 @@ def test_rest_hybrid_only_server_follows_the_query(
         if offered:
             response = client._session.sync_client.get("/")
             assert response.json() == {"group": HYBRID_GROUP}
-            if _GROUP_REPORTED:
-                assert client.negotiated_key_exchange_group() == HYBRID_GROUP
+            assert client.negotiated_key_exchange_group() == _as_reported(HYBRID_GROUP)
         else:
             with pytest.raises(httpx.ConnectError):
                 client._session.sync_client.get("/")
@@ -474,8 +487,7 @@ async def test_rest_async_hybrid_only_server_follows_the_query(
         if client.post_quantum_kex_available().rest:
             response = await client._session.async_client.get("/")
             assert response.json() == {"group": HYBRID_GROUP}
-            if _GROUP_REPORTED:
-                assert client.negotiated_key_exchange_group() == HYBRID_GROUP
+            assert client.negotiated_key_exchange_group() == _as_reported(HYBRID_GROUP)
         else:
             with pytest.raises(httpx.ConnectError):
                 await client._session.async_client.get("/")
@@ -495,8 +507,7 @@ async def test_amqp_hybrid_only_server_follows_the_query(hybrid_server: int, pki
     client = AxiamClient(base_url="https://axiam.example", tenant_slug="acme")
     if client.post_quantum_kex_available().amqp:
         group = await _amqp_handshake(pki, hybrid_server)
-        if _GROUP_REPORTED:
-            assert group == HYBRID_GROUP
+        assert group == _as_reported(HYBRID_GROUP)
     else:
         with pytest.raises((ssl.SSLError, ConnectionError)):
             await _amqp_handshake(pki, hybrid_server)
@@ -515,8 +526,7 @@ def test_rest_x25519_only_server_always_succeeds(
         assert response.json() == {"group": "X25519"}
         # The object rule 5's accessor reads is reachable from every response's connection.
         assert response.extensions["network_stream"].get_extra_info("ssl_object") is not None
-        if _GROUP_REPORTED:
-            assert client.negotiated_key_exchange_group() == "x25519"
+        assert client.negotiated_key_exchange_group() == _as_reported("x25519")
     finally:
         client.close()
 
@@ -543,8 +553,7 @@ def test_grpc_x25519_only_server_always_succeeds(x25519_server: int, pki: _Pki, 
 
 async def test_amqp_x25519_only_server_always_succeeds(x25519_server: int, pki: _Pki) -> None:
     group = await _amqp_handshake(pki, x25519_server)
-    if _GROUP_REPORTED:
-        assert group == "x25519"
+    assert group == _as_reported("x25519")
 
 
 # --------------------------------------------------------------------------- 3. global state

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a key-exchange group Python cannot name reads `"unknown"` (CONTRACT §6.2 rule 5)
+
+- **Upgrade note:** after a TLS connection, `negotiated_key_exchange_group()` on Python before 3.15
+  now returns `"unknown"` instead of `None`. `None` means that there was no response yet.
+
 ### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
 
 - A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's

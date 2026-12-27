@@ -106,21 +106,19 @@ def prefer_hybrid_group(context: ssl.SSLContext) -> ssl.SSLContext:
     return context
 
 
-def negotiated_group(ssl_object: Any) -> str | None:
-    """The key-exchange group a TLS connection negotiated, or ``None`` if the stack cannot say.
+def negotiated_group(ssl_object: Any) -> str:
+    """The key-exchange group a TLS connection negotiated, or ``"unknown"`` if the stack cannot say.
 
     ``ssl_object`` is an ``ssl.SSLObject`` or ``ssl.SSLSocket``. The name is OpenSSL's, which is
     the ``NamedGroup`` name (``"X25519MLKEM768"``, ``"x25519"``, ``"secp256r1"``). Python exposes
-    it from 3.15 (``SSLObject.group()``); earlier interpreters have no accessor and get ``None``.
+    it from 3.15 (``SSLObject.group()``); earlier interpreters have no accessor and get
+    ``"unknown"``, as §6.2 rule 5 asks.
     """
-    group = getattr(ssl_object, "group", None)
-    if group is None:
-        return None
     try:
-        name = group()
-    except Exception:  # noqa: BLE001 - a diagnostic accessor must never fail a request
-        return None
-    return name if isinstance(name, str) and name else None
+        name = ssl_object.group()
+    except Exception:  # noqa: BLE001 - no accessor; a diagnostic must never fail a request
+        return "unknown"
+    return name if isinstance(name, str) and name else "unknown"
 
 
 @functools.lru_cache(maxsize=1)

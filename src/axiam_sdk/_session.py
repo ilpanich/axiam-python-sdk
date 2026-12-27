@@ -890,19 +890,20 @@ class _Session:
         """Response hook: note the key-exchange group the response's connection negotiated.
 
         CONTRACT.md §6.2 rule 5. Reads the TLS object of the connection the response came over;
-        a stack that cannot report the group (Python before 3.15, a mocked transport) leaves the
-        last known value alone. Never fails the request.
+        a stack that cannot name the group (Python before 3.15) gives ``"unknown"``. A response
+        without a TLS connection (plain HTTP, a mocked transport) changes nothing. Never fails the
+        request.
         """
         stream = response.extensions.get("network_stream")
         get_extra_info = getattr(stream, "get_extra_info", None)
         if get_extra_info is None:
             return
         try:
-            group = negotiated_group(get_extra_info("ssl_object"))
+            ssl_object = get_extra_info("ssl_object")
         except Exception:  # noqa: BLE001 - a diagnostic must never fail a request
             return
-        if group is not None:
-            self.negotiated_key_exchange_group = group
+        if ssl_object is not None:
+            self.negotiated_key_exchange_group = negotiated_group(ssl_object)
 
     async def _arecord_negotiated_group(self, response: httpx.Response) -> None:
         """Async twin of :meth:`_record_negotiated_group` (httpx awaits async-client hooks)."""
