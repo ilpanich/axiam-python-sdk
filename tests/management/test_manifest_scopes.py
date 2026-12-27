@@ -201,7 +201,7 @@ def test_a_refused_assign_leaves_the_old_assignment(kind: Kind) -> None:
         report = client.manifest.apply(manifest(kind, at("b")))
         assert tenant.writes == [("assign", B)]
         failure = report.failure()
-        assert failure is not None and "contract 1.75" in failure.message
+        assert failure is not None and "AXIAM 1.8.0 or later" in failure.message
 
 
 @every_kind
@@ -309,7 +309,7 @@ async def test_the_async_reconciler_moves_a_role_the_same_way(kind: Kind) -> Non
         assert tenant.writes == [("assign", B)]
 
 
-# S2-R6: a 1.75 server answers 404 to an unassign that removed nothing.
+# S2-R6: AXIAM 1.8.0 or later answers 404 to an unassign that removed nothing.
 
 
 @every_kind

@@ -208,8 +208,8 @@ def verify_webhook(
     mismatch is final, whatever ``v1`` says); otherwise check ``v1``, unless
     ``require_v2`` is set. Comparisons are constant-time.
 
-    Pass the ``X-Axiam-Delivery`` and ``X-Axiam-Event`` headers. When your AXIAM
-    server is 1.75 or later, switch on ``require_v2``: without it, somebody who
+    Pass the ``X-Axiam-Delivery`` and ``X-Axiam-Event`` headers. When your server is AXIAM
+    1.8.0 or later, switch on ``require_v2``: without it, somebody who
     captured a delivery can strip the new signature and replay the body for up
     to five minutes under another delivery id.
 

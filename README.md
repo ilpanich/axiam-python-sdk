@@ -373,7 +373,7 @@ plan's C-3 task. Shipped:
 | §1.1.1 / §10.3 — gRPC `validate_token` / `introspect_token` | `AuthzGrpcClient.validate_token()`/`.introspect_token()` and the `AsyncAuthzGrpcClient` twins, on the same channel `check_access`/`get_user_info` already use |
 | §10.1 rule 9 at the default entry point | **Fixed, breaking.** `JwksVerifier.verify_access_token` now refuses any `cnf`-bearing token; the new `verify_with_proofs` is the accept-with-evidence path. See [Local token verification (§10.1)](#local-token-verification-101) |
 | §27.6.1 — `resources[].metadata` | Shipped: `ResourceSpec(metadata=...)` |
-| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`). One role on several scopes: the listed scopes are the complete list (`remove` entries); needs a 1.75 server |
+| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`). One role on several scopes: the listed scopes are the complete list (`remove` entries); needs AXIAM 1.8.0 or later |
 | §27.6.1 — `service_accounts` in the manifest | Shipped: `ServiceAccountSpec`, `ManagementManifest(service_accounts=...)`, `axiam_service_account` |
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
@@ -2569,7 +2569,7 @@ if secret is not None:
   assignments of the role share; when they differ, `plan` fails and that one assignment is made
   with `roles.assign_to_*`. A subject that does not hold the role yet gets no `tenant_scope`,
   which in an organization's scope reaches every tenant of it. **Several scopes, and moving a
-  role, need a server that implements contract 1.75**: an older one answers `409` to the new
+  role, need AXIAM 1.8.0 or later**: an older one answers `409` to the new
   assignment, and nothing is unassigned. A `404` on an unassign means the assignment is already
   gone: `apply` counts it as removed (a direct `roles.unassign_from_*` call still raises
   `NotFoundError`).
@@ -2661,7 +2661,7 @@ server signs with the new and the previous secret until the grace window ends, s
 occur twice. `verify_webhook` compares in constant time, with a two-sided freshness window
 (default 300s).
 
-Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your AXIAM server is 1.75 or later,
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your server is AXIAM 1.8.0 or later,
 switch on `require_v2`: without it, somebody who captured a delivery can strip the new signature and
 replay the body for up to five minutes under another delivery id.
 
@@ -2681,7 +2681,7 @@ def axiam_webhook():
             body=request.get_data(),  # raw bytes, NOT re-serialized JSON
             delivery_id=request.headers.get("X-Axiam-Delivery"),
             event_type=request.headers.get("X-Axiam-Event"),
-            require_v2=True,  # server 1.75 or later
+            require_v2=True,  # AXIAM 1.8.0 or later
         )
     except WebhookVerifyError:
         return "invalid signature", 400

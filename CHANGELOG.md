@@ -36,7 +36,7 @@ On both clients; released operations are unchanged.
 
 ### Fixed: a manifest `apply` treats a `404` on an unassign as removed
 
-- A 1.75 server answers `404` when a role is unassigned on a scope the subject does not hold it on.
+- AXIAM 1.8.0 or later answers `404` when a role is unassigned on a scope the subject does not hold it on.
   `manifest.apply` (sync and async) counts that as removed, for a `Remove` and for the first half of
   an `Update`, and goes on; other errors are reported as before. A direct `roles.unassign_from_*`
   call still raises `NotFoundError`.
@@ -49,7 +49,7 @@ On both clients; released operations are unchanged.
 - New keyword `require_v2` (off by default) and new `WebhookEvent.signature_version`. A header with
   only `v2` is accepted.
 - **Behaviour changes:** header values are no longer echoed unverified. After `v1` (for example
-  against a server older than 1.75) `delivery_id` is `None` and `event_type` is the body's `event`
+  against a server older than AXIAM 1.8.0) `delivery_id` is `None` and `event_type` is the body's `event`
   member. `t` must be digits only.
 - Deduplicate on webhook plus `delivery_id` from a `v2` result only, keep it at least 24 hours, mark
   it done after the work succeeded.
@@ -185,8 +185,8 @@ On both clients; released operations are unchanged.
 - **`manifest.apply` removes assignments the manifest does not list.** For each subject and role
   a manifest names, the scopes it lists are now the complete list: a direct assignment of that
   role on any other scope, one made by hand included, is unassigned. Run `plan` first and read the
-  `remove` entries. Moving a role, or giving one a second scope, needs a server that implements
-  contract 1.75; against an older one `apply` stops at the `409` and unassigns nothing, so keep
+  `remove` entries. Moving a role, or giving one a second scope, needs AXIAM
+  1.8.0 or later; against an older one `apply` stops at the `409` and unassigns nothing, so keep
   the previous SDK until the server is upgraded if you move roles with a manifest.
 
 - **Empty secrets and non-finite tolerances are refused.** An empty AMQP signing key raises `ValueError`,

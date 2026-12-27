@@ -124,8 +124,8 @@ def _failed_outcome(err: Exception, step: Step) -> StepOutcome:
         message = str(err)
         if step.payload.get("holds_role"):
             message += (
-                " (holding one role on several scopes needs an AXIAM server that implements "
-                "contract 1.75; nothing was unassigned)"
+                " (holding one role on several scopes needs AXIAM 1.8.0 or later; "
+                "nothing was unassigned)"
             )
         return StepOutcome("failed", message, reason_code=err.reason_code)
     if step.kind.startswith("remove-role"):
@@ -369,7 +369,7 @@ def _plan_role_bindings(
     carried = _common_tenant_scope(assignments, summary) if creates else None
     for text, step in creates:
         step.payload["tenant_scope"] = carried
-        # A 409 on such a create is what a server older than contract 1.75 answers.
+        # A 409 on such a create is what a server older than AXIAM 1.8.0 answers.
         step.payload["holds_role"] = bool(assignments)
         note = "" if carried is None else f" (tenant_scope {', '.join(sorted(carried))})"
         push("create", target, subject_key, text + note, step)
