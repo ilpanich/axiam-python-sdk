@@ -150,6 +150,11 @@ class MyProviderLinks(BaseModel):
     """With ``step_up="unavailable"``: how the account can get a password --
     ``reset_mail``, ``verify_email_first``, ``administrator`` or a route added
     later."""
+    managed: bool = False
+    """``True`` when a provider manages the accounts it signs in: the account changes none
+    of its links itself, and those calls are refused with ``reason_code``
+    ``managed_by_provider``. Only an administrator can change them (an invitation still
+    works, so nothing is refused locally). ``False`` from a server that does not send it."""
 
     model_config = {"frozen": True}
 

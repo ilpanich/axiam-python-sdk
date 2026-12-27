@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: `MyProviderLinks.managed` (CONTRACT §38 rule 19, contract 1.75)
+
+- `True` when a provider manages the account's links; `False` when the server does not send it.
+
 ### Changed: the webhook signature header is read as the contract says (CONTRACT §13.3, contract 1.75)
 
 - An element without `=` is a key with an empty value, so a bare `t` or `v2` counts; only spaces and

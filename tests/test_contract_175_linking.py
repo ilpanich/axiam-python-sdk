@@ -348,6 +348,58 @@ async def test_a_refusal_is_raised_once_and_names_its_reason(
         assert secret not in text
 
 
+@pytest.mark.parametrize("mode", MODES)
+async def test_an_account_whose_links_a_provider_manages(
+    mode: str, respx_mock: respx.MockRouter
+) -> None:
+    """§38.5 test 11."""
+    c = await signed(mode, respx_mock)
+    listing = answer(respx_mock, "GET", LINKS, 200, {"links": [], "providers": []})
+    assert (await run(c.list_my_provider_links())).managed is False
+    listing.mock(
+        return_value=httpx.Response(200, json={"links": [], "providers": [], "managed": True})
+    )
+    assert (await run(c.list_my_provider_links())).managed is True
+
+    body = {"error": "step_up_unavailable", "message": "m", "reason_code": "managed_by_provider"}
+    for name in (
+        "start_provider_link_with_proof",
+        "unlink_provider_with_proof",
+        "accept_provider_link_offer",
+    ):
+        method, url, call = operations()[name]
+        route = answer(respx_mock, method, url, 403, body)
+        before = route.call_count
+        with pytest.raises(AuthzError) as raised:
+            await run(call(c))
+        assert (raised.value.error, raised.value.reason_code, raised.value.server_message) == (
+            "step_up_unavailable",
+            "managed_by_provider",
+            "m",
+        )
+        assert route.call_count - before == 1, name
+
+    # Nothing is refused locally: an administrator's invitation still works.
+    method, url, _ = operations()["start_provider_link_with_proof"]
+    start = answer(
+        respx_mock,
+        method,
+        url,
+        200,
+        {"authorize_url": "https://idp.example.test/a", "state": "st", "expires_in_secs": 60},
+    )
+    before = start.call_count
+    await run(
+        c.start_provider_link(
+            federation_config_id="11111111-1111-4111-8111-111111111111",
+            redirect_uri="https://app.example.test/cb",
+            current_password=PASSWORD,
+            invitation_token="invitation",
+        )
+    )
+    assert start.call_count - before == 1
+
+
 def sign_ins() -> dict[str, tuple[str, Callable[[Any], Any]]]:
     return {
         "sso_complete": (
