@@ -296,10 +296,9 @@ def _stub_opaque(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------
 
 
-def test_an_empty_tenant_scope_is_dropped_from_the_body() -> None:
-    """Rule 1. ``[]`` is refused with 400, and ``[]`` is what collecting into a
-    list produces for "no tenants named", so both spellings of absent must
-    travel the same way: by not appearing."""
+def test_the_serialiser_never_writes_an_empty_tenant_scope() -> None:
+    """Rule 1, the serialiser's own floor. The operations refuse ``[]`` before this is
+    reached (the test below)."""
     unset = AssignRoleToUserRequest(user_id=str(uuid.uuid4()))
     empty = AssignRoleToUserRequest(user_id=str(uuid.uuid4()), tenant_scope=[])
 
