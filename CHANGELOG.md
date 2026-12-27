@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
+
+- A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's
+  access or refresh cookie, CSRF cookie or header, or an adopted bearer. The federation binding
+  cookie is still sent.
+- An MFA challenge or pending MFA setup answered after a logout, a close or a later sign-in now
+  raises `AuthError`.
+
+### Fixed: `login_opaque` surfaces the pending MFA setup (§23.2)
+
+- **Upgrade note:** a `403 mfa_setup_required` from the OPAQUE login is now the same
+  `mfa_setup_required` result `login` returns, not an `AuthzError`. Check that field before
+  treating a result as signed in, as for `login`.
+
+### Fixed: an empty tenant scope is refused, not dropped (CONTRACT §5.2.3)
+
+- **Upgrade note:** `roles.assign_to_user`, `assign_to_group` and `assign_to_service_account` with
+  `tenant_scope=[]` now raise `ValidationError` and send nothing. Before, the field was left out,
+  which assigns the role for every tenant it reaches. Pass `None` for that.
+
 ### Added: the rest of contract 1.75
 
 - `token_exchange(..., client_ip=None)` on both clients: the end user's address as your backend saw
@@ -171,8 +191,7 @@ On both clients; released operations are unchanged.
   `AuthError` and signs nobody in.
 - **`logout()` clears first and then sends**, so it cannot end a session signed in meanwhile.
 - **`logout()` ends the session at the server once the access cookie has expired** (or is
-  answered `401`): one private refresh, then one logout. A refresh refused with `401` is success;
-  other failures are raised. It waits for a refresh already in flight and uses its result.
+  answered `401`): one private refresh, then one logout. It waits for a refresh already in flight and uses its result.
 - **Login, refresh and logout have a total deadline** (connect plus read timeout) that covers the
   response body, so a server that trickles bytes no longer holds them open.
 - **`list_all` and manifest `plan`/`apply` stop** with `AuthError` before their next request when

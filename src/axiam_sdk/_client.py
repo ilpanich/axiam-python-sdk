@@ -688,6 +688,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             return result
         if response.status_code == httpx.codes.ACCEPTED:
             wire = response.json()
+            self._require_wanted()
             return LoginResult(
                 mfa_required=True,
                 mfa_token=wire.get("challenge_token"),
@@ -705,6 +706,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         if response.status_code == httpx.codes.FORBIDDEN:
             setup = self._mfa_setup_required(response)
             if setup is not None:
+                self._require_wanted()
                 return setup
         # D-15: log the failure with status code only — never the request
         # body, response body, or any token/credential value.
@@ -771,6 +773,14 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         raise error_from_http_status(
             response.status_code, "webauthn_setup_register_finish failed", response=response
         )
+
+    def _require_wanted(self) -> None:
+        """Refuse the challenge or pending setup of a sign-in that was overtaken: nothing may be
+        continued from it (§9 rule 10)."""
+        ticket = _send_mark.signing_in.get()
+        if ticket is not None:
+            with self._session.lock:
+                self._session.require_live(ticket)
 
     def _absorb_session_cookies(self) -> None:
         """Adopt the sign-in's answer as the session, in one step (§9 rule 10):
@@ -1172,6 +1182,8 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         -- never routes through here: those calls ride the session-free
         transport and set their own header.
         """
+        if self._session.signing_in_now():
+            return
         token = self._session.bearer_token
         if token is None and "authorization" not in request.headers:
             return
@@ -1608,7 +1620,11 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             json={"opaque_session": started.opaque_session, "ke3": ke3},
         )
         response = self._rest_send_sync(request)
-        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED):
+        # §23.2: the same 200/202/403 union as `login`, the pending MFA setup included.
+        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED) and not (
+            response.status_code == httpx.codes.FORBIDDEN
+            and self._mfa_setup_required(response) is not None
+        ):
             raise error_from_http_status(response.status_code, "OPAQUE login/finish failed")
         return self._handle_login_response(response)
 

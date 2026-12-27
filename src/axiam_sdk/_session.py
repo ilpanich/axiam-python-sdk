@@ -171,6 +171,21 @@ _DEFAULT_READ_TIMEOUT = 30.0
 _SESSION_COOKIES = frozenset({"axiam_access", "axiam_refresh", "axiam_csrf"})
 
 
+def _withhold_session(request: httpx.Request) -> None:
+    """§9 rule 10: a sign-in carries nothing of the session before it -- no session cookie, CSRF
+    header or bearer. The federation binding cookie is not part of a session and stays."""
+    request.headers.pop("X-CSRF-Token", None)
+    request.headers.pop("Authorization", None)
+    sent = request.headers.pop("Cookie", "")
+    kept = [
+        pair
+        for pair in (part.strip() for part in sent.split(";"))
+        if pair and pair.partition("=")[0] not in _SESSION_COOKIES
+    ]
+    if kept:
+        request.headers["Cookie"] = "; ".join(kept)
+
+
 class _SessionJar(http.cookiejar.CookieJar):
     """The session's jar. ``httpx`` stores a response's cookies as soon as it arrives, whoever
     sent the request; this jar ignores that, and takes cookies only through :meth:`commit`, once
@@ -506,6 +521,11 @@ class _Session:
         """Note a session change. Called with the lock held."""
         self.credential_epoch += 1
         self.changed_at = _send_mark.tick()
+
+    def signing_in_now(self) -> bool:
+        """Whether the caller is inside a sign-in of this session."""
+        ticket = _send_mark.signing_in.get()
+        return ticket is not None and ticket.session is self
 
     @contextmanager
     def signing_in(self) -> Iterator[None]:
@@ -924,6 +944,9 @@ class _Session:
         if req_host and req_host != self._base_host:
             return
         request.headers["X-Tenant-ID"] = self.tenant_slug
+        if self.signing_in_now():
+            _withhold_session(request)
+            return
         if request.headers.get("Cookie") == "":
             # An explicit empty ``Cookie`` withholds the session (§6.1 rule 6, §20.2
             # rule 1): its CSRF half goes with it -- a request authenticating by an

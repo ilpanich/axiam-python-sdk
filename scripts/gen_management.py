@@ -304,6 +304,10 @@ EXACTLY_ONE_OF = {"ParseSamlSpMetadata"}
 #: function in ``axiam_sdk.management._checks`` taking the request body.
 PRECHECKS: dict[str, str] = {
     "saml.parse_sp_metadata": "parse_sp_metadata_exactly_one",
+    # §5.2.3 rule 1: an empty tenant scope is neither sent nor silently dropped.
+    "roles.assign_to_user": "tenant_scope_not_empty",
+    "roles.assign_to_group": "tenant_scope_not_empty",
+    "roles.assign_to_service_account": "tenant_scope_not_empty",
 }
 
 #: The body the generated surface test sends to an operation with a PRECHECK --

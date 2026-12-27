@@ -1115,6 +1115,115 @@ def test_row08_every_sign_in_kind_is_refused_after_a_logout(
 # (§6.1 rule 6).
 
 
+# -- §9 rule 10: a sign-in carries nothing of the session before it ----------------------------
+
+
+def bound_to_provider(c: Any) -> None:
+    """Add what a session with a federation start in progress also holds."""
+    held = httpx.Cookies(c._session._cookies.jar)
+    held.set("axiam_csrf", "previous", domain="example.test", path="/")
+    held.set("axiam_fed_bind", "binding", domain="example.test", path="/")
+
+
+def assert_bare(router: respx.MockRouter, before: int, kind: str) -> None:
+    sent = [call.request for call in list(router.calls)[before:]]
+    assert sent
+    for request in sent:
+        path = request.url.path
+        assert "axiam_access" not in cookie_of(request), path
+        assert "axiam_refresh" not in cookie_of(request), path
+        assert "axiam_csrf" not in cookie_of(request), path
+        assert "x-csrf-token" not in request.headers, path
+        assert "authorization" not in request.headers, path
+        # §24.1: the setup-token call carries no cookie at all.
+        if kind != "webauthn_setup_register_finish":
+            assert cookie_of(request) == "axiam_fed_bind=binding", path
+
+
+@pytest.mark.parametrize("kind", SIGN_INS)
+def test_a_sign_in_sends_nothing_of_the_previous_session(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str
+) -> None:
+    Server(respx_mock)
+    sign_in_routes(respx_mock, "b")
+    c = client()
+    c.login("a@x", "pw")
+    bound_to_provider(c)
+    before = len(respx_mock.calls)
+    sign_in_call(c, kind)
+    assert_bare(respx_mock, before, kind)
+
+
+@pytest.mark.parametrize("kind", SIGN_INS)
+async def test_async_a_sign_in_sends_nothing_of_the_previous_session(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str
+) -> None:
+    Server(respx_mock)
+    sign_in_routes(respx_mock, "b")
+    c = aclient()
+    await c.login("a@x", "pw")
+    bound_to_provider(c)
+    before = len(respx_mock.calls)
+    await sign_in_call(c, kind)
+    assert_bare(respx_mock, before, kind)
+
+
+def test_a_sign_in_does_not_carry_an_adopted_bearer(respx_mock: respx.MockRouter) -> None:
+    Server(respx_mock)
+    c = client()
+    c._session.adopt_bearer_credential(SecretStr("device-token"))
+    bound_to_provider(c)
+    before = len(respx_mock.calls)
+    c.login("a@x", "pw")
+    assert_bare(respx_mock, before, "login")
+
+
+CHALLENGES = {
+    "mfa": httpx.Response(202, json={"mfa_required": True, "challenge_token": "c"}),
+    "setup": httpx.Response(403, json={"mfa_setup_required": True, "setup_token": "s"}),
+}
+
+
+@pytest.mark.parametrize("challenge", CHALLENGES)
+@pytest.mark.parametrize("how", ["logout", "login"])
+def test_a_late_challenge_is_refused(
+    respx_mock: respx.MockRouter, how: str, challenge: str
+) -> None:
+    server = Server(respx_mock)
+    c = client()
+    c.login("a@x", "pw")
+    held = Gate(lambda request: CHALLENGES[challenge])
+    server.login.mock(side_effect=held)
+    caller = Call(lambda: c.login("x@x", "pw"))
+    assert held.started.wait(TIMEOUT)
+    server.login.mock(side_effect=server.answer_login)
+    if how == "logout":
+        c.logout()
+    else:
+        c.login("b@x", "pw")
+    held.release.set()
+    assert isinstance(caller.join(), AuthError)
+
+
+def test_login_opaque_surfaces_the_mfa_setup_branch(
+    respx_mock: respx.MockRouter, opaque_library: None
+) -> None:
+    sign_in_routes(respx_mock, "a")
+    respx_mock.post(f"{API}/auth/opaque/login/finish").mock(return_value=CHALLENGES["setup"])
+    result = client().login_opaque("a@x", "pw")
+    assert result.mfa_setup_required
+    assert result.setup_token is not None
+    assert result.setup_token.get_secret_value() == "s"
+
+
+async def test_async_login_opaque_surfaces_the_mfa_setup_branch(
+    respx_mock: respx.MockRouter, opaque_library: None
+) -> None:
+    sign_in_routes(respx_mock, "a")
+    respx_mock.post(f"{API}/auth/opaque/login/finish").mock(return_value=CHALLENGES["setup"])
+    assert (await aclient().login_opaque("a@x", "pw")).mfa_setup_required
+
+
 # -- row 14 -----------------------------------------------------------------------------------
 
 

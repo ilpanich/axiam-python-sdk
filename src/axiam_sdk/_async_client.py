@@ -289,7 +289,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             json={"opaque_session": started.opaque_session, "ke3": ke3},
         )
         response = await self._rest_send_async(request)
-        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED):
+        # §23.2: the same 200/202/403 union as `login`, the pending MFA setup included.
+        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED) and not (
+            response.status_code == httpx.codes.FORBIDDEN
+            and self._mfa_setup_required(response) is not None
+        ):
             raise error_from_http_status(response.status_code, "OPAQUE login/finish failed")
         return self._handle_login_response(response)
 
