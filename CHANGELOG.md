@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
 ### Fixed: a key-exchange group Python cannot name reads `"unknown"` (CONTRACT §6.2 rule 5)
 
 - **Upgrade note:** after a TLS connection, `negotiated_key_exchange_group()` on Python before 3.15
@@ -45,12 +47,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vendored `CONTRACT.md`, `openapi.json` and `management-registry.json` are the final 1.75
   (207 operations).
 
+### Changed
+
+- re-vendor CONTRACT.md (1.75, §5.2.3 rule 1 clarified)
+
+- Name the serialiser test for what it checks
+
+- Name the server version as AXIAM 1.8.0 or later
+
+- Say how a CIBA or device grant is ended
+
+- Say what a change of inherit risks between its two calls
+
+- The session test matrix, rows 1 to 18
+
+- Hold the failing oidc_refresh until every caller has joined
+
+- Pin that refresh works once the access cookie has expired
+
+- Pin that an unusable sid or sub refuses a logout token
+
+- Hold refresh calls open until every caller has joined
+
+- Give the guards the tenant UUID and a signed-in decision client
+
+- Pin that a failed acknowledgement keeps the AMQP nonce
+
+- Fix the two UMA examples so that they run
+
 ### Fixed
 
 - `OAuthProtocolError` has `reason_code` and `server_message` (both `None`), so code that reads them
   in `except AuthError:` no longer raises `AttributeError`.
-
-### Fixed
 
 - `logout` raises `NetworkError` for a connection, TLS or timeout failure, on both clients. It
   used to let the `httpx` exception or `TimeoutError` out. **Upgrade note:** code that caught
@@ -62,6 +90,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolved. **Upgrade note:** with none of these the login route now answers `500`, naming the
   setting, where it used to redirect the user to sign in and fail at the callback; pass
   `tenant_id`.
+
+- A manifest with two specs of one natural name made each `apply` remove what the other listed.
+- An infinite tolerance switched the webhook, DPoP, AMQP and reactor freshness checks off.
+- A huge or infinite `exp`, `nbf` or `iat` raised `OverflowError` (a 500 instead of a 401) on the
+  token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
+  now be written `5.0`, `1e10` or with a fraction.
+- An ID token with an empty `sub` was accepted, and one without `sub` raised an untyped error.
+- A cancelled async caller of `refresh()` could leave the refresh guard locked, so that every later
+  refresh hung until logout, and many waiters could starve the event loop's executor. A failed
+  refresh now reaches every waiting caller instead of each sending its own.
+- A guard with no expected audience admitted any access token of the tenant, whatever it was
+  issued for.
+- A UMA permission token (RPT) was accepted as a sign-in.
+- A token with an empty `sub` was accepted by the verifier.
+- A captured Security Event Token was accepted again once its replay window had passed (H-116).
+- A JWKS key now decides the algorithm (access token, ID token, logout token, SET): only an
+  `OKP`/`Ed25519` key with `alg` `EdDSA` or no `alg` member is used. A key with an empty or `null`
+  `alg` was accepted as if it had none.
+
+- `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
+  does. A larger value switched the maximum-age check off. When the option is unset, the skew on
+  this path is now 60 seconds (it was 0).
+- OPAQUE: a password containing a NUL character is now refused with `NetworkError` before the
+  native library is called. It was silently truncated at the NUL.
+- AMQP consumer: when a handler error requeues a delivery, its nonce is released, so the
+  redelivery reaches the handler. It was discarded as a replay and the event was lost. A handler
+  that keeps failing is now retried until the message leaves the freshness window; raise
+  `ErrDrop` to drop it at once. A `NonceStore` subclass that keeps nonces elsewhere overrides
+  the new `NonceStore.forget(nonce)`.
+- An empty AMQP signing key was accepted by `consume` and the public sign and verify functions,
+  and an empty webhook secret by `verify_webhook`.
+- A NaN `tolerance`, `skew_seconds`, `leeway_seconds`, `oidc_clock_skew_sec` or DPoP proof `iat`
+  switched its time check off.
+
+- Report a group without a name as "unknown"
+
+- A sign-in sends nothing of the previous session; refuse an empty tenant scope
+
+- Logout errors, the callback handlers' tenant, and contract 1.75 review points
+
+- OAuthProtocolError has reason_code and server_message
+
+- Read the signature header by the contract's rules; 40 vectors (contract 1.75)
+
+- Only a 204 is success; a refused refresh is an error (contract 1.75)
+
+- Count only AXIAM's own 404 as removed; review fixes
+
+- Treat a 404 on unassign as removed (S2-R6)
+
+- Let a public client revoke with its client_id alone
+
+- Refresh and repeat an account operation once after a 401
+
+- Discard a device token at logout and send nothing
+
+- Order sign-ins by start, commit answers to the session that asked
+
+- Refuse a code exchange answered without an id_token
+
+- Refuse two manifest entries for one resource
+
+- Refuse a manifest resource that two server resources answer to
+
+- Abandon a device or CIBA poll when the session changes
+
+- Refuse gRPC access checks without a token
+
+- Stop multi-request operations when the session changes
+
+- Take responses into the session only they belong to
+
+- Keep replay entries through the whole acceptance window
+
+- Keep a session's requests to that session, and clear on every logout
+
+- Refuse require_access for a user with no id without a call
+
+- Refuse a security event token with a future nbf
+
+- Refuse a metadata URL with several audiences
+
+- Discard a refresh that a login, logout or close overtakes
+
+- A cancelled caller no longer leaves the refresh guard locked
+
+- Require a non-empty string subject in ID and logout tokens
+
+- range-check signed time claims on every path
+
+- Refuse infinite tolerances like NaN ones
+
+- Refuse two manifest specs with one natural name (RS-1)
+
+- Refuse empty keys and NaN tolerances, add NonceStore.forget (H-058)
+
+- Bound a SET's age so a captured one cannot be replayed (H-116)
+
+- Let the JWK decide the signature algorithm (CA-07)
+
+- Require a stated audience and refuse RPTs in the guards (H-059)
+
+- Do not drop a requeued event as a replay (H-058)
+
+- Refuse a NUL in an OPAQUE password (H-054)
+
+- Clamp the logout-token clock skew (H-049)
 
 ### Added: `MyProviderLinks.managed` (CONTRACT §38 rule 19, contract 1.75)
 
@@ -282,40 +417,17 @@ On both clients; released operations are unchanged.
   `expected_audience`, `JwksVerifier.expected_audiences`, and `AxiamUser.permissions`.
   `expected_audience` (the property) is `None` when more than one value is configured.
 
-### Fixed
+- Vendor the final contract 1.75; client_ip and registration-token revocation
 
-- A manifest with two specs of one natural name made each `apply` remove what the other listed.
-- An infinite tolerance switched the webhook, DPoP, AMQP and reactor freshness checks off.
-- A huge or infinite `exp`, `nbf` or `iat` raised `OverflowError` (a 500 instead of a 401) on the
-  token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
-  now be written `5.0`, `1e10` or with a fraction.
-- An ID token with an empty `sub` was accepted, and one without `sub` raised an untyped error.
-- A cancelled async caller of `refresh()` could leave the refresh guard locked, so that every later
-  refresh hung until logout, and many waiters could starve the event loop's executor. A failed
-  refresh now reaches every waiting caller instead of each sending its own.
-- A guard with no expected audience admitted any access token of the tenant, whatever it was
-  issued for.
-- A UMA permission token (RPT) was accepted as a sign-in.
-- A token with an empty `sub` was accepted by the verifier.
-- A captured Security Event Token was accepted again once its replay window had passed (H-116).
-- A JWKS key now decides the algorithm (access token, ID token, logout token, SET): only an
-  `OKP`/`Ed25519` key with `alg` `EdDSA` or no `alg` member is used. A key with an empty or `null`
-  `alg` was accepted as if it had none.
+- MyProviderLinks.managed; document what a person can do next (contract 1.75)
 
-- `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
-  does. A larger value switched the maximum-age check off. When the option is unset, the skew on
-  this path is now 60 seconds (it was 0).
-- OPAQUE: a password containing a NUL character is now refused with `NetworkError` before the
-  native library is called. It was silently truncated at the NUL.
-- AMQP consumer: when a handler error requeues a delivery, its nonce is released, so the
-  redelivery reaches the handler. It was discarded as a replay and the event was lost. A handler
-  that keeps failing is now retried until the message leaves the freshness window; raise
-  `ErrDrop` to drop it at once. A `NonceStore` subclass that keeps nonces elsewhere overrides
-  the new `NonceStore.forget(nonce)`.
-- An empty AMQP signing key was accepted by `consume` and the public sign and verify functions,
-  and an empty webhook secret by `verify_webhook`.
-- A NaN `tolerance`, `skew_seconds`, `leeway_seconds`, `oidc_clock_skew_sec` or DPoP proof `iat`
-  switched its time check off.
+- step-up, proof choice and link offers (contract 1.75)
+
+- Verify the v2 signature (H-131, CA-08)
+
+- One role on several scopes (RS-1)
+
+- Offer the two further hybrid groups where Python can (PQ-1)
 
 ## [1.7.1] - 2026-12-22
 
