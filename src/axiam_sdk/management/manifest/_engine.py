@@ -10,6 +10,7 @@ those are the two things that exist in a sync and an async form.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -80,6 +81,27 @@ async def _unassigned_async(unassign: Callable[..., Awaitable[None]], *args: Any
             raise
         return False
     return True
+
+
+async def _restore_uncancelled(
+    restore: Callable[[], Awaitable[None]], limit: float
+) -> BaseException | None:
+    """Run the restore of a rebind where cancelling the caller cannot stop it, for at most
+    ``limit`` seconds, and return its error.
+
+    It runs in a task of its own and is only waited for. A ``CancelledError`` that arrives
+    meanwhile is raised once the restore has ended."""
+    task = asyncio.ensure_future(asyncio.wait_for(restore(), limit))
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as err:
+            cancelled = err
+    failure = asyncio.CancelledError() if task.cancelled() else task.exception()
+    if cancelled is not None:
+        raise cancelled
+    return failure
 
 
 def _note_nothing_held(err: Exception) -> None:
@@ -1884,141 +1906,67 @@ class AsyncManifestApi:
         return None
 
     async def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
-        """Async twin of :meth:`ManifestApi._rebind_role`."""
+        """Async twin of :meth:`ManifestApi._rebind_role`.
+
+        Cancelling the caller does not stop the restore (see
+        :func:`_restore_uncancelled`); ``CancelledError`` is raised after it."""
         c = self._client
-        subject_kind = p["subject_kind"]
         role_id = r.roles[p["role"]]
         new_resource_id = _resource_step_id(r, p["resource"])
-        new_inherit_wire = _inherit_wire(p["inherit"])
         previous_resource_id = p["previous_resource_id"]
-        previous_inherit_wire = _inherit_wire(p["previous_inherit"])
         tenant_scope = p["tenant_scope"]
 
-        assign_err: Exception | None = None
-        restore_err: Exception | None = None
-        restored = False
-        if subject_kind == "group":
-            group_id = r.groups[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_group, role_id, group_id, previous_resource_id
-            )
-            try:
-                await c.roles.assign_to_group(
-                    role_id,
-                    models.AssignRoleToGroupRequest(
-                        **_assign_kwargs(
-                            "group_id", group_id, new_resource_id, new_inherit_wire, tenant_scope
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_group(
-                        role_id,
-                        models.AssignRoleToGroupRequest(
-                            **_assign_kwargs(
-                                "group_id",
-                                group_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
-        elif subject_kind == "user":
-            user_id = r.users[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_user, role_id, user_id, previous_resource_id
-            )
-            try:
-                await c.roles.assign_to_user(
-                    role_id,
-                    models.AssignRoleToUserRequest(
-                        **_assign_kwargs(
-                            "user_id", user_id, new_resource_id, new_inherit_wire, tenant_scope
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_user(
-                        role_id,
-                        models.AssignRoleToUserRequest(
-                            **_assign_kwargs(
-                                "user_id",
-                                user_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
+        # One shape for the three subject kinds; each request type matches its own call.
+        unassign: Any
+        assign_call: Any
+        request: Any
+        if p["subject_kind"] == "group":
+            subject_id, id_field = r.groups[p["subject"]], "group_id"
+            unassign, assign_call = c.roles.unassign_from_group, c.roles.assign_to_group
+            request = models.AssignRoleToGroupRequest
+        elif p["subject_kind"] == "user":
+            subject_id, id_field = r.users[p["subject"]], "user_id"
+            unassign, assign_call = c.roles.unassign_from_user, c.roles.assign_to_user
+            request = models.AssignRoleToUserRequest
         else:
-            service_account_id = r.service_accounts[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_service_account,
-                role_id,
-                service_account_id,
-                previous_resource_id,
-            )
-            try:
-                await c.roles.assign_to_service_account(
-                    role_id,
-                    models.AssignRoleToServiceAccountRequest(
-                        **_assign_kwargs(
-                            "service_account_id",
-                            service_account_id,
-                            new_resource_id,
-                            new_inherit_wire,
-                            tenant_scope,
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_service_account(
-                        role_id,
-                        models.AssignRoleToServiceAccountRequest(
-                            **_assign_kwargs(
-                                "service_account_id",
-                                service_account_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
+            subject_id, id_field = r.service_accounts[p["subject"]], "service_account_id"
+            unassign = c.roles.unassign_from_service_account
+            assign_call = c.roles.assign_to_service_account
+            request = models.AssignRoleToServiceAccountRequest
 
-        if assign_err is not None:
+        async def assign(resource_id: str | None, inherit: bool) -> None:
+            kwargs = _assign_kwargs(
+                id_field, subject_id, resource_id, _inherit_wire(inherit), tenant_scope
+            )
+            await assign_call(role_id, request(**kwargs))
+
+        async def restore() -> None:
+            await assign(previous_resource_id, p["previous_inherit"])
+
+        limit = c._session.deadline
+        try:
+            held = await _unassigned_async(unassign, role_id, subject_id, previous_resource_id)
+        except asyncio.CancelledError:
+            # The server may have carried the unassign out. A refused restore means it had not.
+            await _restore_uncancelled(restore, limit)
+            raise
+        try:
+            await assign(new_resource_id, p["inherit"])
+        except asyncio.CancelledError:
+            if held:
+                await _restore_uncancelled(restore, limit)
+            raise
+        except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+            if not held:  # this run removed nothing: nothing to restore
+                _note_nothing_held(err)
+                raise
+            restore_err = await _restore_uncancelled(restore, limit)
+            restored = restore_err is None
             restored_word = (
                 "restored" if restored else "NOT restored — the subject now holds no such role"
             )
             raise _RebindFailed(
-                f"rebinding role failed: {assign_err}; the previous binding was {restored_word}",
+                f"rebinding role failed: {err}; the previous binding was {restored_word}",
                 restore_succeeded=restored,
                 restore_error=None if restored else str(restore_err),
-            ) from assign_err
+            ) from err

@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
   `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
   The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+### Fixed
+
+- `AsyncManifestApi.apply` cancelled during a role rebind (`task.cancel()`, a timeout) no longer
+  leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
+  runs whether or not the caller is cancelled, within the client's request deadline, and
+  `CancelledError` is raised afterwards. That includes a cancellation while the unassign is in
+  flight. The synchronous `apply` has no cancellation and is unchanged.
 
 ## [1.8.0] - 2026-12-28
 
