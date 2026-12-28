@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 import secrets
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -42,6 +43,9 @@ BASE = "https://iam.example.test"
 ISSUER = f"{BASE}/t/22222222-2222-4222-8222-222222222222"
 AUDIENCE = "https://rp.example.test"
 JWKS = f"{BASE}/oauth2/jwks"
+
+
+IAT = int(time.time())  # a SET older than the replay window is refused (§32.7 step 8)
 
 
 def b64(data: bytes) -> str:
@@ -78,7 +82,7 @@ def claims(**changes: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "iss": ISSUER,
         "aud": AUDIENCE,
-        "iat": 1_791_500_000,
+        "iat": IAT,
         "jti": uuid.uuid4().hex,
         "txn": "t-1",
         "sub_id": {"format": "iss_sub", "iss": ISSUER, "sub": str(uuid.uuid4())},
@@ -147,7 +151,7 @@ def test_a_set_signed_by_the_jwks_key_verifies_into_its_claims(router: respx.Moc
     c = claims()
     event = receiver().verify_set(key.sign_set(c))
     assert event.jti == c["jti"]
-    assert event.iat == 1_791_500_000
+    assert event.iat == IAT
     assert event.iss == ISSUER
     assert event.aud == AUDIENCE
     assert event.txn == "t-1"

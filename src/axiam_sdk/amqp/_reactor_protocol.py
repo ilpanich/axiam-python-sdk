@@ -47,11 +47,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from axiam_sdk.amqp._hmac import require_signing_key
 from axiam_sdk.amqp._reactor_registry import (
     LOGIN_POST_AUTH,
     ReactorEventSpec,
@@ -196,9 +198,9 @@ def is_fresh(issued_at: datetime, now: datetime, skew_seconds: float) -> bool:
     """Report whether ``issued_at`` lies within ``±skew_seconds`` of ``now``.
 
     Both directions (§22.2). A timestamp ahead of the verifier's clock is
-    rejected exactly like one behind it.
+    rejected exactly like one behind it. A skew that is not finite accepts nothing.
     """
-    return abs((now - issued_at).total_seconds()) <= skew_seconds
+    return math.isfinite(skew_seconds) and abs((now - issued_at).total_seconds()) <= skew_seconds
 
 
 def _canonical_json(body: dict[str, Any]) -> bytes:
@@ -434,7 +436,11 @@ def verify_event(
     Returns ``(event, None)`` on success and ``(None, rejection)`` otherwise. A
     runtime that hands an unverified payload to user code has already lost: the
     handler will act on it, and "we checked afterwards" is not a check.
+
+    Raises:
+        ValueError: ``signing_key`` is empty (a configuration error, not a rejection).
     """
+    require_signing_key(signing_key)
     # 1. key_version, before anything else about the body is considered. A body
     #    whose version is not an integer at all is malformed rather than old:
     #    "2" is not 2, and the floor comparison is only meaningful once the
@@ -593,6 +599,7 @@ def sign_reactor_reply(reply: dict[str, Any], signing_key: bytes) -> dict[str, A
     Returns a new mapping carrying the MAC; the input is not mutated.
     """
     signed = dict(reply)
+    require_signing_key(signing_key)
     signed["hmac_signature"] = _sign(signing_key, canonical_reply_bytes(reply))
     return signed
 
@@ -603,6 +610,7 @@ def reactor_reply_signature_valid(reply: dict[str, Any], signing_key: bytes) -> 
     Exposed so an SDK test (or a proxy) can run it locally. An unsigned reply is
     ``False``: it is not a weak reply, it is not a reply.
     """
+    require_signing_key(signing_key)
     signature = reply.get("hmac_signature")
     if not isinstance(signature, str):
         return False

@@ -35,11 +35,15 @@ from tests._oidc_testkit import (
     MTLS_PAR_ENDPOINT,
     MTLS_REVOKE_ENDPOINT,
     MTLS_TOKEN_ENDPOINT,
+    FakeJwksEndpoint,
     client_identity_pem,
     device_authorization_response,
     discovery_document,
     discovery_document_with_aliases,
+    make_ed25519_keypair_and_jwk,
+    make_id_token_claims,
     mtls_endpoint_aliases,
+    sign_id_token,
 )
 
 TENANT_ID = "11111111-2222-3333-4444-555555555555"
@@ -142,6 +146,21 @@ def test_the_member_round_trips_and_absence_serialises_as_absent(
 def test_the_token_endpoint_call_goes_to_the_alias_host(respx_mock: respx.MockRouter) -> None:
     routes = _mount(respx_mock, discovery_document_with_aliases())
     client = _client(mtls=True)
+    # A code exchange is only accepted with a valid id_token.
+    private_key, jwk = make_ed25519_keypair_and_jwk()
+    FakeJwksEndpoint([jwk]).bind_to_client(client)
+    id_token = sign_id_token(private_key, jwk["kid"], make_id_token_claims(nonce=NONCE))
+    routes[MTLS_TOKEN_ENDPOINT].mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "access-token-value",
+                "token_type": "Bearer",
+                "expires_in": 900,
+                "id_token": id_token,
+            },
+        )
+    )
 
     client.oidc_exchange(
         code="authorization-code-value",

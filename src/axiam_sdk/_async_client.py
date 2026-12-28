@@ -23,6 +23,7 @@ from typing import Any, cast
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk import _send_mark
 from axiam_sdk._account import MfaEnrollment, PasswordResetContext
 from axiam_sdk._ciba import (
     CIBA_SLOW_DOWN_INCREMENT_SECONDS,
@@ -46,14 +47,16 @@ from axiam_sdk._client import (
     BATCH_CHECK_PATH,
     CHECK_PATH,
     DEVICE_AUTH_PATH,
+    EPOCH_EXTENSION,
     LOGIN_PATH,
-    LOGOUT_PATH,
     MFA_VERIFY_PATH,
     OPAQUE_LOGIN_FINISH_PATH,
     OPAQUE_LOGIN_START_PATH,
     OPAQUE_REGISTER_START_PATH,
+    TOKEN_EXTENSION,
     _AxiamClientBase,
     _expose_token,
+    changes_credentials,
 )
 from axiam_sdk._decision_memo import memo_key
 from axiam_sdk._errors import (
@@ -65,8 +68,11 @@ from axiam_sdk._errors import (
 )
 from axiam_sdk._federation_links import (
     FederationLinkResult,
+    LinkProof,
     MyProviderLinks,
+    ProviderLinkOffer,
     ProviderLinkStart,
+    ProviderLinkStepUp,
 )
 from axiam_sdk._models import (
     AccessCheck,
@@ -201,6 +207,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     # mTLS device login (CONTRACT.md §6.1 rules 6-10, contract 1.51)
     # ------------------------------------------------------------------
 
+    @changes_credentials
     async def authenticate_device(self) -> DeviceToken:
         """``POST /api/v1/auth/device`` (CONTRACT.md §6.1) — the mTLS device
         login. See :meth:`axiam_sdk.AxiamClient.authenticate_device` for the
@@ -219,6 +226,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     # login / verify_mfa
     # ------------------------------------------------------------------
 
+    @changes_credentials
     async def login(self, email: str, password: str) -> LoginResult:
         """``POST /api/v1/auth/login`` (CONTRACT.md §1). Returns a typed
         :class:`LoginResult`; check ``mfa_required`` before assuming the
@@ -231,6 +239,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_login_response(response)
 
+    @changes_credentials
     async def login_opaque(self, username_or_email: str, password: str) -> LoginResult:
         """OPAQUE login (CONTRACT.md §23) — the password never leaves this process.
 
@@ -280,7 +289,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             json={"opaque_session": started.opaque_session, "ke3": ke3},
         )
         response = await self._rest_send_async(request)
-        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED):
+        # §23.2: the same 200/202/403 union as `login`, the pending MFA setup included.
+        if response.status_code not in (httpx.codes.OK, httpx.codes.ACCEPTED) and not (
+            response.status_code == httpx.codes.FORBIDDEN
+            and self._mfa_setup_required(response) is not None
+        ):
             raise error_from_http_status(response.status_code, "OPAQUE login/finish failed")
         return self._handle_login_response(response)
 
@@ -333,6 +346,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             ),
         }
 
+    @changes_credentials
     async def verify_mfa(self, mfa_token: Any, code: str) -> LoginResult:
         """``POST /api/v1/auth/mfa/verify`` (CONTRACT.md §1) — completes the
         two-phase flow started by :meth:`login` when ``mfa_required`` was
@@ -357,6 +371,17 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         itself is ``AuthError`` with no retry (§9.3, Pitfall 4)."""
         self._ensure_open()
         self._on_credential_change()
+        self._session.bind_to_sender()
+        # A request refused for a token that has been renewed since it was sent is repeated with
+        # the new one; asking for a second refresh would waste a rotation.
+        sender = _send_mark.current.get()
+        if sender is not None and self._session.renewed_at > sender.sent_at:
+            return
+        # Set when a 401 asked for this refresh: a refresh that already settled serves it only
+        # if the refused request carried an earlier token. An explicit refresh finds nothing
+        # here and always goes to the wire (§9 rule 6(d)).
+        refused = _send_mark.refused.get()
+        epoch = refused.epoch if refused else self._session.refresh_epoch()
         observed_access = self._session.cookie_value(ACCESS_COOKIE)
         if not observed_access:
             raise AuthError("no access token to refresh — call login() first")
@@ -366,10 +391,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         # (NullHandler); integrates with the consuming app's logging config.
         self._logger.debug("axiam_sdk: token refresh triggered")
         await self._session.refresh_guard.refresh_if_needed_async(
-            observed_access, lambda: self._do_refresh_async(tenant_id, org_id)
+            refused.token if refused else None,
+            lambda: self._do_refresh_async(tenant_id, org_id, epoch),
         )
 
-    async def _do_refresh_async(self, tenant_id: str, org_id: str) -> dict[str, Any]:
+    async def _do_refresh_async(self, tenant_id: str, org_id: str, epoch: int) -> dict[str, Any]:
         """Perform the actual ``POST /api/v1/auth/refresh`` call — the
         ``do_refresh`` closure passed to
         :meth:`~axiam_sdk.token.refresh_guard.RefreshGuard.refresh_if_needed_async`
@@ -381,30 +407,65 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         request = self._session.async_client.build_request(
             "POST", "/api/v1/auth/refresh", json=self._refresh_body(tenant_id, org_id)
         )
-        response = await self._rest_send_async(request)
-        return self._handle_refresh_response(response)
+        self._apply_acting_tenant(request)
+        self._apply_bearer_credential(request)
+        # The last step before the send: one session's refresh never carries another's cookie.
+        flight = self._session.sending_refresh(epoch)
+        try:
+            response = await self._session.send_refresh_async(request)
+        except BaseException as exc:
+            self._session.refresh_failed(epoch, flight, exc)
+            if isinstance(exc, httpx.TransportError):
+                self._session.require_current(epoch)
+            raise
+        flight.set_result(response)
+        return self._commit_refresh(epoch, response)
 
     # ------------------------------------------------------------------
     # logout
     # ------------------------------------------------------------------
 
     async def logout(self) -> None:
-        """``POST /api/v1/auth/logout`` (CONTRACT.md §1)."""
+        """``POST /api/v1/auth/logout`` (CONTRACT.md §1).
+
+        The client holds nothing of the session from the start of the call, whatever the
+        server answers. An expired or refused access token is renewed once, privately, so
+        that the session also ends at the server (§9 rule 9). Only a ``204`` is success: a
+        refused refresh raises like any other failure. After an error, do not tell the person
+        that they are signed out.
+
+        Raises:
+            AuthError: if there was no session, or the server refused the logout.
+            NetworkError: for any other failure: the session may still be live at the server.
+        """
         self._ensure_open()
-        self._on_credential_change()
-        session_id = self._session_id_for_logout()
-        request = self._session.async_client.build_request(
-            "POST", LOGOUT_PATH, json={"session_id": session_id}
-        )
-        response = await self._rest_send_async(request)
-        if response.status_code >= 300:
-            raise error_from_http_status(response.status_code, "logout failed", response=response)
-        self._session.refresh_guard = type(self._session.refresh_guard)()
-        # CONTRACT.md §6.1 rule 4 / CONTRACT 1.52 N4.4: logout clears a
-        # held device credential, same as it clears the cookie session.
-        self._session.clear_bearer_credential()
-        # §5.2 rule 1: no session, no reach to gate `acting_tenant()` on.
-        self._principal_scope = None
+        try:
+            steps = self._logout_steps()
+            reply: Any = None
+            error: BaseException | None = None
+            while True:
+                try:
+                    kind, arg = steps.send(reply) if error is None else steps.throw(error)
+                except StopIteration:
+                    return
+                reply = error = None
+                try:
+                    if kind == "send":
+                        reply = await self._session.exchange_async(
+                            self._session.bare_async_client, arg
+                        )
+                    else:
+                        waiter = asyncio.wrap_future(arg)
+                        waiter.add_done_callback(lambda done: done.cancelled() or done.exception())
+                        reply = await asyncio.wait_for(
+                            asyncio.shield(waiter), self._session.deadline
+                        )
+                except BaseException as exc:  # noqa: BLE001 - handed to the steps
+                    error = exc
+        except (httpx.HTTPError, TimeoutError) as exc:
+            # §2: a connection, TLS or timeout failure is a NetworkError, never the
+            # transport library's own exception.
+            raise network_error_from_transport("logout", exc) from None
 
     # ------------------------------------------------------------------
     # REST authz: check_access / can / batch_check
@@ -437,13 +498,16 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             return memoized
 
         body = self._access_check_body(action, resource_id, scope, subject_id)
+        epoch = self._session.credential_epoch
         wire = await self._authz_post_async(CHECK_PATH, body, operation="check_access")
         result = AccessResult(**wire)
 
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
         # structural rather than a check that could be forgotten.
-        self._decision_memo.set(key, result)
+        with self._session.lock:
+            if epoch == self._session.credential_epoch:
+                self._decision_memo.set(key, result)
         return result
 
     async def can(self, action: str, resource_id: str, scope: str | None = None) -> bool:
@@ -474,18 +538,22 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         refreshing fixes, and neither backing off nor counting it against the
         transport-failure budget would make sense.
         """
+        epoch = self._session.credential_epoch
         return await retry_async(
-            lambda attempt: self._authz_post_async_once(path, body, operation, attempt),
+            lambda attempt: self._authz_post_async_once(path, body, operation, attempt, epoch),
             operation=operation,
             enabled=self._retry_enabled,
             telemetry=self._telemetry,
         )
 
     async def _authz_post_async_once(
-        self, path: str, body: dict[str, Any], operation: str, attempt: int
+        self, path: str, body: dict[str, Any], operation: str, attempt: int, epoch: int
     ) -> dict[str, Any]:
         """One §16 attempt, with its §19 request pair."""
+        self._session.require_same_session(epoch, attempt)
+        self._require_signed_in()
         request = self._session.async_client.build_request("POST", path, json=body)
+        request.extensions[EPOCH_EXTENSION] = epoch
         with self._telemetry.request(operation, "POST", path, attempt) as span:
             response = await self._rest_send_async(request)
 
@@ -509,12 +577,24 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             result: dict[str, Any] = response.json()
             return result
 
+    async def _send_account_async(self, request: httpx.Request) -> httpx.Response:
+        """Async twin of ``_send_account_sync``."""
+        response = await self._rest_send_async(request)
+        if response.status_code == httpx.codes.UNAUTHORIZED and self._session.bearer_token is None:
+            response = await self._retry_after_refresh_async(request)
+        return response
+
     async def _retry_after_refresh_async(self, original_request: httpx.Request) -> httpx.Response:
         """On a 401, refresh exactly once (via the shared single-flight
         guard) then retry the failed authz call exactly once. A second
         failure propagates through the caller's own status check (§9.3, no
         retry loop)."""
-        await self.refresh()
+        # §9 rule 8: a request of an earlier session is never replayed under the next one.
+        epoch = original_request.extensions.get(EPOCH_EXTENSION, self._session.credential_epoch)
+        self._session.require_current(epoch)
+        sent_with = original_request.extensions.get(TOKEN_EXTENSION)
+        with _send_mark.refreshing_after(_send_mark.Refused(epoch, sent_with)):
+            await self.refresh()
         retry_request = self._session.async_client.build_request(
             original_request.method,
             original_request.url,
@@ -525,6 +605,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
                 if k.lower() not in ("content-length", "x-csrf-token", "cookie")
             },
         )
+        # Compared again immediately before the replay (§9 rule 8).
+        self._session.require_current(epoch)
+        retry_request.extensions[EPOCH_EXTENSION] = epoch
         return await self._rest_send_async(retry_request)
 
     # ------------------------------------------------------------------
@@ -664,7 +747,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.async_client.build_request("POST", url, data=form)
         response = await self._rest_send_async(request)
-        return await asyncio.to_thread(self._handle_token_response, response, config, nonce)
+        return await asyncio.to_thread(
+            self._handle_token_response, response, config, nonce, require_id_token=True
+        )
 
     async def oidc_refresh(
         self,
@@ -931,6 +1016,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         return await asyncio.to_thread(self._handle_device_poll_response, response, config)
 
+    @_send_mark.bound_to_session
     async def device_login(
         self,
         on_user_code: Callable[[DeviceAuthorization], None | Awaitable[None]],
@@ -969,6 +1055,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             if not schedule.tick():
                 raise self._device_expired_error()
             await asyncio.sleep(schedule.wait_seconds)
+            self._require_poll_allowed()
             try:
                 return await self._device_poll(
                     device_code=authorization.device_code,
@@ -992,6 +1079,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         resource: str | None = None,
         tenant_id: str | None = None,
         configuration: OidcConfiguration | None = None,
+        client_ip: str | None = None,
     ) -> ExchangedToken:
         """``POST /oauth2/token`` with the RFC 8693 grant (§15.1) — exchange a
         token for a **narrower** one.
@@ -1000,7 +1088,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         docstring for what this method deliberately refuses to do (no
         defaulted ``actor_token``, no auto-narrowing, no adoption) and for
         ``subject_token_type``, which reaches the external exchange of §15.7
-        and is never inferred from the token.
+        and is never inferred from the token. ``client_ip`` is the end user's
+        address as your backend saw it (§15.2 rule 11): a statement, not
+        evidence, sent as given and never logged.
         """
         config = configuration or await self.oidc_discover()
         form = self._token_exchange_form(
@@ -1010,6 +1100,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             scopes=scopes,
             audience=audience,
             resource=resource,
+            client_ip=client_ip,
         )
         url = self._token_endpoint_url(config, tenant_id)
         request = self._session.async_client.build_request("POST", url, data=form)
@@ -1129,6 +1220,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             raise outcome
         return outcome
 
+    @_send_mark.bound_to_session
     async def ciba_await(
         self,
         initiated: CibaInitiateResponse,
@@ -1155,6 +1247,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             if tick.now() + wait >= deadline:
                 raise local_expiry()
             await tick.sleep(wait)
+            self._require_poll_allowed()
             try:
                 return await self._ciba_poll(
                     initiated.auth_req_id,
@@ -1515,6 +1608,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_sso_start_response(response)
 
+    @changes_credentials
     async def sso_complete(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oidc/callback`` (CONTRACT.md
         §12.1) — step 2 of upstream SSO: consumes the single-use ``state``,
@@ -1603,6 +1697,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_sso_start_oauth2_response(response)
 
+    @changes_credentials
     async def sso_complete_oauth2(self, *, state: str, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oauth2/callback`` (CONTRACT.md
         §12.1) — step 2 of a plain-OAuth2 login.
@@ -1623,6 +1718,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         return self._handle_federation_session_response(response, "ssoCompleteOauth2")
 
+    @changes_credentials
     async def sso_complete_handoff(self, *, code: str) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/handoff`` (CONTRACT.md §12.1) —
         redeem the single-use code the SAML and Apple flows deliver.
@@ -1675,7 +1771,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_start")
         request = self._session.async_client.build_request("POST", self._WA_REGISTER_START, json={})
-        response = await self._rest_send_async(request)
+        response = await self._send_account_async(request)
         return self._webauthn_challenge(response, "webauthn_register_start")
 
     async def webauthn_register_finish(
@@ -1771,6 +1867,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             self._WA_DISCOVERABLE_FINISH, state_token, response, "webauthn_discoverable_finish"
         )
 
+    @changes_credentials
     async def _webauthn_finish_async(
         self,
         path: str,
@@ -1816,6 +1913,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._session._send_async_credential_free(request)
         return self._webauthn_challenge(response, "webauthn_setup_register_start")
 
+    @changes_credentials
     async def webauthn_setup_register_finish(
         self,
         *,
@@ -1869,8 +1967,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         trip on every check that follows (§25.2 rule 3).
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.async_client.build_request("POST", self._AC_MFA_ENROLL, json={})
-        return self._mfa_enrollment(await self._rest_send_async(request), "mfa_enroll")
+        return self._mfa_enrollment(await self._send_account_async(request), "mfa_enroll")
 
     async def mfa_confirm(
         self, *, totp_code: str, current_password: SecretStr | str | None = None
@@ -1885,6 +1984,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         request is issued exactly once either way.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.async_client.build_request(
             "POST", self._AC_MFA_CONFIRM, json=self._mfa_confirm_body(totp_code, current_password)
         )
@@ -1902,8 +2002,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         client is refused ``403`` and no other credential is tried.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.async_client.build_request("GET", self._FL_LIST)
-        return self._parse_my_links(await self._rest_send_async(request))
+        return self._parse_my_links(await self._send_account_async(request))
 
     async def start_provider_link(
         self,
@@ -1928,6 +2029,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         (rule 12). Requires a console sign-in (rule 9).
         """
         self._ensure_open()
+        self._require_signed_in()
         body = self._link_start_body(
             federation_config_id, redirect_uri, current_password, invitation_token
         )
@@ -1946,6 +2048,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         is raised as it is: it is never turned into an unlink and re-link.
         """
         self._ensure_open()
+        self._require_signed_in()
         body = self._link_complete_body(state, code)
         request = self._session.async_client.build_request("POST", self._FL_COMPLETE, json=body)
         return self._parse_link_result(
@@ -1959,12 +2062,126 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         removing the link would leave the account with no way to sign in.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.async_client.build_request(
             "DELETE",
             self._link_path(link_id),
             json=self._link_unlink_body(current_password),
         )
         self._parse_unlinked(await self._rest_send_async(request))
+
+    async def start_provider_link_step_up(
+        self, *, link_id: str, redirect_uri: str
+    ) -> ProviderLinkStart:
+        """``POST /api/v1/users/me/federation-links/step-up/start`` (contract 1.75).
+
+        Starts a new sign-in at a provider that is already linked, to confirm a
+        change without a password. Send the browser to ``authorize_url`` and
+        complete **on this same client** with
+        :meth:`complete_provider_link_step_up`: the start sets the browser-binding
+        cookie. Issued exactly once. A ``403`` with ``error``
+        ``step_up_unavailable`` says why in ``reason_code``.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.async_client.build_request(
+            "POST",
+            self._FL_STEP_UP_START,
+            json={"link_id": link_id, "redirect_uri": redirect_uri},
+        )
+        return self._parse_link_start(
+            await self._rest_send_async(request), "start_provider_link_step_up"
+        )
+
+    async def complete_provider_link_step_up(
+        self, *, state: str, code: SecretStr | str
+    ) -> ProviderLinkStepUp:
+        """``POST /api/v1/users/me/federation-links/step-up/complete`` (contract 1.75).
+
+        Returns the ``step_up_token`` to pass, as ``LinkProof.step_up_token``, to one
+        start, unlink or accept. Issued exactly once.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.async_client.build_request(
+            "POST", self._FL_STEP_UP_COMPLETE, json=self._link_complete_body(state, code)
+        )
+        return self._parse_step_up(await self._rest_send_async(request))
+
+    async def start_provider_link_with_proof(
+        self,
+        *,
+        federation_config_id: str,
+        redirect_uri: str,
+        proof: LinkProof,
+        invitation_token: SecretStr | str | None = None,
+    ) -> ProviderLinkStart:
+        """:meth:`start_provider_link` with a :class:`LinkProof` in place of the password
+        (contract 1.75). Issued exactly once."""
+        self._ensure_open()
+        self._require_signed_in()
+        body = self._link_proof_start_body(
+            federation_config_id, redirect_uri, proof, invitation_token
+        )
+        request = self._session.async_client.build_request("POST", self._FL_START, json=body)
+        return self._parse_link_start(
+            await self._rest_send_async(request), "start_provider_link_with_proof"
+        )
+
+    async def unlink_provider_with_proof(self, *, link_id: str, proof: LinkProof) -> None:
+        """:meth:`unlink_provider` with a :class:`LinkProof` in place of the password
+        (contract 1.75). Issued exactly once."""
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.async_client.build_request(
+            "DELETE", self._link_path(link_id), json=proof._body()
+        )
+        self._parse_unlinked(await self._rest_send_async(request), "unlink_provider_with_proof")
+
+    async def get_provider_link_offer(self, *, offer: SecretStr | str) -> ProviderLinkOffer:
+        """``POST /api/v1/auth/federation/link-offer`` (contract 1.75, §38.3).
+
+        Who the offer of a refused sign-in would link. No session is needed, but the
+        offer works only on the client (cookie jar) of that sign-in. An offer that is
+        gone raises ``AuthError`` with ``reason_code`` ``link_offer_invalid``.
+        """
+        self._ensure_open()
+        request = self._session.async_client.build_request(
+            "POST", self._FL_OFFER, json=self._link_offer_body(offer)
+        )
+        return self._parse_link_offer(await self._rest_send_async(request))
+
+    async def decline_provider_link_offer(self, *, offer: SecretStr | str) -> None:
+        """``POST /api/v1/auth/federation/link-offer/decline`` (contract 1.75).
+
+        Drops the offer; succeeds too when it is already gone. No session is needed.
+        """
+        self._ensure_open()
+        request = self._session.async_client.build_request(
+            "POST", self._FL_OFFER_DECLINE, json=self._link_offer_body(offer)
+        )
+        self._parse_declined(await self._rest_send_async(request))
+
+    async def accept_provider_link_offer(
+        self, *, offer: SecretStr | str, proof: LinkProof | None = None
+    ) -> FederationLinkResult:
+        """``POST /api/v1/users/me/federation-links/offer/complete`` (contract 1.75).
+
+        Links the offered identity to the signed-in account. Call it after an ordinary
+        sign-in (MFA included) on the client of the refused sign-in. Pass ``proof``
+        when a ``403`` asks for it (``reason_code`` ``current_password``, or ``error``
+        ``step_up_required``). A ``409`` with ``reason_code``
+        ``signed_in_to_another_account`` leaves the offer usable. Issued exactly once;
+        show the person ``result.link.external_account``.
+        """
+        self._ensure_open()
+        self._require_signed_in()
+        request = self._session.async_client.build_request(
+            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof)
+        )
+        return self._parse_link_result(
+            await self._rest_send_async(request), "accept_provider_link_offer"
+        )
 
     async def mfa_setup_enroll(self, *, setup_token: SecretStr | str) -> MfaEnrollment:
         """``POST /api/v1/auth/mfa/setup/enroll`` (CONTRACT.md §25.1) — start
@@ -1980,6 +2197,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         return self._mfa_enrollment(await self._rest_send_async(request), "mfa_setup_enroll")
 
+    @changes_credentials
     async def mfa_setup_confirm(
         self, *, setup_token: SecretStr | str, totp_code: str
     ) -> LoginResult:
@@ -2062,10 +2280,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         exists to fix, with an extra round-trip.
         """
         self._ensure_open()
+        self._require_signed_in()
         request = self._session.async_client.build_request(
             "POST", self._AC_RESEND_OWN_VERIFICATION, json={}
         )
-        self._expect_no_content(await self._rest_send_async(request), "resend_own_verification")
+        self._expect_no_content(await self._send_account_async(request), "resend_own_verification")
 
     async def request_password_reset(
         self,

@@ -389,7 +389,8 @@ def test_off_by_default_regression_no_header_anywhere(
     200, the 401 or the 403 — asserted as the header's absence, not merely
     the status (CONTRACT.md §28.9's closing regression)."""
     private_key, _jwk = eddsa_keypair
-    verifier = _bound_verifier(eddsa_keypair)  # no expected_audience, no resource_metadata_url
+    # No expected_audience, no resource_metadata_url: the named opt-out (§10.1).
+    verifier = _bound_verifier(eddsa_keypair, accept_any_tenant_audience=True)
     respx_mock.post(f"{BASE_URL}/api/v1/authz/check").mock(
         return_value=httpx.Response(
             200, json={"allowed": False, "reason": "no", "reason_code": "no_grant"}

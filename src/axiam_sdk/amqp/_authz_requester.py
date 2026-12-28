@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from axiam_sdk.amqp._hmac import cut_trailing_signature, strict_json_object
+from axiam_sdk.amqp._hmac import cut_trailing_signature, require_signing_key, strict_json_object
 
 __all__ = [
     "AUTHZ_KEY_VERSION",
@@ -126,7 +126,11 @@ class AuthzDelivery(Protocol):
 class AuthzTransport(Protocol):
     """The seam between the requester and a broker: it declares the private reply queue and
     publishes requests. :class:`AioPikaAuthzTransport` is the ``aio-pika`` implementation; tests
-    supply a fake."""
+    supply a fake.
+
+    A transport that replies to a NAMED queue (neither a broker-named ``amq.gen-...`` one nor
+    direct reply-to) needs the operator to list that queue in the server's
+    ``AXIAM__AMQP__AUTHZ_REPLY_QUEUES``, or every check times out (§8 rule 5)."""
 
     async def declare_reply_queue(self) -> tuple[str, AsyncIterator[AuthzDelivery]]:
         """Declare an EXCLUSIVE, auto-delete, broker-named queue only this requester consumes (an
@@ -185,9 +189,10 @@ def build_authz_request(
     bytes from the ones the server verifies for any non-ASCII ``action``.
 
     Raises:
-        ValueError: ``subject_id`` or ``resource_id`` is not a UUID, or a string is not valid
-            Unicode (a lone surrogate), which UTF-8 cannot carry.
+        ValueError: ``signing_key`` is empty, ``subject_id`` or ``resource_id`` is not a UUID,
+            or a string is not valid Unicode (a lone surrogate), which UTF-8 cannot carry.
     """
+    require_signing_key(signing_key)
     members: dict[str, Any] = {
         "correlation_id": correlation_id,
         "tenant_id": tenant_id,

@@ -289,6 +289,14 @@ def _take(lib: ctypes.CDLL, ptr: Any) -> str:
         lib.axiam_opaque_string_free(ptr)
 
 
+def _password_bytes(password: str) -> bytes:
+    """The password as the C ABI takes it: NUL-terminated, so one with a NUL
+    inside is refused rather than cut there. The error never echoes it."""
+    if "\0" in password:
+        raise NetworkError("OPAQUE: the password contains a NUL character, which is not supported")
+    return password.encode("utf-8")
+
+
 @dataclass(frozen=True)
 class KsfParams:
     """The key-stretching fields a ``*/start`` response carries.
@@ -497,12 +505,13 @@ class RegistrationExchange(_Exchange):
         # per refused attempt, which is once per login against a misconfigured
         # tenant. Built first, a refusal leaves the exchange intact: ``__del__``
         # still releases it, and a caller who fixes the parameters can retry.
+        secret = _password_bytes(password)
         ksf_handle = ksf._build(self._lib)
         try:
             handle = self._consume()
             record = self._lib.axiam_opaque_registration_finish(
                 handle,
-                password.encode("utf-8"),
+                secret,
                 registration_response.encode("utf-8"),
                 ksf_handle,
                 None,
@@ -546,12 +555,13 @@ class LoginExchange(_Exchange):
         # per refused attempt, which is once per login against a misconfigured
         # tenant. Built first, a refusal leaves the exchange intact: ``__del__``
         # still releases it, and a caller who fixes the parameters can retry.
+        secret = _password_bytes(password)
         ksf_handle = ksf._build(self._lib)
         try:
             handle = self._consume()
             ke3 = self._lib.axiam_opaque_login_finish(
                 handle,
-                password.encode("utf-8"),
+                secret,
                 ke2.encode("utf-8"),
                 ksf_handle,
                 None,
@@ -571,7 +581,7 @@ def start_registration(password: str) -> RegistrationExchange:
     """Blind the password. The returned ``request`` goes to ``register/start``."""
     lib = _require()
     out = ctypes.c_void_p()
-    handle = lib.axiam_opaque_registration_start(password.encode("utf-8"), ctypes.byref(out))
+    handle = lib.axiam_opaque_registration_start(_password_bytes(password), ctypes.byref(out))
     if not handle:
         raise NetworkError(f"OPAQUE: {_last_error(lib, 'registration could not be started')}")
     return RegistrationExchange(lib, handle, _take(lib, out))
@@ -581,7 +591,7 @@ def start_login(password: str) -> LoginExchange:
     """Blind the password. The returned ``ke1`` goes to ``login/start``."""
     lib = _require()
     out = ctypes.c_void_p()
-    handle = lib.axiam_opaque_login_start(password.encode("utf-8"), ctypes.byref(out))
+    handle = lib.axiam_opaque_login_start(_password_bytes(password), ctypes.byref(out))
     if not handle:
         raise NetworkError(f"OPAQUE: {_last_error(lib, 'login could not be started')}")
     return LoginExchange(lib, handle, _take(lib, out))

@@ -12,7 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
-from axiam_sdk.management import models
+from axiam_sdk.management import _checks, models
 from axiam_sdk.management._page import (
     Page,
     PageRequest,
@@ -164,6 +164,7 @@ def _call_assign_to_user(
     decided in exactly one place.
     """
     role_id = require_uuid(role_id, "role_id", "roles.assign_to_user")
+    _checks.tenant_scope_not_empty(body)
     return ManagementCall(
         operation="roles.assign_to_user",
         method="POST",
@@ -227,6 +228,7 @@ def _call_assign_to_group(
     decided in exactly one place.
     """
     role_id = require_uuid(role_id, "role_id", "roles.assign_to_group")
+    _checks.tenant_scope_not_empty(body)
     return ManagementCall(
         operation="roles.assign_to_group",
         method="POST",
@@ -351,6 +353,7 @@ def _call_assign_to_service_account(
     decided in exactly one place.
     """
     role_id = require_uuid(role_id, "role_id", "roles.assign_to_service_account")
+    _checks.tenant_scope_not_empty(body)
     return ManagementCall(
         operation="roles.assign_to_service_account",
         method="POST",

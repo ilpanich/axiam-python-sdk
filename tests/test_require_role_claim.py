@@ -28,6 +28,7 @@ if not django_settings.configured:
     django_settings.configure(
         DEBUG=True,
         USE_TZ=True,
+        AXIAM_ACCEPT_ANY_TENANT_AUDIENCE=True,
         AXIAM_JWKS_BASE_URL="https://axiam.example.test",
         AXIAM_TENANT_SLUG="acme",
     )
@@ -70,7 +71,7 @@ def bind_jwks(keypair, monkeypatch) -> JwksVerifier:
         self._client.fetch_data = lambda: {"keys": [jwk]}  # type: ignore[method-assign]
 
     monkeypatch.setattr(JwksVerifier, "__init__", patched_init)
-    return JwksVerifier(BASE_URL)
+    return JwksVerifier(BASE_URL, accept_any_tenant_audience=True)
 
 
 # --- FastAPI ---------------------------------------------------------------------------

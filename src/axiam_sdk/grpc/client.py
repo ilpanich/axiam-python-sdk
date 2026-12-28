@@ -28,6 +28,7 @@ from axiam_sdk._models import (
     TokenValidation,
     UserInfo,
 )
+from axiam_sdk._send_mark import Mark, refreshing_for
 from axiam_sdk.grpc._interceptor import AsyncAuthInterceptor, SyncAuthInterceptor
 from axiam_sdk.grpc._tls import build_channel_credentials
 from axiam_sdk.grpc.gen import (
@@ -292,10 +293,13 @@ class AuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = token_pb2.ValidateTokenRequest(access_token=_expose(access_token))
+        mark = Mark()
         try:
             response = self._token_stub.ValidateToken(wire)
         except grpc.RpcError as exc:
-            response = self._retry_after_refresh(exc, lambda: self._token_stub.ValidateToken(wire))
+            response = self._retry_after_refresh(
+                exc, mark, lambda: self._token_stub.ValidateToken(wire)
+            )
         return _to_validation(cast(token_pb2.ValidateTokenResponse, response))
 
     def introspect_token(self, access_token: SecretStr | str) -> TokenIntrospection:
@@ -322,11 +326,12 @@ class AuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = token_pb2.IntrospectTokenRequest(access_token=_expose(access_token))
+        mark = Mark()
         try:
             response = self._token_stub.IntrospectToken(wire)
         except grpc.RpcError as exc:
             response = self._retry_after_refresh(
-                exc, lambda: self._token_stub.IntrospectToken(wire)
+                exc, mark, lambda: self._token_stub.IntrospectToken(wire)
             )
         return _to_introspection(cast(token_pb2.IntrospectTokenResponse, response))
 
@@ -337,11 +342,14 @@ class AuthzGrpcClient:
         caller-supplied ``refresh_fn`` exactly once then retries the RPC
         exactly once (§9.3) — a second failure maps via
         ``error_from_grpc_status``."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
+        mark = Mark()
         try:
             response = self._stub.CheckAccess(wire)
         except grpc.RpcError as exc:
-            response = self._retry_after_refresh(exc, lambda: self._stub.CheckAccess(wire))
+            response = self._retry_after_refresh(exc, mark, lambda: self._stub.CheckAccess(wire))
         return _to_decision(response)
 
     def batch_check(self, checks: list[tuple[str, str, str, str | None]]) -> list[AccessResult]:
@@ -349,16 +357,21 @@ class AuthzGrpcClient:
         ``(subject_id, action, resource_id, scope)`` tuples; results are
         returned in the same order. Shares the same UNAUTHENTICATED
         single-flight-retry behavior as :meth:`check_access`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
                 for subject_id, action, resource_id, scope in checks
             ]
         )
+        mark = Mark()
         try:
             response = self._stub.BatchCheckAccess(wire)
         except grpc.RpcError as exc:
-            response = self._retry_after_refresh(exc, lambda: self._stub.BatchCheckAccess(wire))
+            response = self._retry_after_refresh(
+                exc, mark, lambda: self._stub.BatchCheckAccess(wire)
+            )
         return [_to_decision(result) for result in response.results]
 
     def get_user_info(self) -> UserInfo:
@@ -376,13 +389,18 @@ class AuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = userinfo_pb2.GetUserInfoRequest()
+        mark = Mark()
         try:
             response = self._userinfo_stub.GetUserInfo(wire)
         except grpc.RpcError as exc:
-            response = self._retry_after_refresh(exc, lambda: self._userinfo_stub.GetUserInfo(wire))
+            response = self._retry_after_refresh(
+                exc, mark, lambda: self._userinfo_stub.GetUserInfo(wire)
+            )
         return _to_user_info(response)
 
-    def _retry_after_refresh(self, exc: grpc.RpcError, retry: Callable[[], object]) -> object:
+    def _retry_after_refresh(
+        self, exc: grpc.RpcError, mark: Mark, retry: Callable[[], object]
+    ) -> object:
         """On UNAUTHENTICATED (and only when a ``refresh_fn`` was supplied),
         call it exactly once, then invoke ``retry`` exactly once (§9.3).
 
@@ -393,7 +411,11 @@ class AuthzGrpcClient:
         """
         call = cast(grpc.Call, exc)
         if self._refresh_fn is not None and call.code() == grpc.StatusCode.UNAUTHENTICATED:
-            self._refresh_fn()
+            with refreshing_for(mark):
+                self._refresh_fn()
+            # §9 rule 8: not repeated if the session changed since it was sent.
+            if mark.still is not None:
+                mark.still()
             try:
                 return retry()
             except grpc.RpcError as retry_exc:
@@ -461,11 +483,12 @@ class AsyncAuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = token_pb2.ValidateTokenRequest(access_token=_expose(access_token))
+        mark = Mark()
         try:
             response = await self._token_stub.ValidateToken(wire)
         except grpc.RpcError as exc:
             response = await self._retry_after_refresh(
-                exc, lambda: self._token_stub.ValidateToken(wire)
+                exc, mark, lambda: self._token_stub.ValidateToken(wire)
             )
         return _to_validation(cast(token_pb2.ValidateTokenResponse, response))
 
@@ -474,11 +497,12 @@ class AsyncAuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = token_pb2.IntrospectTokenRequest(access_token=_expose(access_token))
+        mark = Mark()
         try:
             response = await self._token_stub.IntrospectToken(wire)
         except grpc.RpcError as exc:
             response = await self._retry_after_refresh(
-                exc, lambda: self._token_stub.IntrospectToken(wire)
+                exc, mark, lambda: self._token_stub.IntrospectToken(wire)
             )
         return _to_introspection(cast(token_pb2.IntrospectTokenResponse, response))
 
@@ -486,28 +510,36 @@ class AsyncAuthzGrpcClient:
         self, subject_id: str, action: str, resource_id: str, scope: str | None = None
     ) -> AccessResult:
         """Async twin of :meth:`AuthzGrpcClient.check_access`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
+        mark = Mark()
         try:
             response = await self._stub.CheckAccess(wire)
         except grpc.RpcError as exc:
-            response = await self._retry_after_refresh(exc, lambda: self._stub.CheckAccess(wire))
+            response = await self._retry_after_refresh(
+                exc, mark, lambda: self._stub.CheckAccess(wire)
+            )
         return _to_decision(response)
 
     async def batch_check(
         self, checks: list[tuple[str, str, str, str | None]]
     ) -> list[AccessResult]:
         """Async twin of :meth:`AuthzGrpcClient.batch_check`."""
+        if not self._token_fn():
+            raise AuthError("no access token available; call login() first")
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
                 for subject_id, action, resource_id, scope in checks
             ]
         )
+        mark = Mark()
         try:
             response = await self._stub.BatchCheckAccess(wire)
         except grpc.RpcError as exc:
             response = await self._retry_after_refresh(
-                exc, lambda: self._stub.BatchCheckAccess(wire)
+                exc, mark, lambda: self._stub.BatchCheckAccess(wire)
             )
         return [_to_decision(result) for result in response.results]
 
@@ -520,16 +552,17 @@ class AsyncAuthzGrpcClient:
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
         wire = userinfo_pb2.GetUserInfoRequest()
+        mark = Mark()
         try:
             response = await self._userinfo_stub.GetUserInfo(wire)
         except grpc.RpcError as exc:
             response = await self._retry_after_refresh(
-                exc, lambda: self._userinfo_stub.GetUserInfo(wire)
+                exc, mark, lambda: self._userinfo_stub.GetUserInfo(wire)
             )
         return _to_user_info(response)
 
     async def _retry_after_refresh(
-        self, exc: grpc.RpcError, retry: Callable[[], Awaitable[object]]
+        self, exc: grpc.RpcError, mark: Mark, retry: Callable[[], Awaitable[object]]
     ) -> object:
         """Async twin of :meth:`AuthzGrpcClient._retry_after_refresh` — on
         UNAUTHENTICATED (and only when a ``refresh_fn`` was supplied),
@@ -537,7 +570,10 @@ class AsyncAuthzGrpcClient:
         any other outcome maps and raises via :meth:`_map_error`."""
         aio_exc = cast(grpc.aio.AioRpcError, exc)
         if self._refresh_fn is not None and aio_exc.code() == grpc.StatusCode.UNAUTHENTICATED:
-            await self._refresh_fn()
+            with refreshing_for(mark):
+                await self._refresh_fn()
+            if mark.still is not None:
+                mark.still()
             try:
                 return await retry()
             except grpc.RpcError as retry_exc:

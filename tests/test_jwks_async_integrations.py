@@ -50,7 +50,7 @@ def _tokens() -> tuple[Any, dict[str, Any], str, str]:
 @pytest.mark.asyncio
 async def test_fastapi_unknown_kid_on_a_slow_endpoint_does_not_delay_a_held_kid_request() -> None:
     _key, jwk, held, unknown = _tokens()
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
     endpoint = _SlowAfterFill(jwk)
     verifier._client.fetch_data = endpoint.fetch_data  # type: ignore[method-assign]
     verifier.get_signing_key(held)  # fill the cache

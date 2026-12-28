@@ -106,7 +106,7 @@ def _feed(responder: Any) -> tuple[RevocationFeed, _CountingFeedTransport]:
 
 
 def _verifier(feed: RevocationFeed | None, jwk: dict[str, Any]) -> JwksVerifier:
-    verifier = JwksVerifier(_BASE_URL, revocation_feed=feed)
+    verifier = JwksVerifier(_BASE_URL, revocation_feed=feed, accept_any_tenant_audience=True)
     verifier._client.fetch_data = lambda: {"keys": [jwk]}  # type: ignore[method-assign]
     return verifier
 

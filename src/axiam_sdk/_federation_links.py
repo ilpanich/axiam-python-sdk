@@ -14,6 +14,19 @@ that happens: the ``403`` is raised as it is. An application that signed its
 user in with a §37 native sign-in cannot link a second provider through these
 operations; it sends the user to the AXIAM console.
 
+**Confirming a change (contract 1.75).** ``start_provider_link``,
+``unlink_provider`` and accepting a link offer need one proof: the current
+password, or the token of a new sign-in at a provider that is already linked.
+``LinkProof`` holds exactly one of the two. ``list_my_provider_links`` says
+which the account has (``step_up``). The SDK never asks for a step-up by itself
+after a ``403``.
+
+**Link offers (contract 1.75, §38.3).** A sign-in through a provider that is
+refused because an account with that address exists raises ``AuthzError`` with a
+``link_offer``. The application shows who would be linked, has the person sign
+in in the ordinary way on the same client, and then accepts. The SDK does
+neither the sign-in nor the accept by itself.
+
 **The SDK does not run the browser leg (§38.1 rule 11).** ``start_provider_link``
 returns an ``authorize_url`` and a ``state``; the application sends the browser
 there, and at its ``redirect_uri`` callback passes the returned ``state`` and
@@ -37,18 +50,55 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, SecretStr
 
-from axiam_sdk._errors import error_from_http_status
+from axiam_sdk._errors import AuthzError, error_from_http_status
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    import httpx
+
     from axiam_sdk._session import _Session
 
 __all__ = [
     "FederationLinkResult",
+    "LinkProof",
     "LinkableProvider",
     "LinkedProvider",
     "MyProviderLinks",
+    "ProviderLinkOffer",
     "ProviderLinkStart",
+    "ProviderLinkStepUp",
 ]
+
+
+class LinkProof:
+    """What confirms a change to the account's provider links: the current password, or
+    the step-up token of ``complete_provider_link_step_up``. It holds exactly one of the
+    two, and shows neither in ``repr()``."""
+
+    __slots__ = ("_member", "_value")
+
+    def __init__(self, member: str, value: SecretStr | str) -> None:
+        """Use :meth:`password` or :meth:`step_up_token`."""
+        self._member = member
+        self._value = value if isinstance(value, SecretStr) else SecretStr(value)
+
+    @staticmethod
+    def password(password: SecretStr | str) -> LinkProof:
+        """The caller's current password (sent as ``current_password``)."""
+        return LinkProof("current_password", password)
+
+    @staticmethod
+    def step_up_token(token: SecretStr | str) -> LinkProof:
+        """The token of a step-up at a provider (sent as ``step_up_token``). It is good
+        for one start, native link, unlink or accept of this session."""
+        return LinkProof("step_up_token", token)
+
+    def __repr__(self) -> str:
+        """Name no member and show no value."""
+        return "LinkProof(**********)"
+
+    def _body(self) -> dict[str, str]:
+        """The one member to put into the request body."""
+        return {self._member: self._value.get_secret_value()}
 
 
 class LinkedProvider(BaseModel):
@@ -65,6 +115,9 @@ class LinkedProvider(BaseModel):
     characters. Show it to the person before calling a link done (§38.1 rule 13)."""
     external_email: str | None = None
     created_at: str
+    can_step_up: bool | None = None
+    """Whether a new sign-in at this provider can confirm a change (contract 1.75).
+    ``None`` from an older server means unknown, not ``False``."""
 
     model_config = {"frozen": True}
 
@@ -90,6 +143,18 @@ class MyProviderLinks(BaseModel):
 
     links: list[LinkedProvider]
     providers: list[LinkableProvider]
+    step_up: str | None = None
+    """How the account confirms a change (contract 1.75): ``password``, ``provider``,
+    ``unavailable`` or a method added later. ``None`` from an older server."""
+    first_password: str | None = None
+    """With ``step_up="unavailable"``: how the account can get a password --
+    ``reset_mail``, ``verify_email_first``, ``administrator`` or a route added
+    later."""
+    managed: bool = False
+    """``True`` when a provider manages the accounts it signs in: the account changes none
+    of its links itself, and those calls are refused with ``reason_code``
+    ``managed_by_provider``. Only an administrator can change them (an invitation still
+    works, so nothing is refused locally). ``False`` from a server that does not send it."""
 
     model_config = {"frozen": True}
 
@@ -118,6 +183,56 @@ class FederationLinkResult(BaseModel):
     model_config = {"frozen": True}
 
 
+class ProviderLinkStepUp(BaseModel):
+    """``complete_provider_link_step_up``: the token that takes the password's place."""
+
+    step_up_token: SecretStr
+    """Pass it as ``LinkProof.step_up_token``."""
+    expires_in_secs: int
+
+    model_config = {"frozen": True, "hide_input_in_errors": True}
+
+
+class ProviderLinkOffer(BaseModel):
+    """``get_provider_link_offer``: who is about to be linked, as the provider said it.
+
+    Show the person both ``external_name`` (when present) and ``external_account``: the
+    account's address is that of the existing account too, so alone it does not show
+    whose provider account this is. An offer does not mean that the account has a
+    password."""
+
+    provider_name: str
+    provider_kind: str
+    federation_config_id: str
+    external_account: str
+    external_name: str | None = None
+    email: str
+    """The address, to fill in on the sign-in page."""
+    org_slug: str
+    tenant_slug: str | None = None
+    """Absent for the organization's own scope."""
+    expires_in_secs: int
+
+    model_config = {"frozen": True}
+
+
+def _federation_sign_in_failure(response: httpx.Response, operation: str) -> Exception:
+    """The error of a refused sign-in through a provider: the §2 mapping, with the link
+    offer of a ``409`` (CONTRACT.md §38.3)."""
+    error = error_from_http_status(
+        response.status_code, f"{operation} request failed", response=response
+    )
+    if response.status_code == 409 and isinstance(error, AuthzError):
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        offer = body.get("link_offer") if isinstance(body, dict) else None
+        if isinstance(offer, str) and offer:
+            error.link_offer = SecretStr(offer)
+    return error
+
+
 def _expose(value: SecretStr | str) -> str:
     """Unwrap a ``SecretStr`` at the point of handing it to the transport."""
     return value.get_secret_value() if isinstance(value, SecretStr) else value
@@ -131,6 +246,50 @@ class _FederationLinksMixin:
     _FL_LIST = "/api/v1/users/me/federation-links"
     _FL_START = "/api/v1/users/me/federation-links/start"
     _FL_COMPLETE = "/api/v1/users/me/federation-links/complete"
+    _FL_STEP_UP_START = "/api/v1/users/me/federation-links/step-up/start"
+    _FL_STEP_UP_COMPLETE = "/api/v1/users/me/federation-links/step-up/complete"
+    _FL_OFFER = "/api/v1/auth/federation/link-offer"
+    _FL_OFFER_DECLINE = "/api/v1/auth/federation/link-offer/decline"
+    _FL_OFFER_COMPLETE = "/api/v1/users/me/federation-links/offer/complete"
+
+    @staticmethod
+    def _link_proof_start_body(
+        federation_config_id: str,
+        redirect_uri: str,
+        proof: LinkProof,
+        invitation_token: SecretStr | str | None,
+    ) -> dict[str, Any]:
+        """``StartFederationLinkRequest`` with the proof's one member."""
+        body: dict[str, Any] = {
+            "federation_config_id": federation_config_id,
+            "redirect_uri": redirect_uri,
+            **proof._body(),
+        }
+        if invitation_token is not None:
+            body["invitation_token"] = _expose(invitation_token)
+        return body
+
+    @staticmethod
+    def _link_offer_body(offer: SecretStr | str, proof: LinkProof | None = None) -> dict[str, str]:
+        """The offer, with the proof's member when there is one."""
+        return {"offer": _expose(offer), **(proof._body() if proof else {})}
+
+    def _parse_step_up(self, response: Any) -> ProviderLinkStepUp:
+        """Parse a step-up completion."""
+        if response.status_code != 200:
+            raise self._link_failure(response, "complete_provider_link_step_up")
+        return ProviderLinkStepUp.model_validate(response.json())
+
+    def _parse_link_offer(self, response: Any) -> ProviderLinkOffer:
+        """Parse a ``LinkOfferResponse``."""
+        if response.status_code != 200:
+            raise self._link_failure(response, "get_provider_link_offer")
+        return ProviderLinkOffer.model_validate(response.json())
+
+    def _parse_declined(self, response: Any) -> None:
+        """A decline answers ``204``, also when the offer is already gone."""
+        if response.status_code not in (200, 204):
+            raise self._link_failure(response, "decline_provider_link_offer")
 
     @staticmethod
     def _link_start_body(
@@ -189,10 +348,12 @@ class _FederationLinksMixin:
             raise self._link_failure(response, "list_my_provider_links")
         return MyProviderLinks.model_validate(response.json())
 
-    def _parse_link_start(self, response: Any) -> ProviderLinkStart:
+    def _parse_link_start(
+        self, response: Any, operation: str = "start_provider_link"
+    ) -> ProviderLinkStart:
         """Parse a ``StartFederationLinkResponse``."""
         if response.status_code != 200:
-            raise self._link_failure(response, "start_provider_link")
+            raise self._link_failure(response, operation)
         return ProviderLinkStart.model_validate(response.json())
 
     def _parse_link_result(self, response: Any, operation: str) -> FederationLinkResult:
@@ -201,7 +362,7 @@ class _FederationLinksMixin:
             raise self._link_failure(response, operation)
         return FederationLinkResult.model_validate(response.json())
 
-    def _parse_unlinked(self, response: Any) -> None:
+    def _parse_unlinked(self, response: Any, operation: str = "unlink_provider") -> None:
         """An unlink answers ``204``."""
         if response.status_code not in (200, 204):
-            raise self._link_failure(response, "unlink_provider")
+            raise self._link_failure(response, operation)

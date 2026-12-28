@@ -304,6 +304,10 @@ EXACTLY_ONE_OF = {"ParseSamlSpMetadata"}
 #: function in ``axiam_sdk.management._checks`` taking the request body.
 PRECHECKS: dict[str, str] = {
     "saml.parse_sp_metadata": "parse_sp_metadata_exactly_one",
+    # §5.2.3 rule 1: an empty tenant scope is neither sent nor silently dropped.
+    "roles.assign_to_user": "tenant_scope_not_empty",
+    "roles.assign_to_group": "tenant_scope_not_empty",
+    "roles.assign_to_service_account": "tenant_scope_not_empty",
 }
 
 #: The body the generated surface test sends to an operation with a PRECHECK --
@@ -746,7 +750,13 @@ DEFAULT_TRUE_FIELDS = {"inherit"}
 #: it, and CONTRACT §27.15 note 6 (contract 1.60) has such a response decode as
 #: ``false`` -- the SHA-2-only acceptance a configuration has unless an
 #: administrator turned the escape hatch on.
-DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures"}
+#: ``manages_accounts`` and the token-exchange block's ``single_use`` are the
+#: same for a server up to 1.7.1 (CONTRACT §27.17 (p), contract 1.75).
+DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures", "manages_accounts", "single_use"}
+
+#: The empty-list counterpart: ``token_exchange.allowed_client_ids`` of a server
+#: up to 1.7.1.
+DEFAULT_EMPTY_LIST_FIELDS = {"allowed_client_ids"}
 
 
 def field_lines(
@@ -763,11 +773,18 @@ def field_lines(
     alias = f'Field(alias="{name}")' if ident != name else None
     default_true = required and name in DEFAULT_TRUE_FIELDS
     default_false = required and name in DEFAULT_FALSE_FIELDS
+    default_empty = required and name in DEFAULT_EMPTY_LIST_FIELDS
 
     if default_true:
         default = f' = Field(default=True, alias="{name}")' if alias else " = True"
     elif default_false:
         default = f' = Field(default=False, alias="{name}")' if alias else " = False"
+    elif default_empty:
+        default = (
+            f' = Field(default_factory=list, alias="{name}")'
+            if alias
+            else (" = Field(default_factory=list)")
+        )
     elif required:
         default = f" = {alias}" if alias else ""
     elif annotation.endswith("| None"):
@@ -832,6 +849,16 @@ def open_enum_values(schema: Any) -> list[str]:
     return []
 
 
+#: What the contract says a schema means and the spec's description does not.
+SCHEMA_NOTES = {
+    "UserAttributeMap": (
+        "``external_id`` is what binds an AXIAM account to its directory entry, so map it "
+        "only to an attribute that users cannot write on their own entry (the default is "
+        "``entryUUID`` / ``objectGUID``)."
+    ),
+}
+
+
 def emit_model_class(
     class_name: str,
     props: dict[str, Any],
@@ -845,6 +872,8 @@ def emit_model_class(
     # exactly-one-of shapes, which are not updates at all.
     all_optional = bool(props) and not required and class_name not in EXACTLY_ONE_OF
     text = description or f"``{class_name}`` (generated from openapi.json)."
+    if note := SCHEMA_NOTES.get(class_name):
+        text += f"\n\n{note}"
     if all_optional:
         text += (
             "\n\nEvery field is optional, so this is a **sparse** body: what you leave "

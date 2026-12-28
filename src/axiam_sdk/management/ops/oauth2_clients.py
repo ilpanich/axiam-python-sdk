@@ -170,6 +170,25 @@ def _call_list_registration_tokens(
     )
 
 
+def _call_revoke_registration_token(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    token_id: str,
+) -> ManagementCall:
+    """Build the ``oauth2_clients.revoke_registration_token`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    token_id = require_uuid(token_id, "token_id", "oauth2_clients.revoke_registration_token")
+    return ManagementCall(
+        operation="oauth2_clients.revoke_registration_token",
+        method="DELETE",
+        path_template="/api/v1/oauth2-clients/registration-tokens/{token_id}",
+        path=f"/api/v1/oauth2-clients/registration-tokens/{token_id}",
+    )
+
+
 class Oauth2ClientsApi:
     """The ``oauth2_clients`` namespace handle.
 
@@ -285,6 +304,17 @@ class Oauth2ClientsApi:
             _call_list_registration_tokens(self._client, self._scope),
         )
         return [models.RegistrationTokenResponse.model_validate(item) for item in raw or []]
+
+    def revoke_registration_token(self, token_id: str) -> None:
+        """``DELETE /api/v1/oauth2-clients/registration-tokens/{token_id}``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        send_management(
+            self._client,
+            _call_revoke_registration_token(self._client, self._scope, token_id),
+        )
 
 
 class AsyncOauth2ClientsApi:
@@ -405,3 +435,14 @@ class AsyncOauth2ClientsApi:
             _call_list_registration_tokens(self._client, self._scope),
         )
         return [models.RegistrationTokenResponse.model_validate(item) for item in raw or []]
+
+    async def revoke_registration_token(self, token_id: str) -> None:
+        """``DELETE /api/v1/oauth2-clients/registration-tokens/{token_id}``
+
+        Not retried on failure (§27.4 rule 8): every write on this surface
+        is issued exactly once, including the ones that look idempotent.
+        """
+        await send_management_async(
+            self._client,
+            _call_revoke_registration_token(self._client, self._scope, token_id),
+        )

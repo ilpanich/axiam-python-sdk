@@ -150,6 +150,11 @@ RoleBinding = str | ScopedRoleBinding
 ``str`` — no resource, so no inheritance question) or a
 :class:`ScopedRoleBinding` (an object naming a resource and, optionally,
 ``inherit: false``). CONTRACT §27.6.1 addition 2, contract 1.51.
+
+One role may be bound to one subject at several resources, and tenant-wide besides (contract
+1.75). The scopes listed for a subject and role are the **complete** list: ``apply`` removes a
+direct assignment of that role on any other scope. A role the subject's ``roles`` does not name is
+left alone.
 """
 
 

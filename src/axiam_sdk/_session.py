@@ -22,16 +22,26 @@ kwarg — see ``sync_client``/``async_client`` below.
 
 from __future__ import annotations
 
+import asyncio
+import copy
+import functools
 import http.cookiejar
 import os
 import ssl
 import tempfile
 import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import SecretStr
 
+from axiam_sdk import _send_mark
+from axiam_sdk._errors import AuthError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
@@ -41,6 +51,40 @@ if TYPE_CHECKING:
     from http.cookiejar import CookieJar
 
     from axiam_sdk._client import _PrincipalScope
+
+
+class _StampingClient(httpx.Client):
+    """The session's sync transport. ``build_request`` merges the jar's cookies, so it notes the
+    credential epoch first: an answer is committed only under the epoch of the cookies it was
+    asked with."""
+
+    def __init__(self, session: _Session, **kwargs: Any) -> None:
+        """Bind to ``session``; ``kwargs`` are :class:`httpx.Client`'s."""
+        super().__init__(**kwargs)
+        self._session = session
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        """:meth:`httpx.Client.build_request`, stamped."""
+        epoch = self._session.credential_epoch
+        request = super().build_request(*args, **kwargs)
+        request.extensions.setdefault(_send_mark.EPOCH_EXTENSION, epoch)
+        return request
+
+
+class _StampingAsyncClient(httpx.AsyncClient):
+    """Async twin of :class:`_StampingClient`."""
+
+    def __init__(self, session: _Session, **kwargs: Any) -> None:
+        """Bind to ``session``; ``kwargs`` are :class:`httpx.AsyncClient`'s."""
+        super().__init__(**kwargs)
+        self._session = session
+
+    def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+        """:meth:`httpx.AsyncClient.build_request`, stamped."""
+        epoch = self._session.credential_epoch
+        request = super().build_request(*args, **kwargs)
+        request.extensions.setdefault(_send_mark.EPOCH_EXTENSION, epoch)
+        return request
 
 
 def validate_custom_ca(custom_ca: object) -> str | ssl.SSLContext | None:
@@ -122,6 +166,105 @@ _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 _DEFAULT_CONNECT_TIMEOUT = 10.0
 _DEFAULT_READ_TIMEOUT = 30.0
+
+#: The cookies that make up a session, replaced as one by a sign-in.
+_SESSION_COOKIES = frozenset({"axiam_access", "axiam_refresh", "axiam_csrf"})
+
+
+def _withhold_session(request: httpx.Request) -> None:
+    """§9 rule 10: a sign-in carries nothing of the session before it -- no session cookie, CSRF
+    header or bearer. The federation binding cookie is not part of a session and stays."""
+    request.headers.pop("X-CSRF-Token", None)
+    request.headers.pop("Authorization", None)
+    sent = request.headers.pop("Cookie", "")
+    kept = [
+        pair
+        for pair in (part.strip() for part in sent.split(";"))
+        if pair and pair.partition("=")[0] not in _SESSION_COOKIES
+    ]
+    if kept:
+        request.headers["Cookie"] = "; ".join(kept)
+
+
+class _SessionJar(http.cookiejar.CookieJar):
+    """The session's jar. ``httpx`` stores a response's cookies as soon as it arrives, whoever
+    sent the request; this jar ignores that, and takes cookies only through :meth:`commit`, once
+    the SDK has decided that the response belongs to the current session (§9 rule 10)."""
+
+    def __init__(self) -> None:
+        """An empty jar that stores nothing by itself."""
+        super().__init__()
+        self._committing = threading.local()
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        """Do nothing, unless :meth:`commit` is what asks."""
+        if getattr(self._committing, "on", False):
+            super().extract_cookies(response, request)
+
+    def commit(self, response: httpx.Response) -> None:
+        """Store the cookies ``response`` sets."""
+        self._committing.on = True
+        try:
+            httpx.Cookies(self).extract_cookies(response)
+        finally:
+            self._committing.on = False
+
+
+def _best_cookie(jar: http.cookiejar.CookieJar, name: str) -> str | None:
+    """The value of the cookie ``name`` with the longest path, if the jar holds one."""
+    matches = [cookie for cookie in jar if cookie.name == name]
+    if not matches:
+        return None
+    return max(matches, key=lambda cookie: len(cookie.path or "")).value
+
+
+class _UntilDeadline(httpx.SyncByteStream):
+    """A response body that may not arrive past ``end``. ``httpx``'s read timeout bounds each
+    read only, so a server that trickles bytes would otherwise never be given up on."""
+
+    def __init__(self, stream: httpx.SyncByteStream, end: float, request: httpx.Request) -> None:
+        """Read ``stream`` until ``end``, on the monotonic clock."""
+        self._stream, self._end, self._request = stream, end, request
+
+    def __iter__(self) -> Iterator[bytes]:
+        """The body's chunks, giving up once the deadline has passed."""
+        for chunk in self._stream:
+            if time.monotonic() > self._end:
+                raise httpx.ReadTimeout("the total deadline passed", request=self._request)
+            yield chunk
+
+    def close(self) -> None:
+        """Close the wrapped stream."""
+        self._stream.close()
+
+
+@dataclass
+class _Detached:
+    """The credentials a logout took with it (§9 rule 9). Nothing here goes back into the
+    session."""
+
+    jar: http.cookiejar.CookieJar
+    csrf: str | None
+    #: The session held a device token, which names no session at the server.
+    sessionless: bool
+    org_id: str | None
+    #: The refresh of this session that was on the wire, if one was.
+    inflight: Future[httpx.Response] | None
+
+    def access_cookie(self) -> str | None:
+        """The detached access cookie, expired or not."""
+        return _best_cookie(self.jar, "axiam_access")
+
+    def live_cookie(self, name: str) -> str | None:
+        """The detached cookie ``name``, unless it has expired."""
+        now = time.time()
+        live = [c for c in self.jar if c.name == name and not c.is_expired(int(now))]
+        return live[0].value if live else None
+
+    def absorb(self, response: httpx.Response) -> None:
+        """Take a private refresh's cookies and CSRF token, for this logout only."""
+        httpx.Cookies(self.jar).extract_cookies(response)
+        self.csrf = response.headers.get("X-CSRF-Token") or self.csrf
 
 
 def _refusing_jar() -> http.cookiejar.CookieJar:
@@ -255,7 +398,11 @@ class _Session:
         # and handing that same instance's `.jar` to both — see module
         # docstring for why constructing a fresh wrapper per client does
         # NOT share state.
-        self._cookies = httpx.Cookies()
+        self._jar = _SessionJar()
+        self._cookies = httpx.Cookies(self._jar)
+        # The bound on a whole sign-in, refresh or logout, body included (§9 rule 10).
+        connect = self._timeout.connect or _DEFAULT_CONNECT_TIMEOUT
+        self.deadline: float = connect + (self._timeout.read or _DEFAULT_READ_TIMEOUT)
 
         self._csrf_token: str | None = None
         self._csrf_lock = threading.Lock()
@@ -280,6 +427,28 @@ class _Session:
         # Shared single-flight refresh guard (19-02) — one instance for
         # both the sync and async REST call paths on this session.
         self.refresh_guard = RefreshGuard()
+
+        # CONTRACT.md §9 rules 8 and 10: every request belongs to the session it was sent
+        # under. The epoch moves at each session change: a sign-in adopted, a logout, a close.
+        self._epoch_lock = threading.RLock()
+        self.credential_epoch = 0
+        self.changed_at = 0
+        #: How often the session was ended (logout, close): a sign-in begun before is refused.
+        self.ended = 0
+        # Sign-ins are ordered by their start: `_adopted` is that of the one adopted last.
+        self._started = 0
+        self._adopted = 0
+        #: When a refresh last renewed the session's access token (the send clock).
+        self.renewed_at = 0
+        #: The signed-in account's own tenant, where its sign-in named one (§5.2.2).
+        self.principal_tenant_id: str | None = None
+        #: Set by a logout, cleared by the next credential: authenticated calls are then
+        #: refused without a wire call.
+        self.signed_out = False
+        #: The organization UUID of the session, from its access token.
+        self.org_id: str | None = None
+        #: The session refresh on the wire, for a logout to take its result.
+        self._inflight: Future[httpx.Response] | None = None
 
         self._logger = logger
 
@@ -327,9 +496,242 @@ class _Session:
         `observed` baseline must not survive into one that has nothing to
         refresh against.
         """
-        self._cookies.jar.clear()
-        self.refresh_guard = RefreshGuard()
-        self.bearer_token = token
+        ticket = _send_mark.signing_in.get()
+        with self._epoch_lock:
+            if ticket is not None:
+                self.require_live(ticket)
+                self._adopted = ticket.started
+            self.principal_tenant_id = None
+            self._bump()
+            self._cookies.jar.clear()
+            with self._csrf_lock:
+                self._csrf_token = None
+            self.refresh_guard.reset()
+            self._inflight = None
+            self.org_id = None
+            self.bearer_token = token
+            self.signed_out = False
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Held while the session changes, so that nothing is committed in between."""
+        return self._epoch_lock
+
+    def _bump(self) -> None:
+        """Note a session change. Called with the lock held."""
+        self.credential_epoch += 1
+        self.changed_at = _send_mark.tick()
+
+    def signing_in_now(self) -> bool:
+        """Whether the caller is inside a sign-in of this session."""
+        ticket = _send_mark.signing_in.get()
+        return ticket is not None and ticket.session is self
+
+    @contextmanager
+    def signing_in(self) -> Iterator[None]:
+        """Surround a sign-in: its answer is held back until :meth:`adopt` takes it. A sign-in
+        that falls back to another one stays the same sign-in."""
+        outer = _send_mark.signing_in.get()
+        if outer is not None and outer.session is self:
+            yield
+            return
+        with self._epoch_lock:
+            self._started += 1
+            ticket = _send_mark.SignIn(self, self.ended, self._started)
+        reset = _send_mark.signing_in.set(ticket)
+        try:
+            yield
+        finally:
+            _send_mark.signing_in.reset(reset)
+
+    def require_live(self, ticket: _send_mark.SignIn) -> None:
+        """Raise if a logout or close happened since the sign-in began, or if a sign-in started
+        after it has been adopted."""
+        if self.closed or ticket.ended != self.ended:
+            raise AuthError("the session was ended while the sign-in was in flight")
+        if ticket.started < self._adopted:
+            raise AuthError("a sign-in started after this one has already been adopted")
+
+    def adopt(
+        self, ticket: _send_mark.SignIn, decode: Callable[[str], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Make the sign-in's answer the session, in one step, and return its access claims.
+
+        Everything that can fail is checked before anything changes, so an answer that yields
+        no session leaves the previous one whole.
+        """
+        response = ticket.response
+        with self._epoch_lock:
+            self.require_live(ticket)
+            received = http.cookiejar.CookieJar()
+            if response is not None:
+                httpx.Cookies(received).extract_cookies(response)
+            access = _best_cookie(received, "axiam_access")
+            if response is None or not access:
+                raise AuthError("server response did not set the axiam_access cookie")
+            claims = decode(access)
+            self._adopted = ticket.started
+            self.principal_tenant_id = None
+            self._bump()
+            for cookie in list(self._jar):
+                if cookie.name in _SESSION_COOKIES:
+                    self._jar.clear(cookie.domain, cookie.path, cookie.name)
+            self._jar.commit(response)
+            with self._csrf_lock:
+                self._csrf_token = response.headers.get("X-CSRF-Token") or None
+            self.refresh_guard.reset()
+            self.refresh_guard.seed(
+                access, _best_cookie(received, "axiam_refresh"), claims.get("exp")
+            )
+            self._inflight = None
+            self.org_id = claims.get("org_id")
+            self.bearer_token = None
+            self.signed_out = False
+            return claims
+
+    def bind_to_sender(self) -> None:
+        """Refuse a refresh asked for on behalf of a request sent under an earlier session,
+        and leave the sender a check to run again right before it repeats the request."""
+        mark = _send_mark.current.get()
+        if mark is None:
+            return
+        with self._epoch_lock:
+            if self.changed_at > mark.sent_at:
+                raise AuthError("the session changed while the request was in flight")
+            mark.still = functools.partial(self.require_current, self.credential_epoch)
+
+    def refresh_epoch(self) -> int:
+        """The epoch a refresh starting now belongs to."""
+        return self.credential_epoch
+
+    def require_same_session(self, epoch: int, attempt: int) -> None:
+        """Before a §16 attempt: a repeat is only sent under the session the first one was."""
+        if attempt > 1:
+            self.require_current(epoch)
+
+    def require_current(self, epoch: int) -> None:
+        """Raise ``AuthError`` if the session changed, or closed, since ``epoch``."""
+        if epoch != self.credential_epoch or self.closed:
+            raise AuthError("the session changed while the request was in flight")
+
+    def sending_refresh(self, epoch: int) -> Future[httpx.Response]:
+        """The last step before a refresh is sent: check that its session is still the current
+        one, and note that its refresh token is now in use."""
+        flight: Future[httpx.Response] = Future()
+        flight.set_running_or_notify_cancel()
+        with self._epoch_lock:
+            self.require_current(epoch)
+            self._inflight = flight
+        return flight
+
+    def refresh_failed(
+        self, epoch: int, flight: Future[httpx.Response], error: BaseException
+    ) -> None:
+        """The refresh got no answer."""
+        flight.set_exception(
+            error if isinstance(error, Exception) else AuthError("the refresh was abandoned")
+        )
+        with self._epoch_lock:
+            if epoch == self.credential_epoch:
+                self._inflight = None
+
+    def commit_refresh(self, epoch: int, response: httpx.Response) -> None:
+        """Take a refresh response's cookies and CSRF token into the session, unless it is
+        late, in which case nothing of it is kept."""
+        with self._epoch_lock:
+            self.require_current(epoch)
+            self._inflight = None
+            self._jar.commit(response)
+            self._capture_csrf(response)
+            self.renewed_at = _send_mark.tick()
+
+    def store(self, epoch: int, response: httpx.Response) -> None:
+        """Take the cookies and CSRF token of an answer into the session, if it was sent under
+        the current one (§9 rule 10)."""
+        with self._epoch_lock:
+            if epoch == self.credential_epoch and not self.closed:
+                self._jar.commit(response)
+                self._capture_csrf(response)
+
+    def _received(
+        self, ticket: _send_mark.SignIn | None, epoch: int, response: httpx.Response
+    ) -> None:
+        """Hold a sign-in's answer for :meth:`adopt`; store any other one, if it is current."""
+        if ticket is not None and ticket.session is self:
+            ticket.response = response
+        else:
+            self.store(epoch, response)
+
+    def send_refresh_sync(self, request: httpx.Request) -> httpx.Response:
+        """Send the refresh on the transport that stores no cookie, under the total deadline."""
+        self._prepare_request(request)
+        return self.exchange_sync(self.bare_sync_client, request)
+
+    async def send_refresh_async(self, request: httpx.Request) -> httpx.Response:
+        """Async twin of :meth:`send_refresh_sync`."""
+        self._prepare_request(request)
+        return await self.exchange_async(self.bare_async_client, request)
+
+    def exchange_sync(self, client: httpx.Client, request: httpx.Request) -> httpx.Response:
+        """Send ``request`` and read the answer, body included, within the total deadline."""
+        end = time.monotonic() + self.deadline
+        response = client.send(request, stream=True)
+        try:
+            if isinstance(response.stream, httpx.SyncByteStream):
+                response.stream = _UntilDeadline(response.stream, end, request)
+            response.read()
+        finally:
+            response.close()
+        return response
+
+    async def exchange_async(
+        self, client: httpx.AsyncClient, request: httpx.Request
+    ) -> httpx.Response:
+        """Async twin of :meth:`exchange_sync`."""
+        try:
+            return await asyncio.wait_for(client.send(request), self.deadline)
+        except TimeoutError:
+            raise httpx.ReadTimeout("the total deadline passed", request=request) from None
+
+    def url(self, path: str) -> httpx.URL:
+        """``path`` under this session's base URL."""
+        return httpx.URL(self.base_url.rstrip("/") + path)
+
+    def detach(self) -> _Detached:
+        """End the session here: take its credentials out, for a logout to send."""
+        with self._epoch_lock:
+            jar = http.cookiejar.CookieJar()
+            for cookie in self._jar:
+                jar.set_cookie(copy.copy(cookie))
+            detached = _Detached(
+                jar=jar,
+                csrf=self._get_csrf_token(),
+                sessionless=self.bearer_token is not None,
+                org_id=self.org_id,
+                inflight=self._inflight,
+            )
+            self.end()
+            self.signed_out = True
+            return detached
+
+    def end(self) -> None:
+        """Forget the session; a sign-in or request still in flight can no longer restore it."""
+        with self._epoch_lock:
+            self.ended += 1
+            self._bump()
+            self.forget_session()
+
+    def forget_session(self) -> None:
+        """Drop the cookies, the CSRF token, the cached tokens and any device credential."""
+        with self._epoch_lock:
+            self._jar.clear()
+            with self._csrf_lock:
+                self._csrf_token = None
+            self.refresh_guard.reset()
+            self.bearer_token = None
+            self.org_id = None
+            self.principal_tenant_id = None
+            self._inflight = None
 
     def clear_bearer_credential(self) -> None:
         """Forget the adopted device credential, if any."""
@@ -413,7 +815,8 @@ class _Session:
         in ``__init__`` (avoids opening a sync connection pool a purely
         async caller never needs)."""
         if self._sync_client is None:
-            self._sync_client = httpx.Client(
+            self._sync_client = _StampingClient(
+                self,
                 base_url=self.base_url,
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
@@ -427,7 +830,8 @@ class _Session:
         """Lazily-built async httpx client — constructed on first use, not
         in ``__init__``."""
         if self._async_client is None:
-            self._async_client = httpx.AsyncClient(
+            self._async_client = _StampingAsyncClient(
+                self,
                 base_url=self.base_url,
                 cookies=self._shared_jar(),
                 timeout=self._timeout,
@@ -486,19 +890,20 @@ class _Session:
         """Response hook: note the key-exchange group the response's connection negotiated.
 
         CONTRACT.md §6.2 rule 5. Reads the TLS object of the connection the response came over;
-        a stack that cannot report the group (Python before 3.15, a mocked transport) leaves the
-        last known value alone. Never fails the request.
+        a stack that cannot name the group (Python before 3.15) gives ``"unknown"``. A response
+        without a TLS connection (plain HTTP, a mocked transport) changes nothing. Never fails the
+        request.
         """
         stream = response.extensions.get("network_stream")
         get_extra_info = getattr(stream, "get_extra_info", None)
         if get_extra_info is None:
             return
         try:
-            group = negotiated_group(get_extra_info("ssl_object"))
+            ssl_object = get_extra_info("ssl_object")
         except Exception:  # noqa: BLE001 - a diagnostic must never fail a request
             return
-        if group is not None:
-            self.negotiated_key_exchange_group = group
+        if ssl_object is not None:
+            self.negotiated_key_exchange_group = negotiated_group(ssl_object)
 
     async def _arecord_negotiated_group(self, response: httpx.Response) -> None:
         """Async twin of :meth:`_record_negotiated_group` (httpx awaits async-client hooks)."""
@@ -540,6 +945,9 @@ class _Session:
         if req_host and req_host != self._base_host:
             return
         request.headers["X-Tenant-ID"] = self.tenant_slug
+        if self.signing_in_now():
+            _withhold_session(request)
+            return
         if request.headers.get("Cookie") == "":
             # An explicit empty ``Cookie`` withholds the session (§6.1 rule 6, §20.2
             # rule 1): its CSRF half goes with it -- a request authenticating by an
@@ -589,8 +997,14 @@ class _Session:
         ``tests/test_oidc_introspect_revoke.py``) will silently break.
         """
         self._prepare_request(request)
-        response = self.sync_client.send(request)
-        self._capture_csrf(response)
+        ticket = _send_mark.signing_in.get()
+        # The epoch the request was built under, with its cookies: not the one current now.
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
+        if ticket is None:
+            response = self.sync_client.send(request)
+        else:
+            response = self.exchange_sync(self.sync_client, request)
+        self._received(ticket, epoch, response)
         return response
 
     async def _send_async(self, request: httpx.Request) -> httpx.Response:
@@ -600,8 +1014,14 @@ class _Session:
         cannot reach the §9 single-flight refresh guard. See
         :meth:`_send_sync` for the full explanation."""
         self._prepare_request(request)
-        response = await self.async_client.send(request)
-        self._capture_csrf(response)
+        ticket = _send_mark.signing_in.get()
+        # The epoch the request was built under, with its cookies: not the one current now.
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
+        if ticket is None:
+            response = await self.async_client.send(request)
+        else:
+            response = await self.exchange_async(self.async_client, request)
+        self._received(ticket, epoch, response)
         return response
 
     def _credential_free_request(
@@ -640,20 +1060,21 @@ class _Session:
         Deliberately does not go through :meth:`_send_sync`: that choke
         point's ``_prepare_request`` step is where this SDK's *own* session
         state (the CSRF echo) is attached to an outgoing request, and a
-        credential-free call must carry none of it. The response's own
-        ``Set-Cookie``/``X-CSRF-Token`` are still captured exactly as
-        :meth:`_send_sync` captures them — what comes back on a successful
-        ``finish`` is a brand-new session to adopt, not a continuation of
-        whatever session existed before the call.
+        credential-free call must carry none of it. The answer is treated as
+        :meth:`_send_sync` treats one.
         """
-        response = self.sync_client.send(request)
-        self._capture_csrf(response)
+        ticket = _send_mark.signing_in.get()
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
+        response = self.exchange_sync(self.sync_client, request)
+        self._received(ticket, epoch, response)
         return response
 
     async def _send_async_credential_free(self, request: httpx.Request) -> httpx.Response:
         """Async twin of :meth:`_send_sync_credential_free`."""
-        response = await self.async_client.send(request)
-        self._capture_csrf(response)
+        ticket = _send_mark.signing_in.get()
+        epoch = request.extensions.get(_send_mark.EPOCH_EXTENSION, self.credential_epoch)
+        response = await self.exchange_async(self.async_client, request)
+        self._received(ticket, epoch, response)
         return response
 
     def cookie_value(self, name: str) -> str | None:
@@ -669,16 +1090,13 @@ class _Session:
         (longest) path, since that is always the one the most recent
         request/response actually targeted.
         """
-        matches = [cookie for cookie in self._cookies.jar if cookie.name == name]
-        if not matches:
-            return None
-        best = max(matches, key=lambda cookie: len(cookie.path or ""))
-        return best.value
+        return _best_cookie(self._jar, name)
 
     def close(self) -> None:
         """Close the sync httpx client, if constructed (D-19). Never
         constructs a client merely to close it."""
         self.closed = True
+        self.end()
         if self._sync_client is not None:
             self._sync_client.close()
         if self._bare_sync_client is not None:
@@ -688,6 +1106,7 @@ class _Session:
         """Close the async httpx client, if constructed (D-19). Never
         constructs a client merely to close it."""
         self.closed = True
+        self.end()
         if self._async_client is not None:
             await self._async_client.aclose()
         if self._bare_async_client is not None:

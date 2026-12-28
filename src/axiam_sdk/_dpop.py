@@ -52,6 +52,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 from collections.abc import Mapping
@@ -61,6 +62,7 @@ from urllib.parse import urlsplit, urlunsplit
 import jwt
 
 from ._errors import AuthError
+from ._time_claims import unverified_invalid_time_claim
 
 #: §21.7.2 check 7 — the ``iat`` acceptance window, applied in **both**
 #: directions. RFC 9449 recommends a small window and does not fix a number;
@@ -321,6 +323,9 @@ def verify_dpop_proof(
     except Exception as exc:  # PyJWK raises a variety of types
         raise AuthError(f"DPoP proof jwk is not a usable public key: {exc}") from exc
 
+    if (name := unverified_invalid_time_claim(proof)) is not None:
+        raise AuthError(f"DPoP proof {name} claim is not a JSON number in the accepted range")
+
     try:
         claims = jwt.decode(
             proof,
@@ -358,10 +363,11 @@ def verify_dpop_proof(
     # as suspect as a stale one: it is how a clock-skew allowance gets turned
     # into a long-lived proof.
     iat = claims.get("iat")
-    if not isinstance(iat, (int, float)) or isinstance(iat, bool):
+    if iat is None:
         raise AuthError("DPoP proof iat must be a number")
     current = time.time() if now is None else now
-    if abs(current - float(iat)) > leeway_seconds:
+    # A leeway that is not finite would accept a proof of any age.
+    if not (math.isfinite(leeway_seconds) and abs(current - float(iat)) <= leeway_seconds):
         raise AuthError(f"DPoP proof iat is outside the {leeway_seconds}s freshness window")
 
     # Check 9 — ath ties the proof to this specific access token.
@@ -382,7 +388,8 @@ def verify_dpop_proof(
     jti = claims.get("jti")
     if not isinstance(jti, str) or not jti:
         raise AuthError("DPoP proof is missing a non-empty jti")
-    if not jti_store.claim(jti, float(iat) + leeway_seconds):
+    # One second past the window, which includes its far end.
+    if not jti_store.claim(jti, float(iat) + leeway_seconds + 1):
         raise AuthError("DPoP proof jti has already been used (replay)")
 
     return jkt

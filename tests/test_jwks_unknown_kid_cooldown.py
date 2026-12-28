@@ -35,7 +35,9 @@ def _token(key, kid: str | None, claims=None) -> str:
 
 
 def _verifier(jwks):
-    verifier = JwksVerifier(BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks")
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", accept_any_tenant_audience=True
+    )
     endpoint = FakeJwksEndpoint(jwks)
     verifier._client.fetch_data = endpoint._fetch_data  # type: ignore[method-assign]
     endpoint._client = verifier._client
@@ -103,7 +105,9 @@ def test_logout_reason_codes_are_never_none() -> None:
 
 def test_an_outage_on_a_cold_cache_costs_at_most_one_fetch_per_window() -> None:
     key, jwk = make_ed25519_keypair_and_jwk("good")
-    verifier = JwksVerifier(BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks")
+    verifier = JwksVerifier(
+        BASE_URL, jwks_url=f"{BASE_URL}/oauth2/jwks", accept_any_tenant_audience=True
+    )
     calls = 0
     up = False
 

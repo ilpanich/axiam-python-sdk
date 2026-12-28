@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -51,7 +52,12 @@ from typing import Any, Literal
 
 from aio_pika.abc import AbstractChannel, AbstractIncomingMessage
 
-from axiam_sdk.amqp._hmac import cut_trailing_signature, strict_json_object, verify_and_decode
+from axiam_sdk.amqp._hmac import (
+    cut_trailing_signature,
+    require_signing_key,
+    strict_json_object,
+    verify_and_decode,
+)
 from axiam_sdk.amqp._replay import (
     DEFAULT_SKEW_SECONDS,
     MIN_KEY_VERSION,
@@ -246,7 +252,8 @@ def _verify(
     if event["key_version"] < MIN_KEY_VERSION:  # (6)
         return None, "key_version"
     reference = now if now is not None else datetime.now(UTC)
-    if abs((reference - _parse_rfc3339(event["issued_at"])).total_seconds()) > skew_seconds:  # (7)
+    age = (reference - _parse_rfc3339(event["issued_at"])).total_seconds()
+    if not (math.isfinite(skew_seconds) and abs(age) <= skew_seconds):  # (7)
         return None, "stale"
     if not nonce_store.check_and_record(event["nonce"]):  # (8), recorded only now
         return None, "replay"
@@ -280,6 +287,21 @@ def _log_discard(
             "reason": reason,
         },
     )
+
+
+def _release_nonce(nonce_store: NonceStore, nonce: str, logger: logging.Logger) -> None:
+    """Call the store's optional ``forget`` (:meth:`NonceStore.forget`). Neither a store without
+    it nor one that fails may stop the requeue."""
+    forget = getattr(nonce_store, "forget", None)
+    if forget is None:
+        return
+    try:
+        forget(nonce)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "nonce release failed (%s): the redelivery may be refused as a replay",
+            type(exc).__name__,
+        )
 
 
 async def _on_message(
@@ -322,7 +344,7 @@ async def _on_message(
     nack and one security event, and the caller goes on to the next delivery.
     """
     if nonce_store is None:
-        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds)
+        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds + 1)
 
     async with message.process(ignore_processed=True):
         # Verification MUST happen before anything else touches the body — the handler must
@@ -348,7 +370,9 @@ async def _on_message(
             await message.nack(requeue=False)
             return
         except Exception:
-            # Transient/retryable handler error: requeue.
+            # Transient/retryable handler error: give the nonce back, then requeue,
+            # or the redelivery is discarded as a replay.
+            _release_nonce(nonce_store, event["nonce"], logger)
             await message.nack(requeue=True)
             return
 
@@ -387,7 +411,7 @@ async def consume(
     ``issued_at`` may drift from wall-clock now (default 300s / 5 minutes)
     before a message is rejected as stale. ``nonce_store`` is an optional
     injectable :class:`axiam_sdk.amqp._replay.NonceStore`; if omitted, a
-    single store with TTL ``2 * skew_seconds`` is created here — once, for
+    single store with TTL ``2 * skew_seconds + 1`` is created here — once, for
     the lifetime of this ``consume()`` call — and threaded through every
     delivery's ``_on_message`` invocation so nonce replay detection
     persists across the whole consumer loop rather than resetting per
@@ -398,6 +422,9 @@ async def consume(
     :class:`logging.NullHandler` is used so the consumer is silent unless
     the caller configures logging.
     """
+    require_signing_key(signing_key)
+    if not math.isfinite(skew_seconds):
+        raise ValueError("skew_seconds must be a finite number")
     if message_type not in _LAYOUTS:
         raise ValueError("message_type must be 'authz_request' or 'audit_event'")
     if not tenant_id:
@@ -405,7 +432,7 @@ async def consume(
     if logger is None:
         logger = _DEFAULT_LOGGER
     if nonce_store is None:
-        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds)
+        nonce_store = NonceStore(ttl_seconds=2 * skew_seconds + 1)
 
     await channel.set_qos(prefetch_count=prefetch)
     queue = await channel.declare_queue(queue_name, durable=True, passive=True)

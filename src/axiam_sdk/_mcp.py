@@ -569,7 +569,7 @@ class McpGuardChallenges:
 
 
 def mcp_guard_challenges(
-    expected_audience: str | None,
+    expected_audience: str | Sequence[str] | None,
     resource_metadata_url: str | None,
     operation: str,
     scope: str | None = None,
@@ -618,6 +618,17 @@ def mcp_guard_challenges(
             "to check that an inbound token's aud is that identifier, and a "
             "resource server that announces itself without checking is opened by "
             "a token minted for somebody else",
+        )
+
+    # §28.5 rule 3: the document announces ONE resource, so the guard admits one audience. A
+    # second one would be admitted without ever being announced.
+    values = (expected_audience,) if isinstance(expected_audience, str) else expected_audience
+    if len(set(values)) != 1:
+        _refuse(
+            operation,
+            "expected_audience",
+            "must be exactly one value when resource_metadata_url is set, the document's "
+            f"`resource` (CONTRACT.md §28.5 rule 3); got {list(values)!r}",
         )
 
     parsed = _require_absolute_uri(

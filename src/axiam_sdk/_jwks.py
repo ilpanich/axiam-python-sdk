@@ -60,13 +60,14 @@ import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, NoReturn
 from urllib.error import HTTPError
 
 import jwt
 from jwt import PyJWK, PyJWKClient
 from jwt.exceptions import (
+    DecodeError,
     ExpiredSignatureError,
     ImmatureSignatureError,
     InvalidIssuedAtError,
@@ -77,11 +78,13 @@ from jwt.exceptions import (
 )
 from jwt.types import Options
 
+from axiam_sdk._claims import parse_rpt_permissions
 from axiam_sdk._errors import AuthError
 from axiam_sdk._mcp import McpGuardChallenges, mcp_guard_challenges
 from axiam_sdk._revocation_feed import RevocationFeed
 from axiam_sdk._session import build_trust_context, validate_custom_ca
 from axiam_sdk._telemetry import ConfigClamped, TelemetryDispatcher, TelemetryHook
+from axiam_sdk._time_claims import starts_in_the_future, unverified_invalid_time_claim
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -144,6 +147,32 @@ MAX_CLOCK_SKEW_SECONDS = 60
 #: ``expected_audience``; never applied implicitly — rule 6 is conditional on
 #: the SDK being *configured* with an expected value.
 RECOMMENDED_RESOURCE_SERVER_AUDIENCE = "axiam:user"
+
+
+#: CONTRACT.md §12.4 rule 1 (a): the algorithms this SDK accepts. Fixed at compile time, never
+#: configured and never read from a discovery document, a JWKS or a token.
+ACCEPTED_ALGORITHMS = ("EdDSA",)
+
+
+def is_usable_jwk(entry: Mapping[str, Any]) -> bool:
+    """§12.4 rule 1 (c): the key decides the algorithm. Its ``alg`` member, or ``EdDSA`` for an
+    ``OKP``/``Ed25519`` key that carries none, must be accepted and must fit the key type. A key
+    that fails this is skipped, and the other keys of the set keep working."""
+    return (
+        entry.get("kty") == "OKP"
+        and entry.get("crv") == "Ed25519"
+        and entry.get("alg", "EdDSA") in ACCEPTED_ALGORITHMS
+    )
+
+
+def expected_audiences(value: str | Sequence[str] | None) -> tuple[str, ...]:
+    """The configured audiences, or ``()`` for "not configured": ``None``, a blank string, an
+    empty list or a list with a blank member (§10.1 "Rule 6 at start-up" item 2). An unset
+    environment variable never means "any"."""
+    values = (value,) if isinstance(value, str) else tuple(value or ())
+    if all(isinstance(item, str) and item.strip() for item in values):
+        return values
+    return ()
 
 
 def _is_access_token_typ(typ: object) -> bool:
@@ -400,7 +429,9 @@ class JwksVerifier:
         lifespan: float | None = None,
         jwks_url: str | None = None,
         expected_issuer: str | None = None,
-        expected_audience: str | None = None,
+        expected_audience: str | Sequence[str] | None = None,
+        accept_any_tenant_audience: bool = False,
+        accept_permission_tokens: bool = False,
         clock_skew_seconds: float = DEFAULT_CLOCK_SKEW_SECONDS,
         revocation_feed: RevocationFeed | None = None,
         resource_metadata_url: str | None = None,
@@ -436,11 +467,26 @@ class JwksVerifier:
                 ever assumed or hardcoded; when left ``None`` the ``iss``
                 claim is not checked, and when supplied a mismatch (or an
                 absent ``iss``) is rejected.
-            expected_audience: The value that must appear in the ``aud``
-                claim (CONTRACT.md §10.1 rule 6). Same conditional shape as
-                ``expected_issuer``; a guard fronting a user-facing resource
-                server should pass
-                :data:`RECOMMENDED_RESOURCE_SERVER_AUDIENCE`.
+            expected_audience: One value or several: the token's ``aud``
+                claim must contain at least one (CONTRACT.md §10.1 rule 6).
+                **A guard needs it, or** ``accept_any_tenant_audience``: without
+                either, every guard factory and every ``verify_*`` call that
+                yields an identity raises ``ValidationError``. A guard fronting
+                a user-facing resource server should pass
+                :data:`RECOMMENDED_RESOURCE_SERVER_AUDIENCE`, one serving
+                machines ``"axiam:m2m"``. No value is filled in for you. The ID
+                token, logout token and discovery paths do not ask for it.
+            accept_any_tenant_audience: Opt out of rule 6: the guard then admits
+                an access token of this tenant whatever it was issued for,
+                including one minted for another resource server or a machine.
+                Every other rule still applies. Only ``True`` counts, and it
+                cannot be combined with ``expected_audience`` or
+                ``resource_metadata_url``.
+            accept_permission_tokens: For a UMA resource server (§10.1 rule 14):
+                admit a permission token (RPT), which is refused by default. The
+                identity then carries ``permissions``, and a handler behind the
+                bare guard must look at that list. It does not replace
+                ``expected_audience``. Only ``True`` counts.
             revocation_feed: CONTRACT.md §10.4 (contract 1.44) — the optional
                 session-revocation feed. **Unset by default**, and with it
                 unset this verifier behaves exactly as it did before 1.44: a
@@ -480,8 +526,10 @@ class JwksVerifier:
                 :data:`MAX_CLOCK_SKEW_SECONDS` — §10.1 rule 7 forbids an
                 operator-settable unbounded leeway.
             ValidationError: if ``resource_metadata_url`` is set without
-                ``expected_audience`` (CONTRACT.md §28.5 rule 2), or if
-                either is outside RFC 6750's syntax.
+                ``expected_audience`` (CONTRACT.md §28.5 rule 2), if
+                either is outside RFC 6750's syntax, or if
+                ``accept_any_tenant_audience`` is combined with
+                ``expected_audience`` or ``resource_metadata_url``.
         """
         if lifespan is not None and not (math.isfinite(lifespan) and lifespan > 0):
             raise ValueError("lifespan must be a positive number of seconds")
@@ -491,7 +539,16 @@ class JwksVerifier:
                 f"{MAX_CLOCK_SKEW_SECONDS} seconds (CONTRACT.md §10.1 rule 7)"
             )
         self._expected_issuer = expected_issuer
-        self._expected_audience = expected_audience
+        self._audiences = expected_audiences(expected_audience)
+        self._accept_any_audience = accept_any_tenant_audience is True
+        self._accept_permission_tokens = accept_permission_tokens is True
+        if self._accept_any_audience and (self._audiences or resource_metadata_url is not None):
+            self._refuse_audience_config(
+                "JwksVerifier",
+                "accept_any_tenant_audience (Django: AXIAM_ACCEPT_ANY_TENANT_AUDIENCE) cannot be "
+                "combined with expected_audience (AXIAM_EXPECTED_AUDIENCE) or "
+                "resource_metadata_url",
+            )
         self._clock_skew_seconds = clock_skew_seconds
         self._revocation_feed = revocation_feed
         self._resource_metadata_url = resource_metadata_url
@@ -500,7 +557,7 @@ class JwksVerifier:
         # this verifier. Discarded here; guard factories rebuild it (cheaply
         # — pure string operations, no network I/O) with their own operation
         # name and, where relevant, their route's own `scope`.
-        mcp_guard_challenges(expected_audience, resource_metadata_url, "JwksVerifier")
+        mcp_guard_challenges(self._audiences, resource_metadata_url, "JwksVerifier")
         trust = validate_custom_ca(custom_ca)
         # Always a context the SDK owns (or the caller's validated one), never urllib's default:
         # the fetch must carry the §6.3 TLS 1.3 floor even with no custom CA.
@@ -548,11 +605,37 @@ class JwksVerifier:
 
     @property
     def expected_audience(self) -> str | None:
-        """§10.1 row 6's expected audience, as configured at construction —
-        readable so :func:`~axiam_sdk.fastapi.serve_protected_resource_metadata`
-        can cross-check it against a §28 document's ``resource`` (§28.5
-        rule 3)."""
-        return self._expected_audience
+        """§10.1 row 6's expected audience when exactly one is configured, else ``None``."""
+        return self._audiences[0] if len(self._audiences) == 1 else None
+
+    @property
+    def expected_audiences(self) -> tuple[str, ...]:
+        """Every configured audience; empty when none is."""
+        return self._audiences
+
+    @staticmethod
+    def _refuse_audience_config(operation: str, message: str) -> NoReturn:
+        """Raise the configuration error for an audience setting."""
+        # Imported here: the management package imports this module.
+        from axiam_sdk.management._errors import local_refusal
+
+        raise local_refusal(operation, "expected_audience", message)
+
+    def _require_audience_policy(self, operation: str) -> None:
+        """CONTRACT.md §10.1 "Rule 6 at start-up": a guard states its audience or opts out.
+
+        Raises:
+            ValidationError: neither is configured.
+        """
+        if not self._audiences and not self._accept_any_audience:
+            self._refuse_audience_config(
+                operation,
+                'set expected_audience (Django: AXIAM_EXPECTED_AUDIENCE) to "axiam:user" for '
+                'a resource server that serves people or "axiam:m2m" for one that serves '
+                "machines; or set accept_any_tenant_audience (Django: "
+                "AXIAM_ACCEPT_ANY_TENANT_AUDIENCE) to True, which admits a token issued for any "
+                "audience of this tenant",
+            )
 
     @property
     def resource_metadata_url(self) -> str | None:
@@ -571,10 +654,13 @@ class JwksVerifier:
         :attr:`resource_metadata_url` is unset, which is how "§28 is off"
         stays byte-for-byte indistinguishable from "§28 is absent" (§28.5
         rule 1).
+
+        Raises:
+            ValidationError: neither an expected audience nor the opt-out is
+                configured, so no guard can be built from this verifier.
         """
-        return mcp_guard_challenges(
-            self._expected_audience, self._resource_metadata_url, operation, scope
-        )
+        self._require_audience_policy(operation)
+        return mcp_guard_challenges(self._audiences, self._resource_metadata_url, operation, scope)
 
     def verify_signature_only_unchecked(self, token: str) -> dict[str, Any]:
         """Verify ``token``'s EdDSA signature against the cached JWKS and
@@ -601,15 +687,17 @@ class JwksVerifier:
             jwt.exceptions.PyJWTError: on any signature/key-resolution failure.
         """
         header = jwt.get_unverified_header(token)
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise ValueError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
 
         signing_key = self._get_signing_key(token)
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise DecodeError(f"token {name} claim is not a usable JSON number")
 
         return jwt.decode(
             token,
             signing_key.key,
-            algorithms=["EdDSA"],
+            algorithms=list(ACCEPTED_ALGORITHMS),
             options={"require": ["sub"]},
         )
 
@@ -650,7 +738,7 @@ class JwksVerifier:
                 "logout token validation failed (invalid_alg): malformed token header",
                 reason="invalid_alg",
             ) from exc
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise AuthError(
                 "logout token validation failed (invalid_alg): only EdDSA is accepted",
                 reason="invalid_alg",
@@ -674,11 +762,18 @@ class JwksVerifier:
                 reason="unknown_kid",
             ) from exc
 
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise AuthError(
+                f"logout token validation failed (token_expired): {name} is not a "
+                "JSON number in the accepted range",
+                reason="token_expired",
+            )
+
         try:
-            return jwt.decode(
+            claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=["EdDSA"],
+                algorithms=list(ACCEPTED_ALGORITHMS),
                 # No `require`: a logout token names `sid` OR `sub`, and which one
                 # is present is checked by the caller with its own message.
                 # `aud` is checked there too, so PyJWT's own audience check is off
@@ -695,6 +790,7 @@ class JwksVerifier:
                 "logout token validation failed (invalid_signature): the token is not valid",
                 reason="invalid_signature",
             ) from exc
+        return claims
 
     def _verify_claims(self, token: str, *, expected_tenant_id: str | None) -> dict[str, Any]:
         """CONTRACT.md §10.1 rules **1-8** — everything except the sender
@@ -721,8 +817,10 @@ class JwksVerifier:
            alone does not bound a token to a tenant.
         5. ``iss`` is checked only when this verifier was built with an
            ``expected_issuer``.
-        6. ``aud`` is checked only when this verifier was built with an
-           ``expected_audience``.
+        6. ``aud`` must contain an ``expected_audience`` value, unless this
+           verifier opted out with ``accept_any_tenant_audience``; with
+           neither, the call raises ``ValidationError`` before reading the
+           token.
         7. Rules 2 and 3 allow the bounded, named ``clock_skew_seconds``
            leeway (default :data:`DEFAULT_CLOCK_SKEW_SECONDS`).
 
@@ -741,6 +839,8 @@ class JwksVerifier:
             AuthError: on any rule violation — the single failure type
                 callers map to HTTP 401 (CONTRACT.md §2/§10).
         """
+        # A verify call with no audience policy is a configuration error, not a bad token.
+        self._require_audience_policy("JwksVerifier.verify")
         if not isinstance(expected_tenant_id, str) or not expected_tenant_id:
             # Rule 4, fail-closed half: no configured tenant means there is
             # nothing to assert the token against, which is a rejection, not
@@ -752,7 +852,7 @@ class JwksVerifier:
             header = jwt.get_unverified_header(token)
         except PyJWTError as exc:
             raise AuthError("malformed token header") from exc
-        if header.get("alg") != "EdDSA":
+        if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise AuthError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
 
         # Rule 10 (contract 1.68, N14): a header that names a ``typ`` must name
@@ -777,27 +877,30 @@ class JwksVerifier:
         required = ["sub", "exp", "tenant_id"]
         if self._expected_issuer is not None:
             required.append("iss")
-        if self._expected_audience is not None:
+        if self._audiences:
             required.append("aud")
         options: Options = {
             "verify_exp": True,
             "verify_nbf": True,
-            # Rule 6 is CONDITIONAL: with no expected audience configured
-            # there is no check. PyJWT would otherwise reject an `aud`-bearing
-            # token outright when no `audience=` argument is supplied.
-            "verify_aud": self._expected_audience is not None,
+            # Rule 6: skipped only under `accept_any_tenant_audience`. PyJWT would otherwise
+            # reject an `aud`-bearing token outright when no `audience=` is supplied.
+            "verify_aud": bool(self._audiences),
             "require": required,
         }
+
+        # Before any time check: PyJWT would overflow on a huge or infinite value.
+        if (name := unverified_invalid_time_claim(token)) is not None:
+            raise AuthError(f"token {name} claim is not a JSON number in the accepted range")
 
         try:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=["EdDSA"],
+                algorithms=list(ACCEPTED_ALGORITHMS),
                 leeway=self._clock_skew_seconds,
                 options=options,
                 issuer=self._expected_issuer,
-                audience=self._expected_audience,
+                audience=list(self._audiences) or None,
             )
         except MissingRequiredClaimError as exc:
             raise AuthError(f"token is missing the required {exc.claim} claim") from exc
@@ -810,6 +913,9 @@ class JwksVerifier:
             # letting it surface as an unhandled 500 in a caller's guard.
             raise AuthError("token claims are malformed") from exc
 
+        if (name := starts_in_the_future(claims, self._clock_skew_seconds)) is not None:
+            raise AuthError(f"token {name} is in the future")
+
         # Rule 11 (contract 1.68, N14): a ``purpose`` member marks an MFA
         # challenge, MFA setup or WebAuthn state token, which AXIAM signs with
         # this same key. Read from the verified payload itself, whatever its
@@ -817,11 +923,16 @@ class JwksVerifier:
         if "purpose" in claims:
             raise AuthError("token carries a purpose claim and is not an access token")
 
-        # Rules 2/3, JSON-type half. PyJWT coerces `exp`/`nbf` with `int()`,
-        # so a string "9999999999" passes its own check; §10.1 requires the
-        # claim to be a JSON number, and a bool is not one either.
-        self._assert_numeric_claim(claims, "exp", required=True)
-        self._assert_numeric_claim(claims, "nbf", required=False)
+        # Rule 13: PyJWT checks `sub` is a string, but lets "" through.
+        if not isinstance(claims["sub"], str) or not claims["sub"]:
+            raise AuthError("token sub is empty")
+
+        # Rule 14: a `permissions` member marks a UMA permission token, whatever its value.
+        if "permissions" in claims:
+            if not self._accept_permission_tokens:
+                raise AuthError("token is a UMA permission token, not a sign-in")
+            if parse_rpt_permissions(claims["permissions"]) is None:
+                raise AuthError("token carries an unreadable permissions claim")
 
         # Rule 4, assertion half.
         tenant_id = claims.get("tenant_id")
@@ -1018,29 +1129,6 @@ class JwksVerifier:
             expected,
         )
 
-    @staticmethod
-    def _assert_numeric_claim(claims: dict[str, Any], name: str, *, required: bool) -> None:
-        """Assert ``claims[name]`` is a real JSON number (CONTRACT.md §10.1
-        "wrong JSON type MUST cause rejection").
-
-        Args:
-            claims: The decoded claims dict.
-            name: The claim to type-check (``exp`` or ``nbf``).
-            required: When ``True``, an absent claim is itself a rejection.
-
-        Raises:
-            AuthError: if the claim is absent while required, or present with
-                a non-numeric type (``bool`` included — ``isinstance(True,
-                int)`` is ``True`` in Python, so it is excluded explicitly).
-        """
-        value = claims.get(name)
-        if value is None:
-            if required:
-                raise AuthError(f"token is missing the required {name} claim")
-            return
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise AuthError(f"token {name} claim is not a JSON number")
-
     def get_signing_key(self, token: str) -> Any:
         """Public wrapper around :meth:`_get_signing_key` (CONTRACT.md
         §12.4 rule 2): the unknown-``kid``-triggers-one-forced-refetch
@@ -1178,6 +1266,8 @@ class JwksVerifier:
             raise PyJWKClientError("not a JWKS document")
         keys: list[PyJWK] = []
         for entry in jwks:  # an unusable but well-formed JWK counts, and is skipped
+            if not is_usable_jwk(entry):
+                continue
             try:
                 key = PyJWK.from_dict(entry)
             except Exception:  # noqa: BLE001

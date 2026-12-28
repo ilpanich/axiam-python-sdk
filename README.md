@@ -27,7 +27,10 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK (**1.4.0**) conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK conforms to **contract 1.75** (see the changelog for what it adds: a logout succeeds only on
+`204`, the webhook header rules, `client_ip` on a token exchange,
+`oauth2_clients.revoke_registration_token` and managed provider links). The released **1.4.0**
+conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -75,7 +78,10 @@ digest `sha256:95142398…a785`; `proto/` is unchanged) and the §27 layer is re
   `{"current_password": ...}` only when it is given (no body, no `Content-Type` otherwise);
   `mfa_confirm(..., current_password=None)` and `webauthn_register_finish(..., current_password=None)`
   likewise. A request carrying `current_password` is sent exactly once: the §9 refresh guard does
-  not re-send it after a `401`.
+  not re-send it after a `401`. The same holds for `mfa_confirm`, `webauthn_register_finish` and
+  the provider-link start, complete and unlink calls. `mfa_enroll`, `webauthn_register_start`,
+  `list_my_provider_links` and `resend_own_verification` refresh once and repeat once after a
+  `401`.
 - **Account-lock reports (§27.16 (b), (c)).** `users.list_lock_reports`, `get_lock_report` and
   `resolve_lock_report`, with `AccountLockReport`, `UnlockRequest` and `UnlockResponse`; their
   `status` and `outcome` are open enumerations.
@@ -169,15 +175,20 @@ client.negotiated_key_exchange_group()  # after a REST call, Python 3.15+: "X255
 | gRPC (`AuthzGrpcClient`, `AsyncAuthzGrpcClient`) | `grpcio`'s bundled BoringSSL | **`grpcio` 1.83** | `grpcio` 1.78 – 1.82 offer P-256 only (no X25519 either); query `grpc=False` |
 | AMQP (the §22 reactor dialer, `aio_pika_dialer`) | aio-pika over the standard library's `ssl` | **OpenSSL 3.5**, as REST | classical; query `amqp=False` |
 
-- **Defaults or explicit configuration.** OpenSSL 3.5 and later offer `X25519MLKEM768` first, with
-  an X25519 key share beside it, by default, and on those the SDK leaves its contexts as the
-  runtime builds them. If a system OpenSSL configuration has reordered the groups, Python 3.15+
-  (`SSLContext.set_groups`) lets the SDK put the hybrid group back first on its own contexts:
-  `X25519MLKEM768, x25519, secp256r1, secp384r1`, key shares for the first two. On Python 3.11 –
-  3.14 there is no per-context group setting, so such a configuration wins and the query says so.
-  The python.org and most Linux-distribution builds of 3.11 – 3.14 link OpenSSL 3.0 – 3.4, which
-  has no ML-KEM: REST and AMQP are classical there. `grpcio` exposes no group setting at all; the
-  SDK reports what the installed release does.
+- **Defaults or explicit configuration.** On **Python 3.15+** (`SSLContext.set_groups`) with
+  OpenSSL 3.5+, the SDK names the groups on its own REST, JWKS and AMQP contexts, replacing a list
+  from a system OpenSSL configuration: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`,
+  then X25519, P-256, P-384 and the rest of OpenSSL's classical defaults, with a key share for
+  `X25519MLKEM768` and X25519 only and no pure ML-KEM group. On Python 3.11 – 3.14 there is no
+  per-context group setting, so the SDK leaves the list as the runtime builds it: with OpenSSL 3.5+
+  that already offers `X25519MLKEM768` first. The python.org and most Linux-distribution builds of
+  3.11 – 3.14 link OpenSSL 3.0 – 3.4, which has no ML-KEM: REST and AMQP are classical there.
+  `grpcio` exposes no group setting at all; the SDK reports what the installed release does.
+- **The two further hybrid groups** (`SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, for a peer limited
+  to the NIST curves) are offered by REST and AMQP on Python 3.15+ only. They are declined below
+  3.15 (no per-context group list, and OpenSSL's default list lacks them) and on gRPC (no setting in
+  `grpcio`). There is no `prefer_strongest_kex` setting. `post_quantum_kex_available()` still
+  reports on `X25519MLKEM768` alone.
 - **The query is derived, not declared.** `rest` and `amqp` come from asking the actual context
   for the ClientHello it would send (into memory, never to a socket) and reading its
   `supported_groups`; `grpc` from the installed `grpcio` release and its bundled BoringSSL (a
@@ -189,7 +200,7 @@ client.negotiated_key_exchange_group()  # after a REST call, Python 3.15+: "X255
 - **Negotiated group (rule 5).** `negotiated_key_exchange_group()` returns the `NamedGroup` name
   (`"X25519MLKEM768"`, `"x25519"`, `"secp256r1"`) of the latest REST response's connection on
   **Python 3.15+** (`SSLObject.group()`); on 3.11 – 3.14 the standard library cannot report it
-  and the accessor returns `None`. The gRPC transport (`grpcio` exposes no TLS details) and the
+  and the accessor returns `"unknown"`. Before the first response it returns `None`. The gRPC transport (`grpcio` exposes no TLS details) and the
   AMQP transport do not report it.
 - **No "require post-quantum" option** is offered (rule 2 permits one; nothing here needs it).
 
@@ -365,12 +376,12 @@ plan's C-3 task. Shipped:
 | §1.1.1 / §10.3 — gRPC `validate_token` / `introspect_token` | `AuthzGrpcClient.validate_token()`/`.introspect_token()` and the `AsyncAuthzGrpcClient` twins, on the same channel `check_access`/`get_user_info` already use |
 | §10.1 rule 9 at the default entry point | **Fixed, breaking.** `JwksVerifier.verify_access_token` now refuses any `cnf`-bearing token; the new `verify_with_proofs` is the accept-with-evidence path. See [Local token verification (§10.1)](#local-token-verification-101) |
 | §27.6.1 — `resources[].metadata` | Shipped: `ResourceSpec(metadata=...)` |
-| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`) |
+| §27.6.1 — the resource-scoped, non-inheriting role binding | Shipped: `ScopedRoleBinding(role=, resource=, inherit=False)`, anywhere a `RoleBinding` is accepted (`GroupSpec.roles`, `UserSpec.roles`, `ServiceAccountSpec.roles`). One role on several scopes: the listed scopes are the complete list (`remove` entries); needs AXIAM 1.8.0 or later |
 | §27.6.1 — `service_accounts` in the manifest | Shipped: `ServiceAccountSpec`, `ManagementManifest(service_accounts=...)`, `axiam_service_account` |
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 206 administrative operations across 29 namespaces,
+§27 is the management API — 207 administrative operations across 29 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -616,7 +627,14 @@ ever invoked — an unverified message never reaches your code. The consumer is
 **typed** (contract 1.69): `message_type` is `"authz_request"` or `"audit_event"`,
 and a body with any other signed layout (the other event type included) is refused
 as `malformed` before the HMAC is computed; an application consuming both types
-runs two consumers. Every discard (including a body that starts with a byte-order
+runs two consumers.
+
+An empty `signing_key` is refused (`ValueError`) before the broker is touched. When a handler error
+requeues a delivery, the consumer first releases its nonce with `nonce_store.forget(nonce)`, so the
+redelivery is not discarded as a replay. A `NonceStore` subclass that keeps nonces elsewhere (a
+shared cache, a database) MUST override `forget`.
+
+Every discard (including a body that starts with a byte-order
 mark, which is refused and never stripped) logs one warning on the `axiam_sdk.amqp`
 logger carrying `timestamp`, `exchange`, `routing_key`, `tenant_id` (the `tenant_id`
 you configured, never one read from the body) and `reason` (`malformed`, `unsigned`,
@@ -639,7 +657,9 @@ Against a minimal-profile server use REST or gRPC; `GET /health` reports
 `AuthzRequester` is the publishing side of AMQP authorization: it sends a signed `AuthzRequest`
 on `axiam.authz.request` (default exchange) with a **private** `reply_to` queue — an exclusive,
 auto-delete, broker-named `amq.gen-…` queue only this requester consumes — and accepts only the
-server's signed answer to *that* request.
+server's signed answer to *that* request. If you supply your own `AuthzTransport` and it replies to
+a **named** queue (neither a broker-named `amq.gen-…` one nor direct reply-to), the operator must
+list that queue in the server's `AXIAM__AMQP__AUTHZ_REPLY_QUEUES`, or every check times out.
 
 ```python
 from axiam_sdk.amqp import AioPikaAuthzTransport, AuthzRequester
@@ -913,12 +933,14 @@ the single entry point `JwksVerifier.verify_access_token(...)`:
 | 3 | `nbf` | Honoured when present; absent is valid |
 | 4 | `tenant_id` | **Required** and asserted against the configured tenant; no configured tenant fails closed |
 | 5 | `iss` | Checked **only** when `expected_issuer` is configured (optional, unset by default — no issuer is ever assumed) |
-| 6 | `aud` | Checked **only** when `expected_audience` is configured; a user-facing resource server should pass `RECOMMENDED_RESOURCE_SERVER_AUDIENCE` (`"axiam:user"`) |
+| 6 | `aud` | Must contain an `expected_audience` value (one or several). **A guard needs it or the named opt-out**, see [below](#the-expected-audience-is-required-101-rule-6-at-start-up) |
 | 7 | clock skew | `DEFAULT_CLOCK_SKEW_SECONDS` (60 s), bounded by `MAX_CLOCK_SKEW_SECONDS` — never settable to an unbounded value |
 | 9 | `cnf` (sender-constrained tokens, contract 1.51) | A token carrying `cnf` is refused: this entry point has no transport evidence to accept a certificate- or DPoP-bound token with. `JwksVerifier.verify_with_proofs(token, expected_tenant_id=, certificate_thumbprint=, dpop_thumbprint=)` is the entry point that CAN accept one, given the evidence; `verify_sender_constrained(...)` is its certificate-only shape. An unbound token is unaffected either way — rule 9 constrains tokens that claim a constraint, not every token |
 | 10 | `typ` (contract 1.68) | When the header carries `typ` it must be `at+jwt` (ASCII case-insensitive, with or without `application/`); `JWT`, `logout+jwt`, `secevent+jwt` and the `axiam-…+jwt` purpose types are refused. A header with no `typ` passes this rule. **Upgrade note:** a pre-1.67 server's access token carries `typ: JWT` and is refused until the holder refreshes |
 | 11 | `purpose` (contract 1.68) | A token whose claims contain a `purpose` member — an MFA challenge, an MFA setup token, the WebAuthn state token — is refused whatever its value and whatever `typ` says |
 | 12 | `kid` (contract 1.68) | Required: the key is selected by `kid`, never by "the only key in the set". A token with no `kid` is refused (PyJWT's key client already behaves this way; `tests/test_access_token_kind.py` pins it) |
+| 13 | `sub` | Required and a non-empty string |
+| 14 | `permissions` (UMA RPT) | A token carrying this member is refused unless the guard accepts permission tokens, see [below](#uma-permission-tokens-are-refused-by-default-101-rule-14) |
 
 Rules 10 – 12 apply on the **access-token path only** — the ID token, the back-channel logout token and the SSF event token are verified by their own routines.
 
@@ -932,10 +954,34 @@ from axiam_sdk._jwks import (
 verifier = JwksVerifier(
     base_url,
     expected_issuer="https://axiam.example.com",  # optional
-    expected_audience=RECOMMENDED_RESOURCE_SERVER_AUDIENCE,  # optional
+    expected_audience=RECOMMENDED_RESOURCE_SERVER_AUDIENCE,  # required by every guard
     clock_skew_seconds=DEFAULT_CLOCK_SKEW_SECONDS,  # bounded
 )
 ```
+
+#### The expected audience is required (§10.1 "Rule 6 at start-up")
+
+A guard built without an expected audience raises `ValidationError` when it is built: from the
+FastAPI `require_*` factories, from the Django middleware when Django loads it, and from the
+`verify_access_token` / `verify_with_proofs` / `verify_sender_constrained` calls. Set
+`"axiam:user"` for a resource server that serves people, `"axiam:m2m"` for one that serves
+machines, a list to admit any of several, or your own resource URI. Nothing is filled in for you,
+and an empty string or list (an unset environment variable) counts as not set.
+
+To keep admitting every access token of the tenant, whatever it was issued for, say so by name:
+`JwksVerifier(..., accept_any_tenant_audience=True)` (Django:
+`AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True`). Every other rule still applies. It cannot be combined
+with an expected audience or `resource_metadata_url`. The ID token, logout token and discovery
+paths do not ask for an audience.
+
+#### UMA permission tokens are refused by default (§10.1 rule 14)
+
+An RPT is not a sign-in: a guard answers it with 401. A UMA resource server opts in with
+`accept_permission_tokens=True` (Django: `AXIAM_ACCEPT_PERMISSION_TOKENS = True`). The identity
+then has `permissions`: `None` for an ordinary token, otherwise the RPT's unexpired entries,
+possibly none. `require_access` refuses a resource and action no entry names (403, no authz check),
+`require_role` and `require_scope` refuse every RPT, and a handler behind the bare guard must look
+at `permissions` itself. See [`examples/uma_resource_server.py`](./examples/uma_resource_server.py).
 
 `JwksVerifier.verify_signature_only_unchecked(...)` is the raw signature-only
 primitive §10.1 permits for integrators implementing their own policy. Its
@@ -1003,8 +1049,9 @@ should poll once between them rather than once each.
 from fastapi import Depends, FastAPI
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_authenticated_user
 
-verifier = JwksVerifier(base_url)
-authenticated_user = require_authenticated_user(verifier, "acme")
+verifier = JwksVerifier(base_url, expected_audience="axiam:user")
+# The tenant UUID: the guard compares it with the token's `tenant_id` claim. A slug never matches.
+authenticated_user = require_authenticated_user(verifier, TENANT_ID)
 
 app = FastAPI()
 
@@ -1031,11 +1078,14 @@ supplying the certificate/DPoP proof this dependency cannot.
 # settings.py
 MIDDLEWARE = [..., "axiam_sdk.django.middleware.AxiamAuthMiddleware"]
 AXIAM_JWKS_BASE_URL = "https://localhost:8443"
-AXIAM_TENANT_SLUG = "acme"
+# Despite its name, the tenant **UUID**: it is compared with the token's `tenant_id` claim.
+AXIAM_TENANT_SLUG = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
-# Optional §10.1 rule 5-7 settings; all default to unset / the recommended value.
+# Required: a string or a list (or AXIAM_ACCEPT_ANY_TENANT_AUDIENCE = True).
+AXIAM_EXPECTED_AUDIENCE = "axiam:user"
+# Optional settings.
 AXIAM_EXPECTED_ISSUER = "https://localhost:8443"  # unset -> iss not checked
-AXIAM_EXPECTED_AUDIENCE = "axiam:user"  # unset -> aud not checked
+# AXIAM_ACCEPT_PERMISSION_TOKENS = True  # UMA resource servers only
 AXIAM_CLOCK_SKEW_SECONDS = 60  # bounded by MAX_CLOCK_SKEW_SECONDS
 ```
 
@@ -1085,21 +1135,43 @@ Django `@require_scope(*scopes)`); the identity exposes `user.roles`,
 `user.scopes` and `user.roles_claim_present` (an explicit `roles: []` is "no
 roles"; no claim is "ask for the scope").
 
+**Who asks.** A `require_access` check names the request's user as `subject_id`, and the server
+admits that only from a signed-in **service account** holding `authz:check_as`. A client that never
+signs in fails every check, and an OAuth2 client's own token is not admitted on the authorization
+check. `login_client_credentials` returns its token without adopting it, so sign the service account
+in with its certificate (`authenticate_device()`, [§6.1](#the-mtls-device-login-61-rules-6-10)). That
+token has no refresh token: call it again before `expires_in` and let checks fail while it cannot be
+renewed. [`examples/service_account.py`](./examples/service_account.py) does both.
+
 **FastAPI** (`axiam-sdk[fastapi]`) — `require_access` takes the async
 `AsyncAxiamClient`:
 
 ```python
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from axiam_sdk import AsyncAxiamClient
 from axiam_sdk.fastapi import AxiamUser, JwksVerifier, require_access, require_role
 
-verifier = JwksVerifier(base_url)
-authz_client = AsyncAxiamClient(base_url=base_url, tenant_slug="acme")
+verifier = JwksVerifier(base_url, expected_audience="axiam:user")
+# The client that asks for decisions: a service account of its own, signed in with its
+# certificate (see below).
+authz_client = AsyncAxiamClient(
+    base_url=base_url, tenant_slug="acme", client_cert=cert_pem, client_key=key_pem
+)
 
-app = FastAPI()
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await authz_client.authenticate_device()  # raises: do not serve without it
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+# TENANT_ID is the tenant UUID, never the slug.
 require_doc_read = require_access(
-    verifier, "acme", authz_client, "documents:read", resource_param="doc_id"
+    verifier, TENANT_ID, authz_client, "documents:read", resource_param="doc_id"
 )
 
 
@@ -1108,7 +1180,7 @@ async def get_doc(doc_id: str, user: AxiamUser = Depends(require_doc_read)):
     return {"message": f"user {user.user_id} may read document {doc_id}"}
 
 
-require_admin_role = require_role(verifier, "acme", "admin")
+require_admin_role = require_role(verifier, TENANT_ID, "admin")
 
 
 @app.delete("/admin/cache")
@@ -1129,7 +1201,10 @@ take the sync `AxiamClient`:
 from axiam_sdk import AxiamClient
 from axiam_sdk.django.decorators import require_access, require_role
 
-authz_client = AxiamClient(base_url="https://localhost:8443", tenant_slug="acme")
+authz_client = AxiamClient(
+    base_url="https://localhost:8443", tenant_slug="acme", client_cert=cert_pem, client_key=key_pem
+)
+authz_client.authenticate_device()  # before serving; sign in again before expires_in
 
 
 @require_access(authz_client, "documents:read", resource_param="doc_id")
@@ -1173,7 +1248,7 @@ endpoints, and — as of **contract 1.38** — render and drive the public
 | `login_with_provider_id_token(...)` | `POST /oauth2/token` (native sign-in, §37, contract 1.65) — see [Native sign-in](#native-sign-in-with-a-provider-id-token-37). Not one of the thirteen |
 | `native_nonce()` | §37.4 — a fresh `(raw, hashed)` nonce pair; **pure local computation**, synchronous on both clients |
 | `introspect(...)` | `POST /oauth2/introspect` (RFC 7662) — requires confidential-client credentials |
-| `revoke(...)` | `POST /oauth2/revoke` (RFC 7009) — idempotent; any `200` (including for an unknown token) is success |
+| `revoke(...)` | `POST /oauth2/revoke` (RFC 7009) — idempotent; any `200` (including for an unknown token) is success. A public client (no `client_secret`) sends `client_id` alone; `introspect` needs the secret |
 | `sso_start(...)` | `POST /api/v1/auth/federation/oidc/start` — step 1 of upstream-IdP SSO |
 | `sso_complete(...)` | `POST /api/v1/auth/federation/oidc/callback` — step 2; the session arrives via `Set-Cookie`, no token in the body |
 | `sso_providers(...)` | `GET /api/v1/auth/federation/providers` — which "Sign in with X" buttons to render. Identifiers go in the **query string**, not a body. An **empty list is a success** — see below |
@@ -1309,7 +1384,8 @@ matching it unchanged. It carries `error`/`error_description` and
 `str(exc) == "<error>: <error_description>"`. Every §12.4 ID-token
 validation failure raises the plain `AuthError` with a stable
 `reason` — one of `invalid_alg`, `unknown_kid`, `invalid_signature`,
-`invalid_issuer`, `invalid_audience`, `token_expired`, `nonce_mismatch`.
+`invalid_issuer`, `invalid_audience`, `token_expired`, `nonce_mismatch`, `id_token_missing` (a code exchange answered without an
+`id_token`).
 
 `access_token`, `refresh_token`, `id_token`, `client_secret`, and
 `code_verifier` are all `pydantic.SecretStr` (§7/§12.5) — never printed or
@@ -1826,6 +1902,68 @@ client.unlink_provider(link_id=result.link.id, current_password=password)
 - The administrator's invitation is `client.users.invite_provider_link(user_id, body)`. The native
   ID-token link (§38 row 3) is a MAY for this SDK and is not provided.
 
+### Confirming with a provider (contract 1.75)
+
+An account without a password confirms a change with a new sign-in at a provider that is already
+linked. `list_my_provider_links()` says which applies: `step_up` is `password`, `provider` or
+`unavailable`, and each link says `can_step_up` (`None` from an older server: unknown).
+
+```python
+started = client.start_provider_link_step_up(link_id=link.id, redirect_uri=callback)
+# Browser to started.authorize_url; back on your callback, on the SAME client:
+done = client.complete_provider_link_step_up(state=state, code=code)
+proof = LinkProof.step_up_token(done.step_up_token)  # or LinkProof.password(password)
+client.unlink_provider_with_proof(link_id=other.id, proof=proof)
+client.start_provider_link_with_proof(
+    federation_config_id=provider.id, redirect_uri=callback, proof=proof
+)
+```
+
+A token is good for one change. The SDK never starts a step-up by itself after a `403`: read
+`error` (`step_up_required`, `step_up_unavailable`), `reason_code` and `server_message` on the
+`AuthzError`. Whether an account without a password can set one by 'forgot password' depends on
+its providers. Show the server's message, or use `first_password`; do not add advice of your own.
+
+What a person can do next depends on the `reason_code`: `sign_in_too_old`, sign out at the provider
+and try again; `sign_in_time_missing` or `provider_cannot_prove_sign_in`, another linked provider
+or a password (set with an administrator's help); `managed_by_provider`, only an administrator.
+A step-up return may carry `error` instead of `code` (`another_identity`, `sign_in_time_missing`,
+`sign_in_too_old`, `provider_error` or the provider's own): an open set. A refused completion uses
+up its `state`, and a step-up start for an account that has a password is answered `400`.
+
+**Managed accounts.** `list_my_provider_links().managed` is `True` when a provider manages the
+account: it changes none of its links itself, and the server says so with `403`
+`managed_by_provider`. Show the server's message and offer no other way. The SDK refuses nothing
+locally: an administrator's invitation still works.
+
+### A sign-in refused because the account exists (contract 1.75, §38.3)
+
+```python
+try:
+    client.sso_complete(state=state, code=code)
+except AuthzError as err:
+    if err.link_offer is None:
+        raise
+    offer = client.get_provider_link_offer(offer=err.link_offer)
+    # Show offer.provider_name, offer.external_name AND offer.external_account, and ask.
+    # Yes: an ordinary sign-in as offer.email on the same client, MFA included.
+    result = client.login(offer.email, password)
+    if result.mfa_required:
+        client.verify_mfa(result.mfa_token, totp_code)
+    client.accept_provider_link_offer(offer=err.link_offer)
+    # No: client.decline_provider_link_offer(offer=err.link_offer)
+```
+
+- Use **one client** throughout: the offer is bound to its cookie jar. `logout()` empties the jar
+  and with it the offer. After a `409` with `reason_code` `signed_in_to_another_account`, sign in
+  with the other account on the same client without logging out.
+- A `403` asks for a proof: pass `proof=`. A `401` with `reason_code` `link_offer_invalid` means
+  the offer is gone; a `401` without it is about the password or token.
+- An offer does not mean that the account has a password.
+- The SDK signs nobody in and neither accepts nor declines by itself.
+- If the provider returns the browser to your own callback page, read `axiam_link_offer` beside
+  `error=account_exists`, and only after comparing `state`.
+
 ## Pushed authorization requests (§26)
 
 PAR (RFC 9126) moves the authorization request off the browser: the client POSTs
@@ -2039,6 +2177,11 @@ deliberate:
   ```
 - **No auto-narrowing after `invalid_scope`.** The server refuses rather than
   silently narrowing precisely so the caller finds out here.
+- **`client_ip` is your statement, not evidence** (§15.2 rule 11). It is the end user's address as
+  your backend saw it, one IPv4 or IPv6 address with no port and no list; leave it `None` to send
+  nothing. The server records it as `client_ip_unverified` and decides nothing from it. The SDK
+  sends it as given, never fills it from a request header and does not log it. A server older than
+  AXIAM 1.8.0 ignores it.
 - **No refresh token, ever** — `ExchangedToken` has no such field, so there is
   nothing to synthesise. Re-run the exchange.
 - **No adoption.** The issued token is handed onward in one call; adopting it
@@ -2245,7 +2388,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-206 administrative operations across 29 namespaces, reached as
+207 administrative operations across 29 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2277,7 +2420,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 206 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 207 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |
@@ -2316,6 +2459,8 @@ organization scope existed — read it as `standard`.
 `MtlsTrustAnchorResponse.trusted_anchors` is `None` when nothing was reloaded,
 which is *not* zero: "the listener trusts no CAs" and "there was no listener to
 ask" are different states, and only one is a problem.
+`restart_required` can be `true` beside a number (another listener could not be reloaded), so do
+not derive one from the other; `message` explains.
 `Certificate.bound_service_account_id` is resolved by `certificates.list()` and
 `None` on `get`; the SDK does not issue a second request to fill it in.
 
@@ -2413,13 +2558,10 @@ shape = ManagementManifest(
             name="Staff",
             description="Everyone",
             roles=(
-                "editor",  # the plain shape -- unchanged, no resource, no inheritance question
-                # a DIFFERENT role: the server keys a binding on (subject, role) with no
-                # resource component, so binding "editor" a second time here -- plain,
-                # scoped, or one of each -- describes a state the server cannot hold, and
-                # `plan()`/`apply()` refuse it client-side before any request (CONTRACT.md
-                # §27.6.1).
+                "editor",  # the plain shape -- tenant-wide, no inheritance question
+                # One role may sit on several scopes. These two are ALL of "reviewer":
                 ScopedRoleBinding(role="reviewer", resource="docs", inherit=False),
+                ScopedRoleBinding(role="reviewer", resource="archive"),
             ),
         ),
     ],
@@ -2439,18 +2581,33 @@ if secret is not None:
   `ResourceSpec` that never mentions `metadata` is silent about it, never a
   request to clear it.
 - **A `RoleBinding`** (`GroupSpec.roles`, `UserSpec.roles`,
-  `ServiceAccountSpec.roles`) **is a role key or a `ScopedRoleBinding`.** A
-  subject holds one role at most once — binding the same role twice, plain
-  and scoped included, is rejected by `plan()`/`apply()` before any request.
+  `ServiceAccountSpec.roles`) **is a role key or a `ScopedRoleBinding`.**
+- **One role on several scopes.** A binding is keyed on `(subject, role, resource)`, so one role
+  may be bound to one subject at several resources and tenant-wide besides; the same scope twice
+  is rejected before any request. For a subject and role the manifest names, the listed scopes are
+  the **complete list**: `apply` removes a direct assignment of that role on any other scope, one
+  made by hand included, so run `plan` first and read the `remove` entries. A role the subject's
+  `roles` does not name is left alone. Moving a role is a `create` and a `remove`, the assign
+  first: if it is refused nothing changed, and if the unassign fails both assignments remain and
+  re-running removes the old one. A new scope carries the `tenant_scope` the subject's other
+  assignments of the role share; when they differ, `plan` fails and that one assignment is made
+  with `roles.assign_to_*`. A subject that does not hold the role yet gets no `tenant_scope`,
+  which in an organization's scope reaches every tenant of it. **Several scopes, and moving a
+  role, need AXIAM 1.8.0 or later**: an older one answers `409` to the new
+  assignment, and nothing is unassigned. A `404` on an unassign means the assignment is already
+  gone only when it is AXIAM's own (`error` is `not_found`): `apply` then counts it as removed.
+  Any other `404`, a gateway's for example, fails the step. A direct `roles.unassign_from_*` call
+  still raises `NotFoundError`.
   **A role the manifest declares `RoleSpec(is_global=True, ...)` also refuses
   a `ScopedRoleBinding(..., inherit=False)`** client-side, before any request:
   the server answers `400` to a non-inheriting binding of a global role, so
-  this SDK checks it up front rather than failing mid-`apply`. Changing a
-  binding's resource is an unassign then an assign; if the assign fails, the
+  this SDK checks it up front rather than failing mid-`apply`. Changing
+  `inherit` on one scope is an unassign then an assign; if the assign fails, the
   previous binding is re-assigned and the step's outcome names both, as
   data, not only a message: `StepOutcome.restore_succeeded` (`True`/`False`,
   `None` for every other step) and `StepOutcome.restore_error` (the restore
   attempt's own error, set only when `restore_succeeded` is `False`).
+  If the process ends between the two calls, the subject holds neither until the next `apply`; losing a role that carries a `deny` grant widens access meanwhile.
   `inherit` reaches the wire only as `False`; a *stated* `inherit=True` is
   accepted and planned exactly like an omitted one, and is never sent
   either.
@@ -2516,10 +2673,22 @@ same tool the lint job checks with. Do not edit anything under
 
 ## Webhook signature verification (§13)
 
-`axiam_sdk.webhook.verify_webhook(secret, signature_header, body)` verifies the
-`X-Axiam-Signature: t=<unix_seconds>,v1=<hex>` header AXIAM sends on every webhook
-delivery — HMAC-SHA256 over `"<timestamp>.<raw_body>"`, compared in constant time,
-with a two-sided freshness window (default 300s):
+AXIAM signs every webhook delivery:
+
+```
+X-Axiam-Signature: t=<unix_seconds>,v1=<hex>,v2=<hex>
+v1 = HMAC-SHA256(secret, "<t>.<raw_body>")
+v2 = HMAC-SHA-512(secret, "axiam-webhook-v2\n<t>\n<X-Axiam-Delivery>\n<X-Axiam-Event>\n<raw_body>")
+```
+
+`v2` covers the delivery id and the event type; `v1` covers neither. After a secret change the
+server signs with the new and the previous secret until the grace window ends, so a version may
+occur twice. `verify_webhook` compares in constant time, with a two-sided freshness window
+(default 300s).
+
+Pass the `X-Axiam-Delivery` and `X-Axiam-Event` headers. When your server is AXIAM 1.8.0 or later,
+switch on `require_v2`: without it, somebody who captured a delivery can strip the new signature and
+replay the body for up to five minutes under another delivery id.
 
 ```python
 from axiam_sdk.webhook import WebhookVerifyError, verify_webhook
@@ -2535,15 +2704,31 @@ def axiam_webhook():
             secret=WEBHOOK_SECRET,  # a pydantic.SecretStr or plain str
             signature_header=request.headers["X-Axiam-Signature"],
             body=request.get_data(),  # raw bytes, NOT re-serialized JSON
+            delivery_id=request.headers.get("X-Axiam-Delivery"),
+            event_type=request.headers.get("X-Axiam-Event"),
+            require_v2=True,  # AXIAM 1.8.0 or later
         )
     except WebhookVerifyError:
         return "invalid signature", 400
 
-    # X-Axiam-Delivery (event.delivery_id, if you pass it through — see
-    # below) is the at-least-once dedup key: retries replay a validly-
-    # signed delivery inside the freshness window, so keep a short-lived
-    # seen-set if double-processing an event would be unsafe.
-    ...
+    if event.signature_version != "v2":
+        handle(event)  # no safe deduplication key
+        return "", 200
+
+    key = ("orders-webhook", event.delivery_id)
+    # Claim the key atomically: set-if-absent with a short lease
+    # (Redis: SET key running NX EX 30). A separate "seen?" check lets two
+    # copies that arrive together both do the work.
+    if not seen.set_if_absent(key, "running", ttl_seconds=30):
+        if seen.get(key) == "done":
+            return "", 200  # the work is done; do not repeat it
+        return "in progress", 503  # the server tries again
+    try:
+        handle(event)
+    except Exception:
+        seen.delete(key)  # release, so that the retry can do the work
+        raise
+    seen.set(key, "done", ttl_seconds=24 * 3600)  # only after the work succeeded
     return "", 200
 ```
 
@@ -2551,12 +2736,24 @@ FastAPI is the same shape with `await request.body()` in place of
 `request.get_data()` — both give you the exact raw bytes the server signed;
 `await request.json()` does not, for the same re-serialization reason.
 
-`verify_webhook` also accepts `event_type`/`delivery_id` (pass the raw
-`X-Axiam-Event`/`X-Axiam-Delivery` header values straight through — neither
-is covered by the MAC) so the returned `WebhookEvent` carries them, a
-`tolerance` override (seconds, default 300), and a `now` injection seam for
-tests. `WebhookVerifyError`'s message never includes the expected/computed
-signature or the secret.
+**Deduplication.** The SDK ships no store. The key is the webhook plus `delivery_id`, only from a
+result verified with `v2`. A key that is **done** is answered `2xx` without doing the work again.
+One that is **in progress** is answered `503`, so the server tries again. A **new** one is claimed
+atomically with a short lease, then the work is done, then the key is marked done and kept at least
+as long as the webhook retries and never under 24 hours; release it when the work fails. A `2xx`
+for a delivery still in progress loses the event if that work fails. The server retries at most
+`retry_policy.max_retries` times (5 by default, possibly 0), so the lease must be shorter than the
+retry time that remains. Never key on the signature, `t` or the body. With a `v1` result there is
+no safe key. Give each webhook its own secret.
+
+**Event type after `v1`.** AXIAM's user-event bodies have no `event` member, so `event_type` is
+`None` for them after a `v1` result. Do not read the `X-Axiam-Event` header instead: `v1` does not
+sign it. Upgrade the server first.
+
+The result also carries `event_type` (signed after `v2`; after `v1` the body's `event` member) and
+`signature_version`. `verify_webhook` accepts a `tolerance` override (seconds, default 300) and a
+`now` injection seam for tests. `WebhookVerifyError`'s message never includes the
+expected/computed signature or the secret.
 
 ## gRPC stub generation (D-04)
 
@@ -2655,6 +2852,10 @@ device.can("telemetry:publish", f"device/{device_name}")  # adopted, like a logi
 - **There is no refresh token** (D-6 of the dogfooding remediation plan). A
   later `401` on this credential is `AuthError`, with no refresh attempt —
   call `authenticate_device()` again, which costs one TLS handshake.
+- **`logout()` discards a device token and sends nothing**: the token names no session at the
+  server. The call succeeds.
+- An application that holds a refresh token from CIBA or the device grant ends that grant with
+  `revoke`; `logout()` does not.
 - **Every refusal is a `401`** — unknown, untrusted, expired, revoked or
   unbound certificate, or a `Server`-type one — mapped to `AuthError` with
   the server's own message. A `429` (the route is rate-limited per client
@@ -2805,7 +3006,7 @@ app = FastAPI()
 serve_protected_resource_metadata(app, metadata, verifier)  # cross-checks the two above
 
 require_tools = require_access(
-    verifier, "acme", authz_client, "tools:call", resource_id="…", scope="mcp:tools"
+    verifier, TENANT_ID, authz_client, "tools:call", resource_id="…", scope="mcp:tools"
 )
 
 
@@ -2976,6 +3177,10 @@ client.federation.update_config(
 )
 ```
 
+**The directory's `external_id` attribute** (`user_attribute_map.external_id`) is what binds an
+AXIAM account to its directory entry, so it must be one users cannot write on their own entry.
+Keep the defaults, `entryUUID` / `objectGUID`.
+
 `SamlIdpCredential`, `DirectoryConfig`, `ScimTargetResponse` and `SsfStream` have no
 secret member, and a decoder that meets one drops it. Open enums and the open
 `ScimTargetAuth` / `ScimTargetScope` unions decode a value this SDK does not know —
@@ -3051,6 +3256,15 @@ that fails blocks another for a minute, in which a SET raises `NetworkError` wit
 fetch. The default `MemoryReplayStore` is one process's, bounded in time (the window)
 but not in count; `AsyncSsfReceiver` also takes an `AsyncReplayStore`, whose
 `check_and_record` is a coroutine.
+
+**Clock and replay store.** A SET older than the replay window (seven days by default) or dated more
+than 300 seconds ahead is refused as `invalid_request`, so a receiver needs a synchronized clock: one
+that is more than 300 seconds slow refuses every new event. A `jti` is kept for the window plus 600
+seconds. The default `MemoryReplayStore` forgets everything when the process restarts and is not
+shared between instances, so a SET captured inside the window could be accepted once more. A receiver
+that acts on `session-revoked` or `credential-change` should pass a persistent, shared
+`replay_store=`.
+
 
 ## CIBA (§33)
 
@@ -3143,6 +3357,22 @@ outlives the client object — that is what lets a process restart and resume �
 that logged out would silently end every user's session on each deploy. Call `logout()` first
 if ending the session is what you want.
 
+**`logout()` ends the session at both ends.** The client holds nothing of it from the start of the
+call, whatever the server answers. If the access cookie has expired, or is refused, and a refresh
+cookie is held, the SDK refreshes once, privately, and logs out with the result. Only a `204` of
+the logout is success. Every other answer raises, a refused refresh (`401`) included: it does not
+prove that the session is over, and no logout is then sent. If a refresh was already running and
+failed, the logout is still sent once with the access token held.
+
+**After a failed `logout()` do not tell the person that they are signed out.** Say that the
+sign-out could not be confirmed: the session may still be live at the server.
+
+**One client, one session at a time.** A login, logout or `close()` overtakes everything sent
+before it: late answers store no cookie or CSRF token, their requests are not repeated, waiting
+retries are abandoned, and `list_all` and manifest `plan`/`apply` stop before their next request.
+Those callers get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus
+read timeout), the response body included.
+
 ### Telemetry hooks (§19)
 
 Wire metrics without this package depending on any metrics library:
@@ -3194,3 +3424,19 @@ The TTL is clamped to 5000 ms rather than rejected. Allows and denies are memoiz
 memoized: caching a transport error as a deny would turn a blip into a TTL-long outage. The
 memo is cleared on `login`, `verify_mfa`, `refresh` and `logout`, since entries are keyed by
 subject rather than by session. It is thread-safe.
+
+## Server behaviour to know (AXIAM 1.8.0 or later)
+
+- **Strict revocation over gRPC** refuses what REST refuses, with `UNAUTHENTICATED`: a user's token
+  whose session is over or cannot be read (it fails closed), and a user's token that names no
+  session, such as one of the device grant.
+- **`prompt` and `max_age=0`.** For a client registered to honour them, an authorization request
+  can end in `login_required`. Do not retry it automatically, and never send `axiam_login_hop` or
+  `axiam_consent_hop`.
+- **OPAQUE and the password sign-in.** If you fall back from a failed OPAQUE exchange to a password
+  sign-in, one mistyped password counts as **two** failed attempts.
+- **Apple sign-in settings.** Setting or clearing `apple_team_id` / `apple_key_id` on a federation
+  configuration needs `client_secret` in the same request, else `400`.
+- **Lock reports.** While a report is open, a `users.update` that sets `status` to `Active` or
+  `PendingVerification` answers `409`, as `users.unlock` does. After an unlock do not assume that
+  the account is `Active`: read `account_status` of the answer.

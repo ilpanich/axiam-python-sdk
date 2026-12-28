@@ -1,6 +1,6 @@
 // Test-only TLS 1.3 server for CONTRACT.md §6.2's required tests.
 //
-// It accepts exactly one key-exchange group (-group hybrid|x25519), so a
+// It accepts exactly one key-exchange group (-group hybrid|x25519|secp256r1mlkem768), so a
 // handshake either negotiates that group or fails. It answers every HTTP/1.1
 // or HTTP/2 request: a gRPC request (content-type application/grpc) gets a
 // trailers-only UNIMPLEMENTED status, anything else a small JSON body naming
@@ -13,8 +13,10 @@
 // 1.24, crypto/tls silently drops X25519MLKEM768 from CurvePreferences (GODEBUG tlsmlkem=0),
 // and a "hybrid-only" server would then accept nothing at all. A Go toolchain older than 1.24
 // rejects the unknown setting and the build fails, which the Python test reports as a skip.
+// SecP256r1MLKEM768 needs Go 1.26 and its own setting, tlssecpmlkem.
 
 //go:debug tlsmlkem=1
+//go:debug tlssecpmlkem=1
 package main
 
 import (
@@ -31,7 +33,7 @@ import (
 func main() {
 	certFile := flag.String("cert", "", "PEM certificate chain")
 	keyFile := flag.String("key", "", "PEM private key")
-	group := flag.String("group", "hybrid", "hybrid | x25519")
+	group := flag.String("group", "hybrid", "hybrid | x25519 | secp256r1mlkem768")
 	flag.Parse()
 
 	var curve tls.CurveID
@@ -40,6 +42,8 @@ func main() {
 		curve = tls.X25519MLKEM768
 	case "x25519":
 		curve = tls.X25519
+	case "secp256r1mlkem768":
+		curve = tls.SecP256r1MLKEM768
 	default:
 		log.Fatalf("unknown -group %q", *group)
 	}

@@ -740,7 +740,7 @@ async def reactor_serve(
         nonce_store=(
             config.nonce_store
             if config.nonce_store is not None
-            else NonceStore(ttl_seconds=2 * config.skew_seconds)
+            else NonceStore(ttl_seconds=2 * config.skew_seconds + 1)
         ),
         logger=logger,
         telemetry=(

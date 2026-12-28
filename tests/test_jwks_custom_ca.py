@@ -113,20 +113,27 @@ def mtls_server(pki: _MtlsPki, keypair: tuple[Ed25519PrivateKey, dict[str, Any]]
 
 
 def _verify(verifier: JwksVerifier, token: str) -> dict[str, Any]:
+    # The subject is the TLS trust of the JWKS fetch. A client's own ID-token verifier states no
+    # audience, so the audience rule is opted out of here.
+    verifier._accept_any_audience = True
     return verifier.verify_access_token(token, expected_tenant_id=_TENANT)
 
 
 def test_custom_ca_path_trusts_private_ca_for_jwks(
     pki: _MtlsPki, server: _JwksHttpsServer, token: str
 ) -> None:
-    verifier = JwksVerifier(server.base_url, custom_ca=str(pki.ca_path))
+    verifier = JwksVerifier(
+        server.base_url, custom_ca=str(pki.ca_path), accept_any_tenant_audience=True
+    )
     assert _verify(verifier, token)["sub"] == "u1"
 
 
 def test_custom_ca_inline_pem_trusts_private_ca_for_jwks(
     pki: _MtlsPki, server: _JwksHttpsServer, token: str
 ) -> None:
-    verifier = JwksVerifier(server.base_url, custom_ca=pki.ca_pem.decode("ascii"))
+    verifier = JwksVerifier(
+        server.base_url, custom_ca=pki.ca_pem.decode("ascii"), accept_any_tenant_audience=True
+    )
     assert _verify(verifier, token)["sub"] == "u1"
 
 
@@ -134,7 +141,7 @@ def test_without_custom_ca_the_private_ca_is_not_trusted(
     server: _JwksHttpsServer, token: str
 ) -> None:
     """Fails closed: no CA given, the system trust store does not know the test CA."""
-    verifier = JwksVerifier(server.base_url)
+    verifier = JwksVerifier(server.base_url, accept_any_tenant_audience=True)
     with pytest.raises(AuthError):
         _verify(verifier, token)
 
@@ -144,7 +151,9 @@ def test_a_different_ca_does_not_trust_the_server(
 ) -> None:
     (tmp_path / "other").mkdir()
     other = _MtlsPki(tmp_path / "other")
-    verifier = JwksVerifier(server.base_url, custom_ca=str(other.ca_path))
+    verifier = JwksVerifier(
+        server.base_url, custom_ca=str(other.ca_path), accept_any_tenant_audience=True
+    )
     with pytest.raises(AuthError):
         _verify(verifier, token)
 
@@ -203,7 +212,9 @@ def test_hostname_mismatch_is_refused_even_with_the_ca_trusted(
     pki: _MtlsPki, server: _JwksHttpsServer, token: str
 ) -> None:
     verifier = JwksVerifier(
-        f"https://127.0.0.1:{server.port}", custom_ca=str(pki.ca_path)
+        f"https://127.0.0.1:{server.port}",
+        custom_ca=str(pki.ca_path),
+        accept_any_tenant_audience=True,
     )  # the certificate's only SAN is localhost
     with pytest.raises(AuthError):
         _verify(verifier, token)
@@ -242,6 +253,7 @@ def test_django_middleware_reads_axiam_custom_ca_setting(
     from axiam_sdk.django.middleware import AxiamAuthMiddleware
 
     names = {
+        "AXIAM_ACCEPT_ANY_TENANT_AUDIENCE": True,
         "AXIAM_JWKS_BASE_URL": server.base_url,
         "AXIAM_TENANT_SLUG": _TENANT,
         "AXIAM_CUSTOM_CA": str(pki.ca_path),
@@ -296,20 +308,26 @@ def test_async_client_refuses_an_unverified_context_as_custom_ca() -> None:
 
 def test_jwks_verifier_refuses_an_unverified_context_as_custom_ca() -> None:
     with pytest.raises(ValueError, match="custom_ca"):
-        JwksVerifier("https://axiam.example.test", custom_ca=_unverified_context())  # type: ignore[arg-type]
+        JwksVerifier(
+            "https://axiam.example.test",
+            custom_ca=_unverified_context(),
+            accept_any_tenant_audience=True,
+        )  # type: ignore[arg-type]
 
 
 def test_context_without_hostname_check_is_refused() -> None:
     context = ssl.create_default_context()
     context.check_hostname = False
     with pytest.raises(ValueError, match="custom_ca"):
-        JwksVerifier("https://axiam.example.test", custom_ca=context)
+        JwksVerifier(
+            "https://axiam.example.test", custom_ca=context, accept_any_tenant_audience=True
+        )
 
 
 @pytest.mark.parametrize("bad", [b"/ca.pem", 7, True, object()])
 def test_non_str_non_context_custom_ca_is_refused(bad: Any) -> None:
     with pytest.raises(ValueError, match="custom_ca") as caught:
-        JwksVerifier("https://axiam.example.test", custom_ca=bad)
+        JwksVerifier("https://axiam.example.test", custom_ca=bad, accept_any_tenant_audience=True)
     assert "object at" not in str(caught.value)  # the value is never echoed
 
 
@@ -318,7 +336,12 @@ def test_strict_context_is_accepted_and_trusts_the_private_ca(
 ) -> None:
     context = ssl.create_default_context(cadata=pki.ca_pem.decode("ascii"))
     context.minimum_version = ssl.TLSVersion.TLSv1_3  # §6.3: a caller's context must carry it
-    assert _verify(JwksVerifier(server.base_url, custom_ca=context), token)["sub"] == "u1"
+    assert (
+        _verify(
+            JwksVerifier(server.base_url, custom_ca=context, accept_any_tenant_audience=True), token
+        )["sub"]
+        == "u1"
+    )
     client = AxiamClient(base_url=server.base_url, tenant_slug="acme", custom_ca=context)
     assert client._session._verify is context
     assert _verify(client._verifier_for(server.jwks_url), token)["sub"] == "u1"
@@ -344,6 +367,7 @@ def test_django_middleware_refuses_an_unverified_context_setting(pki: _MtlsPki) 
     from axiam_sdk.django.middleware import AxiamAuthMiddleware
 
     names = {
+        "AXIAM_ACCEPT_ANY_TENANT_AUDIENCE": True,
         "AXIAM_JWKS_BASE_URL": "https://axiam.example.test",
         "AXIAM_TENANT_SLUG": _TENANT,
         "AXIAM_CUSTOM_CA": _unverified_context(),
@@ -436,12 +460,17 @@ def test_every_custom_ca_form_works_for_rest_and_jwks(
         assert _rest_get(client, server) == 200
     finally:
         client._session.close()
-    assert _verify(JwksVerifier(server.base_url, custom_ca=ca), token)["sub"] == "u1"
+    assert (
+        _verify(
+            JwksVerifier(server.base_url, custom_ca=ca, accept_any_tenant_audience=True), token
+        )["sub"]
+        == "u1"
+    )
     assert _verify(client._verifier_for(server.jwks_url), token)["sub"] == "u1"
 
 
 @pytest.mark.parametrize("bad", [b"not a pem", b"\xff\xfe-----BEGIN CERTIFICATE-----", b""])
 def test_non_pem_bytes_custom_ca_is_refused(bad: bytes) -> None:
     with pytest.raises(ValueError, match="custom_ca") as caught:
-        JwksVerifier("https://axiam.example.test", custom_ca=bad)
+        JwksVerifier("https://axiam.example.test", custom_ca=bad, accept_any_tenant_audience=True)
     assert "not a pem" not in str(caught.value)

@@ -35,7 +35,9 @@ def getenv(key: str, fallback: str) -> str:
 
 async def handler(event: dict[str, Any]) -> None:
     """The SDK owns the full ack/nack loop (D-02): this handler is invoked
-    only after a delivery's HMAC signature has been verified."""
+    only after a delivery's HMAC signature has been verified. A plain exception requeues the
+    delivery: the SDK releases its nonce first (NonceStore.forget), so the redelivery reaches
+    this handler again."""
     action = event.get("action")
     if action is None:
         # Not the message shape this handler expects — treat as a poison
@@ -53,7 +55,8 @@ async def main() -> None:
 
     # §8.1: the per-tenant AMQP signing secret MUST be obtained from the
     # AXIAM management API — never hardcoded. This example reads it from an
-    # environment variable as a stand-in for that management-API fetch.
+    # environment variable as a stand-in for that management-API fetch. An empty key is refused
+    # by consume().
     signing_key_hex = getenv("AXIAM_AMQP_SIGNING_KEY_HEX", "00112233445566778899aabbccddeeff")
     try:
         signing_key = bytes.fromhex(signing_key_hex)

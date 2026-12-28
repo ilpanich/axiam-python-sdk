@@ -67,7 +67,7 @@ def eddsa_keypair() -> tuple[Ed25519PrivateKey, dict[str, Any]]:
 @pytest.fixture
 def verifier(eddsa_keypair: tuple[Ed25519PrivateKey, dict[str, Any]]) -> JwksVerifier:
     _private_key, jwk_dict = eddsa_keypair
-    v = JwksVerifier(BASE_URL)
+    v = JwksVerifier(BASE_URL, accept_any_tenant_audience=True)
     v._client.fetch_data = lambda: {"keys": [jwk_dict]}  # type: ignore[method-assign]
     return v
 

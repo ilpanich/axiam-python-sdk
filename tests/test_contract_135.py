@@ -29,6 +29,7 @@ import pytest
 import respx
 
 from axiam_sdk import AsyncAxiamClient, AxiamClient, NetworkError
+from axiam_sdk.management import ValidationError
 from axiam_sdk.management.models import (
     AssignRoleToGroupRequest,
     AssignRoleToServiceAccountRequest,
@@ -295,15 +296,46 @@ def _stub_opaque(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------
 
 
-def test_an_empty_tenant_scope_is_dropped_from_the_body() -> None:
-    """Rule 1. ``[]`` is refused with 400, and ``[]`` is what collecting into a
-    list produces for "no tenants named", so both spellings of absent must
-    travel the same way: by not appearing."""
+def test_the_serialiser_never_writes_an_empty_tenant_scope() -> None:
+    """Rule 1, the serialiser's own floor. The operations refuse ``[]`` before this is
+    reached (the test below)."""
     unset = AssignRoleToUserRequest(user_id=str(uuid.uuid4()))
     empty = AssignRoleToUserRequest(user_id=str(uuid.uuid4()), tenant_scope=[])
 
     assert "tenant_scope" not in unset.to_wire()
     assert "tenant_scope" not in empty.to_wire()
+
+
+def test_an_empty_tenant_scope_is_refused_not_dropped(respx_mock: respx.MockRouter) -> None:
+    """Rule 1. Leaving the field out would assign the role for every tenant, so an empty list is
+    refused before any request."""
+    respx_mock.post(url__regex=r".*/api/v1/auth/login$").mock(
+        return_value=httpx.Response(
+            200, json={}, headers={"set-cookie": f"axiam_access={_access_token()}; Path=/"}
+        )
+    )
+    c = AxiamClient(base_url=BASE_URL, tenant_slug="acme")
+    c.login("a@x", "pw")
+    role = str(uuid.uuid4())
+    calls = [
+        lambda: c.roles.assign_to_user(
+            role, AssignRoleToUserRequest(user_id=str(uuid.uuid4()), tenant_scope=[])
+        ),
+        lambda: c.roles.assign_to_group(
+            role, AssignRoleToGroupRequest(group_id=str(uuid.uuid4()), tenant_scope=[])
+        ),
+        lambda: c.roles.assign_to_service_account(
+            role,
+            AssignRoleToServiceAccountRequest(
+                service_account_id=str(uuid.uuid4()), tenant_scope=[]
+            ),
+        ),
+    ]
+    before = len(respx_mock.calls)
+    for call in calls:
+        with pytest.raises(ValidationError, match="tenant_scope"):
+            call()
+    assert len(respx_mock.calls) == before
 
 
 def test_a_named_tenant_scope_is_sent() -> None:

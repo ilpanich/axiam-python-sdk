@@ -181,10 +181,12 @@ def test_revoke_is_idempotent_on_an_unknown_token(respx_mock: respx.MockRouter) 
     client.revoke(token="never-issued-token", tenant_id=TENANT_ID)  # still succeeds
 
 
-def test_revoke_requires_client_secret() -> None:
+def test_revoke_form_of_a_public_client_holds_no_secret() -> None:
     client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
-    with pytest.raises(AuthError, match="confidential-client"):
-        client._revoke_form(token="t", token_type_hint=None)
+    assert client._revoke_form(token="t", token_type_hint=None) == {
+        "token": "t",
+        "client_id": client._require_oidc_client_id(),
+    }
 
 
 def test_revoke_401_maps_to_oauth_protocol_error_and_skips_refresh_guard(

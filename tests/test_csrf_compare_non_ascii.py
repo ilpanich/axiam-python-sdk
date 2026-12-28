@@ -24,6 +24,7 @@ if not django_settings.configured:
     django_settings.configure(
         DEBUG=True,
         USE_TZ=True,
+        AXIAM_ACCEPT_ANY_TENANT_AUDIENCE=True,
         AXIAM_JWKS_BASE_URL="https://axiam.example.test",
         AXIAM_TENANT_SLUG="acme",
     )
@@ -62,7 +63,7 @@ def token_and_jwk(monkeypatch) -> tuple[str, dict[str, Any]]:
 def test_fastapi_non_ascii_csrf_header_is_403_not_500(token_and_jwk) -> None:
     token, _jwk = token_and_jwk
     app = FastAPI()
-    verifier = JwksVerifier("https://axiam.example.test")
+    verifier = JwksVerifier("https://axiam.example.test", accept_any_tenant_audience=True)
 
     @app.post("/me")
     async def me(user: AxiamUser = Depends(require_authenticated_user(verifier, "acme"))):  # noqa: B008

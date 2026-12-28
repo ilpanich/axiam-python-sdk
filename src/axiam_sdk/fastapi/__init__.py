@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -105,7 +106,12 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from axiam_sdk._async_client import AsyncAxiamClient
-from axiam_sdk._claims import roles_from_claims, scopes_from_claims
+from axiam_sdk._claims import (
+    roles_from_claims,
+    rpt_covers,
+    rpt_permissions_from_claims,
+    scopes_from_claims,
+)
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._mcp import (
@@ -114,7 +120,7 @@ from axiam_sdk._mcp import (
     challenge_for_401,
     challenge_for_403,
 )
-from axiam_sdk._models import OidcTokenSet, RequestedPermission
+from axiam_sdk._models import OidcTokenSet, RequestedPermission, RptPermission
 from axiam_sdk._oidc import UmaChallenger, uma_challenge_header
 from axiam_sdk._oidc_binding import (
     BINDING_COOKIE_MAX_AGE_SECONDS,
@@ -173,6 +179,10 @@ class AxiamUser:
     #: ``True`` when the token carried a ``roles`` claim (possibly ``[]``: "no roles"),
     #: ``False`` when it carried none — "ask for the ``roles`` scope" (§11.2 rule 11 (b)).
     roles_claim_present: bool = False
+    #: ``None`` for an ordinary token. For a UMA permission token (RPT, admitted only under
+    #: ``accept_permission_tokens``) its unexpired entries, possibly none: reaching a handler then
+    #: proves only that the token is genuine, so look at this list.
+    permissions: tuple[RptPermission, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +349,9 @@ async def _authenticate(
         roles=roles,
         scopes=scopes,
         roles_claim_present=claimed_roles is not None,
+        permissions=rpt_permissions_from_claims(
+            claims, now=time.time(), leeway=verifier._clock_skew_seconds
+        ),
     )
 
 
@@ -529,6 +542,18 @@ def require_access(
             resolver=resolver,
         )
 
+        # §11.2 rule 13: with nobody to ask about, refuse without a call (an empty
+        # `subject_id` must never reach the server).
+        if not user.user_id:
+            raise await _denied(action, target_resource_id, None, challenges, None)
+
+        # §11.2 rule 12: an RPT reaches no further than its own permissions, and is not even
+        # checked outside them.
+        if user.permissions is not None and not rpt_covers(
+            user.permissions, action, target_resource_id
+        ):
+            raise await _denied(action, target_resource_id, uma_challenge, challenges, None)
+
         try:
             result = await client.check_access(
                 action, target_resource_id, scope=scope, subject_id=user.user_id
@@ -664,7 +689,7 @@ def require_role(
         then check the verified identity's roles locally (see
         :func:`require_role`'s docstring)."""
         user = await _authenticate(request, verifier, configured_tenant, challenges)
-        if not any(role in user.roles for role in roles):
+        if user.permissions is not None or not any(role in user.roles for role in roles):
             raise HTTPException(
                 status_code=_AUTHZ_DENIED_STATUS,
                 detail={
@@ -703,7 +728,7 @@ def require_scope(
     async def _dependency(request: Request) -> AxiamUser:
         """Authenticate, then check the verified token's scopes locally."""
         user = await _authenticate(request, verifier, configured_tenant, challenges)
-        if not any(scope in user.scopes for scope in scopes):
+        if user.permissions is not None or not any(scope in user.scopes for scope in scopes):
             raise HTTPException(
                 status_code=_AUTHZ_DENIED_STATUS,
                 detail={
@@ -795,11 +820,11 @@ def serve_protected_resource_metadata(
                     )
                 ],
             )
-        if verifier.expected_audience != metadata.document.resource:
+        if set(verifier.expected_audiences) != {metadata.document.resource}:
             raise ValidationError(
                 "serve_protected_resource_metadata",
                 400,
-                f"expected_audience: is {verifier.expected_audience!r} but this document "
+                f"expected_audience: is {verifier.expected_audiences!r} but this document "
                 f"announces {metadata.document.resource!r} — the document would announce one "
                 "identifier while the guard checked aud against another, so every token the "
                 "flow produced would be refused (CONTRACT.md §28)",
@@ -835,6 +860,7 @@ _OIDC_INVALID_REQUEST_STATUS = 400
 _OIDC_AUTH_FAILED_STATUS = 401
 _OIDC_UNAVAILABLE_STATUS = 503
 _OIDC_SERVER_ERROR_STATUS = 500
+_OIDC_NO_TENANT_MESSAGE = "sign-in is not configured: set tenant_id to the tenant UUID"
 
 _LOGGER = logging.getLogger("axiam_sdk")
 
@@ -918,8 +944,10 @@ def oidc_login_router(
             absent (§12.1 rule 4).
         tenant_id: Tenant UUID for the token endpoint's required
             ``tenant_id`` query parameter (CONTRACT.md §12.3 rule 4).
-            Defaults to the client's own resolved tenant context (e.g. from
-            a prior ``login()``) when omitted.
+            When omitted: the client's configured ``tenant_slug`` when that is a
+            UUID, else the tenant an earlier ``login()`` resolved. With none of
+            these, both routes answer 500 naming this setting, before the user
+            is sent to sign in (CONTRACT.md §12.8 rule 5).
         login_path: The login-redirect route path, relative to the router.
         callback_path: The callback route path, relative to the router.
         success_redirect: Where to send the browser after a successful
@@ -961,10 +989,20 @@ def oidc_login_router(
     cookie_spec = binding_cookie_spec(redirect_uri)
     router = APIRouter()
 
-    @router.get(login_path)
-    async def login(return_to: str | None = None) -> RedirectResponse:
+    def _no_tenant() -> JSONResponse:
+        """§12.8 rule 5: fail before the sign-in, naming the setting to fill in."""
+        _LOGGER.error("axiam_sdk: %s", _OIDC_NO_TENANT_MESSAGE)
+        return _error_response(
+            _OIDC_SERVER_ERROR_STATUS,
+            {"error": "server_error", "message": _OIDC_NO_TENANT_MESSAGE},
+        )
+
+    @router.get(login_path, response_model=None)
+    async def login(return_to: str | None = None) -> Response:
         """Step 1 — build the authorization request, park its state, and
         redirect the browser (CONTRACT.md §12.1 ``oidc_begin``)."""
+        if client._callback_tenant_id(tenant_id) is None:
+            return _no_tenant()
         try:
             configuration = await client.oidc_discover()
             request = await client.oidc_begin(
@@ -1082,13 +1120,17 @@ def oidc_login_router(
                 _oidc_auth_failed_detail("unknown, expired, or already-used login state"),
             )
 
+        exchange_tenant = client._callback_tenant_id(tenant_id)
+        if exchange_tenant is None:
+            return _no_tenant()
+
         try:
             tokens = await client.oidc_exchange(
                 code=code,
                 code_verifier=entry.code_verifier,
                 redirect_uri=entry.redirect_uri,
                 nonce=entry.nonce,
-                tenant_id=tenant_id,
+                tenant_id=exchange_tenant,
             )
         except (NetworkError, httpx.HTTPError):
             return _error_response(

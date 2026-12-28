@@ -49,6 +49,7 @@ _INVALID_REQUEST_STATUS = 400
 _AUTH_FAILED_STATUS = 401
 _UNAVAILABLE_STATUS = 503
 _SERVER_ERROR_STATUS = 500
+_NO_TENANT_MESSAGE = "sign-in is not configured: set tenant_id to the tenant UUID"
 
 _LOGGER = logging.getLogger("axiam_sdk")
 
@@ -114,8 +115,10 @@ def oidc_login_views(
             absent (§12.1 rule 4).
         tenant_id: Tenant UUID for the token endpoint's required
             ``tenant_id`` query parameter (CONTRACT.md §12.3 rule 4).
-            Defaults to the client's own resolved tenant context (e.g. from
-            a prior ``login()``) when omitted.
+            When omitted: the client's configured ``tenant_slug`` when that is a
+            UUID, else the tenant an earlier ``login()`` resolved. With none of
+            these, both views answer 500 naming this setting, before the user
+            is sent to sign in (CONTRACT.md §12.8 rule 5).
         success_redirect: Where to send the browser after a successful
             login. Falls back to the ``return_to`` query parameter captured
             at login time **when it is a same-origin relative path** (see
@@ -157,6 +160,8 @@ def oidc_login_views(
     def login_view(request: HttpRequest) -> HttpResponse:
         """Step 1 — build the authorization request, park its state, and
         redirect the browser (CONTRACT.md §12.1 ``oidc_begin``)."""
+        if client._callback_tenant_id(tenant_id) is None:
+            return _no_tenant()
         return_to = request.GET.get("return_to")
         try:
             configuration = client.oidc_discover()
@@ -189,6 +194,14 @@ def oidc_login_views(
         response = HttpResponseRedirect(authorization_request.url)
         _set_binding_cookie(response, cookie_spec, binding_value, BINDING_COOKIE_MAX_AGE_SECONDS)
         return response
+
+    def _no_tenant() -> HttpResponse:
+        """§12.8 rule 5: fail before the sign-in, naming the setting to fill in."""
+        _LOGGER.error("axiam_sdk: %s", _NO_TENANT_MESSAGE)
+        return JsonResponse(
+            {"error": "server_error", "message": _NO_TENANT_MESSAGE},
+            status=_SERVER_ERROR_STATUS,
+        )
 
     def callback_view(request: HttpRequest) -> HttpResponse:
         """Step 2 — validate the callback, consume the stored state, check
@@ -267,13 +280,17 @@ def oidc_login_views(
                 status=_AUTH_FAILED_STATUS,
             )
 
+        exchange_tenant = client._callback_tenant_id(tenant_id)
+        if exchange_tenant is None:
+            return _no_tenant()
+
         try:
             tokens = client.oidc_exchange(
                 code=code,
                 code_verifier=entry.code_verifier,
                 redirect_uri=entry.redirect_uri,
                 nonce=entry.nonce,
-                tenant_id=tenant_id,
+                tenant_id=exchange_tenant,
             )
         except (NetworkError, httpx.HTTPError):
             return JsonResponse(

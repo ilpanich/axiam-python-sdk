@@ -41,6 +41,9 @@ class AccountLockReport(ManagementModel):
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
         "outcome": frozenset({"restore_previous", "reject_report"}),
+        "previous_status": frozenset(
+            {"Active", "Inactive", "Locked", "PendingVerification", "Anonymized", "Deleted"}
+        ),
         "status": frozenset({"open", "resolved"}),
     }
     """The open enums among this model's fields and the values this SDK knows:
@@ -89,6 +92,9 @@ class AccountLockReport(ManagementModel):
     `false` when that address belonged to another account of the tenant: the
     account then kept `current_email`, which the lock marked unverified.
     """
+
+    previous_status: UserStatus | None = None
+    """``previous_status``."""
 
     reported_at: str
     """When the report was filed (the link was used)."""
@@ -896,13 +902,14 @@ class CimdPolicy(ManagementModel):
     """Permit an `http://` `client_id` and an `http://` fetch.
 
 
-    **Development only, and it does more than its name says.** AXIAM's
-    shared SSRF guard couples the scheme rule to the address rule — the same
-    seam that lets an integration test point a fetch at a loopback mock
-    server — so a tenant that allows `http` also allows the first hop to
-    resolve to a private address. Redirect hops are validated strictly
-    whatever this says, and a public deployment that sets it has removed the
-    control that makes `169.254.169.254` unreachable.
+    **Development only**, and without effect unless the server also sets
+    `AXIAM__OAUTH2__CIMD_ALLOW_HTTP=true` (off by default).
+
+    Where both are on it does more than its name says. AXIAM's shared SSRF
+    guard couples the scheme rule to the address rule, so the first hop may
+    also resolve to a private or loopback address. Cloud metadata endpoints
+    (`169.254.169.254` among them) stay refused, and redirect hops are
+    validated strictly whatever this says.
     """
 
     confidential_only: bool | None = None
@@ -1307,6 +1314,16 @@ class CreateFederationConfigRequest(ManagementModel):
     """PEM-encoded X.509 certificate for verifying SAML assertions or OIDC
 
     signatures (CQ-B40/REQ-14 AC-5). Required for SAML configs.
+    """
+
+    manages_accounts: bool | None = None
+    """The provider manages its accounts: a person whose account is linked to
+
+    it adds and removes no provider link themselves (`403`, `reason_code`
+    `managed_by_provider`), and gets no first password by reset mail.
+    Default `false`. For an organization's own provider. Holds while the
+    provider is disabled; a change is audited
+    (`federation.manages_accounts_changed`).
     """
 
     metadata_url: str | None = None
@@ -2033,8 +2050,9 @@ class CreateWebhookRequest(ManagementModel):
     """``retry_policy``."""
 
     secret: SecretStr
-    """HMAC-SHA256 shared secret for signing payloads.
+    """Shared secret deliveries are signed with (HMAC-SHA256 for `v1`,
 
+    HMAC-SHA-512 for `v2`).
 
     **Secret.** Redacted from every string, log and JSON rendering; call
     ``.get_secret_value()`` to read it.
@@ -2416,6 +2434,16 @@ class FederationConfigResponse(ManagementModel):
     """SAML only: the certificate the IdP's metadata must be signed with
 
     (#530); `null` when the metadata is not signature-checked.
+    """
+
+    manages_accounts: bool = False
+    """Whether the provider manages its accounts: the people linked to it
+
+    change none of their provider links themselves (default `false`).
+
+    **Defaults to ``False`` when absent from the wire**, even though the
+    schema marks it required: a server before 1.0.0 omits it, and such a
+    response decodes as ``false`` (CONTRACT §27.15 note 6).
     """
 
     metadata_url: str | None = None
@@ -3003,7 +3031,10 @@ class ImportCaCertificateRequest(ManagementModel):
     """
 
     public_cert_pem: str
-    """PEM-encoded CA certificate."""
+    """PEM-encoded CA certificate: exactly one. A second PEM block is refused,
+
+    and AXIAM stores the certificate alone, without any text around it.
+    """
 
 
 class IssueSamlIdpCredential(ManagementModel):
@@ -3294,16 +3325,18 @@ class MtlsTrustAnchorResponse(ManagementModel):
     """Whether the change still needs a restart to take effect.
 
 
-    `false` when the live listener accepted the new anchor set — the
-    ordinary case on a TLS deployment. `true` only when there was no
-    listener to reload into (plaintext, or `client_auth = off`), where the
-    flag is stored and applies at the next start.
+    `false` when the live listeners were reloaded — the ordinary case on a
+    TLS deployment. `true` when there was no listener to reload into
+    (plaintext), where the flag is stored and applies at the next start, or
+    when the reload of a listener, HTTPS or gRPC, failed, which the server
+    tries again by itself.
     """
 
     trusted_anchors: int | None = None
-    """How many CAs the listener now trusts for client authentication, when it
+    """How many CAs the HTTPS listener (without one, the gRPC listener) now
 
-    was reloaded. `None` when nothing was reloaded.
+    trusts for client authentication, when it was reloaded: those of the
+    operator's own bundle where it reads one. `None` when it was not.
     """
 
 
@@ -3969,7 +4002,8 @@ class OidcAuthorizeRequest(ManagementModel):
 
     server generates the `state`, writes it into the authorization URL and
     returns it in the response. A caller-chosen value would let whoever
-    chose it plant a link attempt another session completes.
+    chose it plant a link attempt another session completes. **Deprecated**:
+    do not send it.
     """
 
 
@@ -4947,6 +4981,13 @@ class RegistrationTokenResponse(ManagementModel):
 
     name: str
     """The operator-facing label."""
+
+    revoked_at: str | None = None
+    """When it was revoked before it was used; `null` if it was not. Its
+
+    `expires_at` is the same moment then, so the next cleanup run removes it
+    from the list, as it does an expired token.
+    """
 
     tenant_id: str
     """The tenant a registration on this token lands in."""
@@ -7226,6 +7267,15 @@ class TokenExchangeTrustRequest(ManagementModel):
     `enabled`; there is deliberately no accept-all value.
     """
 
+    allowed_client_ids: list[str] | None = None
+    """The OAuth2 clients (`client_id`) that may exchange this provider's
+
+    tokens. Empty means any client registered for the exchange grant. At
+    most 64 entries, none blank, each a client of this tenant. **Omitted on
+    an update, the stored list is kept**, unlike the other members; send
+    `[]` to clear it.
+    """
+
     enabled: bool | None = None
     """Off unless explicitly enabled. Configuring a provider for *login* is not
 
@@ -7244,6 +7294,12 @@ class TokenExchangeTrustRequest(ManagementModel):
     value with no entry contributes nothing.
     """
 
+    single_use: bool | None = None
+    """Accept each token of this provider for one exchange only. `false` by
+
+    default. **Omitted on an update, the stored value is kept.**
+    """
+
     subject_mapping: str | None = None
     """`linked_only` (default) or `jit_provision`."""
 
@@ -7256,6 +7312,9 @@ class TokenExchangeTrustResponse(ManagementModel):
     accepted_audiences: list[str]
     """``accepted_audiences``."""
 
+    allowed_client_ids: list[str] = Field(default_factory=list)
+    """Empty: any client registered for the exchange grant."""
+
     enabled: bool
     """``enabled``."""
 
@@ -7267,6 +7326,15 @@ class TokenExchangeTrustResponse(ManagementModel):
 
     scope_map: dict[str, Any]
     """``scope_map``."""
+
+    single_use: bool = False
+    """``single_use``.
+
+
+    **Defaults to ``False`` when absent from the wire**, even though the
+    schema marks it required: a server before 1.0.0 omits it, and such a
+    response decodes as ``false`` (CONTRACT §27.15 note 6).
+    """
 
     subject_mapping: str
     """``subject_mapping``."""
@@ -7356,16 +7424,19 @@ class UnlockResponse(ManagementModel):
     """
 
     account_status: UserStatus
-    """The account's status after the unlock (`Active` unless it was in a state
+    """The account's status after the unlock: `Active`, unless the account was
 
-    other than `Locked`, which the unlock leaves alone).
+    `Inactive` or `Locked` before the report, or has been given a status
+    other than `Locked` since, which the unlock leaves alone. `Inactive`
+    while an erasure of the account is pending.
     """
 
     password_reset_sent: bool
     """Whether a password-reset mail was enqueued to the address `outcome`
 
     chose. `false` for an account whose password is not AXIAM's (directory
-    or federated) and when the daily reset limit refused it.
+    or federated), for one the unlock leaves disabled (`account_status` is
+    `Inactive`), and when the daily reset limit refused it.
     """
 
     report: AccountLockReport
@@ -7582,6 +7653,12 @@ class UpdateFederationConfigRequest(ManagementModel):
     In a response, ``has_member('idp_signing_cert_pem')`` tells a ``null``
     the server sent from a member it did not send at all; both read as
     ``None`` here.
+    """
+
+    manages_accounts: bool | None = None
+    """The provider manages its accounts; see the create request. Omitted
+
+    leaves it.
     """
 
     metadata_url: str | None = None
@@ -8100,13 +8177,24 @@ class UpdateWebhookRequest(ManagementModel):
     """``retry_policy``."""
 
     secret: SecretStr | None = None
-    """New HMAC-SHA256 shared secret (D-02 secret rotation). Encrypted
+    """New shared secret (D-02 secret rotation). Encrypted server-side with
 
-    server-side with AES-256-GCM before storage; omit to leave the existing
-    secret untouched.
+    AES-256-GCM before storage; omit to leave the existing secret untouched.
+    The replaced secret keeps signing beside the new one for
+    `secret_grace_secs`. Sending the current secret again changes nothing,
+    except that with a `secret_grace_secs` of `0` it ends an open window.
 
     **Secret.** Redacted from every string, log and JSON rendering; call
     ``.get_secret_value()`` to read it.
+    """
+
+    secret_grace_secs: int | None = None
+    """How long the replaced secret keeps signing, in seconds: 0 to 604800
+
+    (seven days), 86400 (a day) when left out. `0` ends it at once, for a
+    receiver that is no longer trusted; with the current secret, `0` ends
+    the window an earlier change opened, and changes no secret. Only
+    together with `secret`.
     """
 
     url: str | None = None
@@ -8114,7 +8202,12 @@ class UpdateWebhookRequest(ManagementModel):
 
 
 class UserAttributeMap(ManagementModel):
-    """Which directory attribute feeds each AXIAM user field."""
+    """Which directory attribute feeds each AXIAM user field.
+
+    ``external_id`` is what binds an AXIAM account to its directory entry,
+    so map it only to an attribute that users cannot write on their own
+    entry (the default is ``entryUUID`` / ``objectGUID``).
+    """
 
     display_name: str
     """The attribute holding the human-readable name."""
@@ -8391,6 +8484,12 @@ class WebhookResponse(ManagementModel):
 
     id: str
     """``id``."""
+
+    previous_secret_expires_at: str | None = None
+    """Until when the secret that was replaced last keeps signing deliveries
+
+    beside the current one; `null` when none does.
+    """
 
     retry_policy: RetryPolicy
     """``retry_policy``."""

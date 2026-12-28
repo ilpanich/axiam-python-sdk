@@ -27,6 +27,7 @@ from axiam_sdk import AsyncAxiamClient, AxiamClient
 from axiam_sdk._errors import AuthError, OAuthProtocolError
 from axiam_sdk._oidc import _AsyncSingleFlight, _refresh_flight_key, _SyncSingleFlight
 from tests._oidc_testkit import BASE_URL, CLIENT_ID, discovery_document
+from tests._refresh_joins import AsyncCallers, SyncWaiters
 
 TENANT_ID = "22222222-2222-2222-2222-222222222222"
 OTHER_TENANT = "33333333-3333-3333-3333-333333333333"
@@ -416,9 +417,10 @@ def test_sync_same_token_different_tenant_are_separate_flights(
 
 
 def test_sync_default_tenant_explicit_or_omitted_is_one_flight_and_scope_is_not_keyed(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    joined = SyncWaiters(monkeypatch)
     release = threading.Event()
     seen: list[str] = []
 
@@ -444,7 +446,7 @@ def test_sync_default_tenant_explicit_or_omitted_is_one_flight_and_scope_is_not_
     _poll(lambda: len(seen) == 1, "the wire call")
     threads[1].start()
     threads[2].start()
-    time.sleep(0.1)
+    joined.wait_for(2)
     release.set()
     for t in threads:
         t.join(5)
@@ -483,9 +485,10 @@ async def test_async_same_token_different_tenant_are_separate_flights(
 
 @pytest.mark.asyncio
 async def test_async_default_tenant_explicit_or_omitted_is_one_flight_and_scope_is_not_keyed(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    callers = AsyncCallers(monkeypatch)
     release = asyncio.Event()
     seen: list[str] = []
 
@@ -503,7 +506,7 @@ async def test_async_default_tenant_explicit_or_omitted_is_one_flight_and_scope_
         asyncio.create_task(client.oidc_refresh(refresh_token=TOKEN_A)),
         asyncio.create_task(client.oidc_refresh(refresh_token=TOKEN_A, scope="openid")),
     ]
-    await asyncio.sleep(0.05)
+    await callers.wait_for(3)
     release.set()
     results = await asyncio.gather(first, *others)
 
@@ -512,9 +515,10 @@ async def test_async_default_tenant_explicit_or_omitted_is_one_flight_and_scope_
 
 
 def test_sync_tenant_spelling_upper_lower_and_omitted_default_is_one_flight(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    joined = SyncWaiters(monkeypatch)
     release = threading.Event()
     seen: list[str] = []
 
@@ -543,7 +547,7 @@ def test_sync_tenant_spelling_upper_lower_and_omitted_default_is_one_flight(
     _poll(lambda: len(seen) == 1, "the wire call")
     for t in threads[1:]:
         t.start()
-    time.sleep(0.1)
+    joined.wait_for(3)
     release.set()
     for t in threads:
         t.join(5)
@@ -554,9 +558,10 @@ def test_sync_tenant_spelling_upper_lower_and_omitted_default_is_one_flight(
 
 @pytest.mark.asyncio
 async def test_async_tenant_spelling_upper_lower_and_omitted_default_is_one_flight(
-    respx_mock: respx.MockRouter,
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mock_discovery(respx_mock)
+    callers = AsyncCallers(monkeypatch)
     release = asyncio.Event()
     seen: list[str] = []
 
@@ -578,7 +583,7 @@ async def test_async_tenant_spelling_upper_lower_and_omitted_default_is_one_flig
         asyncio.create_task(client.oidc_refresh(refresh_token=TOKEN_A)),
         asyncio.create_task(client.oidc_refresh(refresh_token=TOKEN_A, tenant_id=default.upper())),
     ]
-    await asyncio.sleep(0.05)
+    await callers.wait_for(4)
     release.set()
     results = await asyncio.gather(first, *rest)
 

@@ -37,13 +37,14 @@ neither and nothing is cross-checked, exactly as passing no ``guard``/
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import cast
 
 from django.http import HttpRequest, HttpResponse
 from django.urls import URLPattern, path
 from django.views.decorators.http import require_safe
 
+from axiam_sdk._jwks import expected_audiences
 from axiam_sdk._mcp import ProtectedResourceMetadata
 from axiam_sdk.management._errors import FieldError, ValidationError
 
@@ -54,7 +55,7 @@ def serve_protected_resource_metadata(
     urlpatterns: list[URLPattern],
     metadata: ProtectedResourceMetadata,
     *,
-    expected_audience: str | None = None,
+    expected_audience: str | Sequence[str] | None = None,
     resource_metadata_url: str | None = None,
 ) -> ProtectedResourceMetadata:
     """``serve_protected_resource_metadata(urlpatterns, metadata)``
@@ -128,7 +129,7 @@ def serve_protected_resource_metadata(
                     )
                 ],
             )
-        if expected_audience != metadata.document.resource:
+        if expected_audiences(expected_audience) != (metadata.document.resource,):
             raise ValidationError(
                 "serve_protected_resource_metadata",
                 400,

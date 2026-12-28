@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import threading
 import time
@@ -49,6 +50,7 @@ from axiam_sdk._errors import (
     error_from_oauth2_response,
     retry_after_ms_of,
 )
+from axiam_sdk._federation_links import _federation_sign_in_failure
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import (
     AuthorizationRequest,
@@ -67,7 +69,7 @@ from axiam_sdk._models import (
     UmaChallenge,
     VerifiedLogoutToken,
 )
-from axiam_sdk._oidc_idtoken import validate_id_token
+from axiam_sdk._oidc_idtoken import id_token_auth_error, resolve_clock_skew_sec, validate_id_token
 from axiam_sdk._oidc_pkce import (
     CODE_CHALLENGE_METHOD_S256,
     compute_code_challenge,
@@ -265,6 +267,11 @@ def assert_usable_mtls_alias(alias: str, replaces: str | None) -> None:
             "mutual TLS over cleartext is a contradiction; refusing rather than falling "
             "back to the top-level endpoint."
         )
+
+
+def _is_text(value: object) -> bool:
+    """Whether a claim is a non-empty string."""
+    return isinstance(value, str) and bool(value)
 
 
 @dataclass(frozen=True)
@@ -900,6 +907,7 @@ class _OidcMixin:
             SecretStr(client_secret) if isinstance(client_secret, str) else client_secret
         )
         self._oidc_discovery_ttl_seconds = discovery_ttl_seconds or MIN_DISCOVERY_TTL_SECONDS
+        resolve_clock_skew_sec(clock_skew_sec)  # refuses NaN at construction
         self._oidc_clock_skew_sec = clock_skew_sec
         self._resolved_tenant_id = None
         self._discovery_cache = _DiscoveryCache(self._oidc_discovery_ttl_seconds)
@@ -1142,8 +1150,10 @@ class _OidcMixin:
         form = {
             "token": _expose_secret(token),
             "client_id": self._require_oidc_client_id(),
-            "client_secret": self._require_client_secret("revoke"),
         }
+        # A public client authenticates with its client_id alone (RFC 7009 §2.1).
+        if self._oidc_client_secret is not None:
+            form["client_secret"] = self._require_client_secret("revoke")
         if token_type_hint is not None:
             form["token_type_hint"] = token_type_hint
         return form
@@ -1352,6 +1362,8 @@ class _OidcMixin:
         response: httpx.Response,
         configuration: OidcConfiguration,
         nonce: str | None,
+        *,
+        require_id_token: bool = False,
     ) -> OidcTokenSet:
         """Parse ``POST /oauth2/token``'s response into an
         :class:`~axiam_sdk._models.OidcTokenSet`, validating any
@@ -1375,6 +1387,10 @@ class _OidcMixin:
                 description_optional=True,
             )
         wire = response.json()
+        # A code exchange asked for openid: an answer without an id_token would skip the
+        # signature, audience and nonce checks (§12.4), so none of it is used.
+        if require_id_token and not wire.get("id_token"):
+            raise id_token_auth_error("id_token_missing", "the code exchange returned no id_token")
         return self._build_token_set(wire, configuration, nonce)
 
     def _build_token_set(
@@ -1572,9 +1588,7 @@ class _OidcMixin:
         SDK on the federation path.
         """
         if response.status_code != httpx.codes.OK:
-            raise error_from_http_status(
-                response.status_code, "ssoComplete request failed", response=response
-            )
+            raise _federation_sign_in_failure(response, "ssoComplete")
         self._absorb_session_cookies()
         return SsoCompleteResult.model_validate(response.json())
 
@@ -1724,9 +1738,7 @@ class _OidcMixin:
         minted at redemption.
         """
         if response.status_code != httpx.codes.OK:
-            raise error_from_http_status(
-                response.status_code, f"{operation} request failed", response=response
-            )
+            raise _federation_sign_in_failure(response, operation)
         self._absorb_session_cookies()
         return SsoCompleteResult.model_validate(response.json())
 
@@ -1780,6 +1792,19 @@ class _OidcMixin:
         key and the wire ``tenant_id`` both use this value, so what is coalesced
         is exactly what is sent, whatever the spelling the caller passed."""
         return str(uuid.UUID(self._resolve_oauth2_tenant_id(explicit)))
+
+    def _callback_tenant_id(self, option: str | None) -> str | None:
+        """The tenant of a packaged callback handler's code exchange (§12.8 rule 5):
+        the handler's ``option``, else the client's configured tenant when that is a
+        UUID, else the one an earlier sign-in resolved. ``None`` when there is none,
+        or when ``option`` is not a UUID."""
+        if option:
+            return option if _UUID_RE.match(option) else None
+        configured = self._session.tenant_slug
+        for candidate in (configured, self._resolved_tenant_id):
+            if candidate and _UUID_RE.match(candidate):
+                return candidate
+        return None
 
     def _resolve_oauth2_tenant_id(self, explicit: str | None) -> str:
         """Resolve the tenant UUID for the ``/oauth2/*`` ``tenant_id`` query
@@ -2078,6 +2103,7 @@ class _OidcMixin:
         scopes: Sequence[str] | None,
         audience: str | None,
         resource: str | None,
+        client_ip: str | None = None,
     ) -> dict[str, str]:
         """Build the RFC 8693 exchange form body (§15.1).
 
@@ -2108,6 +2134,8 @@ class _OidcMixin:
             form["audience"] = audience
         if resource is not None:
             form["resource"] = resource
+        if client_ip is not None:
+            form["axiam_client_ip"] = client_ip
         return form
 
     def _handle_exchange_response(self, response: httpx.Response) -> ExchangedToken:
@@ -2305,16 +2333,19 @@ class _OidcMixin:
 
         sid = claims.get("sid")
         sub = claims.get("sub")
+        # §12.7.3 rule 5: each of the two that is present is a non-empty string.
+        if any(name in claims and not _is_text(claims[name]) for name in ("sid", "sub")):
+            raise AuthError("logout token carries a sid or sub that is not a non-empty string")
         if sid is None and sub is None:
             raise AuthError("logout token names neither sid nor sub, so it identifies no session")
 
         now = int(time.time())
-        skew = int(self._oidc_clock_skew_sec or 0)
+        skew = int(resolve_clock_skew_sec(self._oidc_clock_skew_sec))
         exp = claims.get("exp")
         iat = claims.get("iat")
-        if not isinstance(exp, int) or exp + skew < now:
+        if exp is None or math.floor(exp) + skew < now:
             raise AuthError("logout token has expired")
-        if not isinstance(iat, int) or iat - skew > now:
+        if iat is None or math.ceil(iat) - skew > now:
             raise AuthError("logout token was issued in the future")
         if now - iat > MAX_LOGOUT_TOKEN_AGE_SECONDS + skew:
             raise AuthError("logout token is too old to be a live delivery")

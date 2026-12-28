@@ -278,7 +278,7 @@ def test_malformed_timestamp_header_rejected() -> None:
         verify_webhook("whsec_abc", header, body, now=now, timestamp_header="not-a-number")
 
 
-def test_event_type_and_delivery_id_pass_through() -> None:
+def test_unsigned_header_values_are_not_returned_after_v1() -> None:
     now = datetime.now(UTC)
     timestamp = int(now.timestamp())
     body = b"{}"
@@ -289,11 +289,13 @@ def test_event_type_and_delivery_id_pass_through() -> None:
         header,
         body,
         now=now,
-        event_type="user.created",
+        event_type="user.deleted",
         delivery_id="11111111-1111-1111-1111-111111111111",
     )
-    assert event.event_type == "user.created"
-    assert event.delivery_id == "11111111-1111-1111-1111-111111111111"
+    # Contract 1.75: a v1 signature covers neither header, so neither is echoed.
+    assert event.signature_version == "v1"
+    assert event.event_type is None  # the signed body names no event
+    assert event.delivery_id is None
 
 
 def test_omitting_now_uses_real_wall_clock() -> None:

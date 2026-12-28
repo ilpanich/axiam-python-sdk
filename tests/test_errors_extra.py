@@ -12,6 +12,7 @@ from axiam_sdk._errors import (
     AuthError,
     AuthzError,
     NetworkError,
+    OAuthProtocolError,
     error_from_grpc_status,
     error_from_http_status,
 )
@@ -63,3 +64,8 @@ def test_grpc_status_unknown_code_falls_back_to_network_error() -> None:
     to the NetworkError default."""
     err = error_from_grpc_status(9999, "weird")
     assert isinstance(err, NetworkError)
+
+
+def test_an_oauth_protocol_error_has_the_refusal_members_of_auth_error() -> None:
+    error = OAuthProtocolError("invalid_grant", "no")
+    assert (error.reason_code, error.server_message) == (None, None)

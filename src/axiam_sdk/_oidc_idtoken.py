@@ -19,6 +19,7 @@ the same response is discarded with it.
 from __future__ import annotations
 
 import hmac
+import math
 import time
 from typing import Any
 
@@ -28,6 +29,7 @@ from jwt.exceptions import PyJWTError
 from axiam_sdk._errors import AuthError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import IdTokenClaims
+from axiam_sdk._time_claims import invalid_time_claim
 
 #: Reject the JOSE header ``alg`` unless it is exactly this value (rule 1).
 ID_TOKEN_ALG = "EdDSA"
@@ -49,9 +51,15 @@ def id_token_auth_error(reason: str, message: str) -> AuthError:
 
 def resolve_clock_skew_sec(clock_skew_sec: float | None) -> float:
     """Resolve the effective clock skew: the caller's value clamped into
-    ``[0, MAX_CLOCK_SKEW_SEC]``, or the maximum when unset."""
+    ``[0, MAX_CLOCK_SKEW_SEC]``, or the maximum when unset.
+
+    Raises:
+        ValueError: the value is NaN, which would switch every time check off.
+    """
     if clock_skew_sec is None:
         return MAX_CLOCK_SKEW_SEC
+    if math.isnan(clock_skew_sec):
+        raise ValueError("oidc_clock_skew_sec must be a number")
     return min(max(clock_skew_sec, 0.0), MAX_CLOCK_SKEW_SEC)
 
 
@@ -170,6 +178,11 @@ def check_id_token_claims(
     # as REQUIRED: a token with no expiry could never satisfy "exp must be
     # in the future", so its absence is an expiry failure rather than a
     # free pass (port-brief-addendum item 11).
+    if (name := invalid_time_claim(claims)) is not None:
+        raise id_token_auth_error(
+            "token_expired", f"{name} claim is not a JSON number in the accepted range"
+        )
+
     exp = claims.get("exp")
     if not isinstance(exp, (int, float)):
         raise id_token_auth_error("token_expired", "exp claim is missing or not a number")
@@ -183,8 +196,13 @@ def check_id_token_claims(
         raise id_token_auth_error("token_expired", "iat is in the future")
 
     nbf = claims.get("nbf")
-    if isinstance(nbf, (int, float)) and nbf - skew > now_sec:
+    if nbf is not None and nbf - skew > now_sec:
         raise id_token_auth_error("token_expired", "nbf is in the future")
+
+    # Rule 8 — the subject is a non-empty string (OIDC Core §2).
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub:
+        raise id_token_auth_error("invalid_signature", "sub is absent, empty or not a string")
 
     # Rule 6 — mandatory for oidc_exchange, skipped when the caller supplied
     # no expected nonce (oidc_refresh / login_client_credentials).
@@ -195,7 +213,11 @@ def check_id_token_claims(
                 "nonce_mismatch", "nonce claim is absent or does not match the request nonce"
             )
 
-    return IdTokenClaims.model_validate(claims)
+    # The model holds whole seconds; round so that the token never lives longer.
+    rounded = {**claims, "exp": math.floor(exp), "iat": math.ceil(iat)}
+    if nbf is not None:
+        rounded["nbf"] = math.ceil(nbf)
+    return IdTokenClaims.model_validate(rounded)
 
 
 def validate_id_token(

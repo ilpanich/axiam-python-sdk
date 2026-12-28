@@ -51,9 +51,8 @@ async def main() -> None:
     client = AsyncAxiamClient(
         base_url=BASE_URL,
         tenant_slug=TENANT,
-        oidc_client_id=CLIENT_ID,
-        oidc_client_secret=CLIENT_SECRET,
-        oidc_tenant_id=TENANT_ID,
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
     )
     url = f"{RESOURCE_SERVER}/invoices/{INVOICE_ID}"
 
@@ -121,7 +120,9 @@ async def main() -> None:
         # rule 6), so on failure the next step is a *new* ticket — which means
         # going back to step 1, not resending this one.
         try:
-            rpt = await client.uma_exchange_ticket(challenge.ticket, USER_TOKEN)
+            rpt = await client.uma_exchange_ticket(
+                ticket=challenge.ticket, claim_token=USER_TOKEN, tenant_id=TENANT_ID
+            )
         except Exception as error:  # noqa: BLE001 - an example, not a library path
             print(f"exchange failed: {error}")
             print("the ticket is spent either way — request a new one by retrying the call.")

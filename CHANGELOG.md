@@ -7,6 +7,316 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a key-exchange group Python cannot name reads `"unknown"` (CONTRACT §6.2 rule 5)
+
+- **Upgrade note:** after a TLS connection, `negotiated_key_exchange_group()` on Python before 3.15
+  now returns `"unknown"` instead of `None`. `None` means that there was no response yet.
+
+### Fixed: a sign-in sends nothing of the previous session (CONTRACT §9 rule 10)
+
+- A sign-in request, the start of an OPAQUE login included, no longer carries the previous session's
+  access or refresh cookie, CSRF cookie or header, or an adopted bearer. The federation binding
+  cookie is still sent.
+- An MFA challenge or pending MFA setup answered after a logout, a close or a later sign-in now
+  raises `AuthError`.
+
+### Fixed: `login_opaque` surfaces the pending MFA setup (§23.2)
+
+- **Upgrade note:** a `403 mfa_setup_required` from the OPAQUE login is now the same
+  `mfa_setup_required` result `login` returns, not an `AuthzError`. Check that field before
+  treating a result as signed in, as for `login`.
+
+### Fixed: an empty tenant scope is refused, not dropped (CONTRACT §5.2.3)
+
+- **Upgrade note:** `roles.assign_to_user`, `assign_to_group` and `assign_to_service_account` with
+  `tenant_scope=[]` now raise `ValidationError` and send nothing. Before, the field was left out,
+  which assigns the role for every tenant it reaches. Pass `None` for that.
+
+### Added: the rest of contract 1.75
+
+- `token_exchange(..., client_ip=None)` on both clients: the end user's address as your backend saw
+  it, sent as `axiam_client_ip` (§15.2 rule 11). It is a statement, not evidence.
+- `client.oauth2_clients.revoke_registration_token` ends an initial access token that was not used
+  (`ConflictError` for a used one), and `RegistrationTokenResponse.revoked_at`.
+- `AccountLockReport.previous_status`. After an unlock, do not assume the account is `Active`.
+- `manages_accounts` on federation configurations and `allowed_client_ids` and `single_use` in the
+  token exchange block; a server up to 1.7.1 does not send them and they read as `False`, `[]`,
+  `False`.
+- Vendored `CONTRACT.md`, `openapi.json` and `management-registry.json` are the final 1.75
+  (207 operations).
+
+### Fixed
+
+- `OAuthProtocolError` has `reason_code` and `server_message` (both `None`), so code that reads them
+  in `except AuthError:` no longer raises `AttributeError`.
+
+### Fixed
+
+- `logout` raises `NetworkError` for a connection, TLS or timeout failure, on both clients. It
+  used to let the `httpx` exception or `TimeoutError` out. **Upgrade note:** code that caught
+  `httpx` errors around `logout` has to catch `axiam_sdk.NetworkError`; the local session is
+  cleared either way, as before.
+- The packaged login handlers (`axiam_sdk.fastapi.oidc_login_router`,
+  `axiam_sdk.django.oidc.oidc_login_views`) know their tenant or say so (CONTRACT §12.8 rule 5):
+  the `tenant_id` option, else a `tenant_slug` that is a UUID, else what an earlier `login()`
+  resolved. **Upgrade note:** with none of these the login route now answers `500`, naming the
+  setting, where it used to redirect the user to sign in and fail at the callback; pass
+  `tenant_id`.
+
+### Added: `MyProviderLinks.managed` (CONTRACT §38 rule 19, contract 1.75)
+
+- `True` when a provider manages the account's links; `False` when the server does not send it.
+
+### Changed: the webhook signature header is read as the contract says (CONTRACT §13.3, contract 1.75)
+
+- An element without `=` is a key with an empty value, so a bare `t` or `v2` counts; only spaces and
+  tabs are removed around keys and values. The 40 shared vectors pass.
+- The README deduplication example answers `503` for a delivery still in progress and `2xx` for a
+  done one.
+
+### Changed: only a confirmed logout is success (CONTRACT §9 rule 9, contract 1.75)
+
+- **Upgrade note:** `logout()` now raises when the refresh it needs is refused with `401` (before:
+  it returned), and for any answer of the logout other than `204`. The client is cleared either way.
+  After an error, do not tell the person that they are signed out.
+- A refresh already running that fails, a `401` included, no longer ends the call: the logout is
+  sent once with the access token held.
+
+### Added: provider step-up, proof choice and link offers (contract 1.75, §38)
+
+On both clients; released operations are unchanged.
+
+- `start_provider_link_step_up`, `complete_provider_link_step_up` (`ProviderLinkStepUp`).
+- `LinkProof.password` / `LinkProof.step_up_token`, with `start_provider_link_with_proof` and
+  `unlink_provider_with_proof`.
+- `get_provider_link_offer` (`ProviderLinkOffer`), `decline_provider_link_offer`,
+  `accept_provider_link_offer`.
+- `AuthzError.link_offer` on a `409` of `sso_complete`, `sso_complete_oauth2` and
+  `sso_complete_handoff`.
+- `AuthError` and `AuthzError` carry `error`, `reason_code` and `server_message` from a refused
+  REST call.
+- `MyProviderLinks.step_up` and `first_password`, `LinkedProvider.can_step_up`; all optional.
+
+### Fixed: only AXIAM's own `404` counts as removed in a manifest `apply`
+
+- `manifest.apply` (sync and async) took any `404` on an unassign for "already gone", a proxy's or
+  an ingress's error page included, and reported the removal as done while the assignment was still
+  in place. Only a JSON body whose `error` is `not_found` counts now; any other `404` fails the
+  step. `NotFoundError` has a new `code` attribute with that body member (`None` without one).
+- When an `Update`'s unassign found nothing and the assign then fails, the failure now says that
+  the previous assignment was already gone and the subject holds no such binding.
+- **Webhooks, after a `v1` result:** AXIAM's user-event bodies have no `event` member, so
+  `event_type` is `None` for them. Do not read `X-Axiam-Event` instead; upgrade the server first.
+  The README's deduplication example now claims the key atomically.
+
+### Fixed: a manifest `apply` treats a `404` on an unassign as removed
+
+- AXIAM 1.8.0 or later answers `404` when a role is unassigned on a scope the subject does not hold it on.
+  `manifest.apply` (sync and async) counts that as removed, for a `Remove` and for the first half of
+  an `Update`, and goes on; other errors are reported as before. A direct `roles.unassign_from_*`
+  call still raises `NotFoundError`.
+
+### Security: webhook signature v2 (CONTRACT §13, contract 1.75)
+
+- `verify_webhook` checks the `v2` signature, which covers the delivery id and the event type, when
+  `delivery_id` and `event_type` are passed. With a `v2` present and both given, a wrong `v2` is
+  refused whatever `v1` says.
+- New keyword `require_v2` (off by default) and new `WebhookEvent.signature_version`. A header with
+  only `v2` is accepted.
+- **Behaviour changes:** header values are no longer echoed unverified. After `v1` (for example
+  against a server older than AXIAM 1.8.0) `delivery_id` is `None` and `event_type` is the body's `event`
+  member. `t` must be digits only.
+- Deduplicate on webhook plus `delivery_id` from a `v2` result only, keep it at least 24 hours, mark
+  it done after the work succeeded.
+- Upgrade order: the server, then the SDK, pass the two headers, then switch `require_v2` on.
+
+### Fixed: account operations after the access token expired
+
+- `mfa_enroll`, `webauthn_register_start`, `list_my_provider_links` and `resend_own_verification`
+  refresh once and repeat once after a `401` (sync and async). They used to fail until another call
+  had refreshed. Requests carrying a password or single-use proof, and the other provider-link
+  operations, are still sent once.
+
+### Fixed: logout with a device token
+
+- `logout()` after `authenticate_device()` discards the token, sends nothing and succeeds: the token
+  names no session at the server.
+
+### Fixed: `revoke` for a public client
+
+- `revoke` sends `client_id` alone when no `client_secret` is configured (it raised `AuthError`
+  without a request). `introspect` still requires the secret.
+
+### Fixed: sign-ins, late answers and the signed-in account
+
+- **Sign-ins are ordered by their start** (contract §9): one that completes after a later-started one
+  was adopted raises `AuthError`. A later sign-in that fails does not block an earlier one.
+- **An answer is committed under the session whose cookies the request carried**, also when another
+  thread or task signs in between the request being built and being sent.
+- **The signed-in account's own tenant is forgotten at `logout()`** and at a sign-in that names none,
+  so `opaque_enrollment_for_self` does not use an earlier account's.
+- **A gRPC `UNAUTHENTICATED` for a call sent before the last refresh is repeated once without a
+  second refresh.**
+
+### Fixed: a code exchange without an `id_token` is refused
+
+- **`oidc_exchange` raises `AuthError`, reason `id_token_missing`**, and returns none of the other
+  tokens (§12.4). Upgrade note: a caller using the exchange for plain OAuth2 without an ID token must
+  stop; `oidc_refresh` is unchanged.
+
+### Fixed: two manifest entries for one resource
+
+- **A manifest with two resource entries of one name under one parent is refused before any request**
+  (§27.6 rule 2). Upgrade note: merge the entries.
+
+### Fixed: manifest resources with a duplicate name under one parent
+
+- **`manifest.plan` and `apply` refuse, before any write, when the server holds two resources with a
+  declared name under the declared parent** (CONTRACT §27.6 rule 2); the first one listed used to be
+  taken. Upgrade note: such a tenant must rename or delete a duplicate before its manifest plans.
+
+### Fixed: device grant and CIBA polling
+
+- **`device_login` and `ciba_await` are abandoned when a login, logout or `close()` happens**
+  (CONTRACT §9 rule 10): no further request goes out and the call raises `AuthError`. A client that
+  signs in or out while it polls for something unrelated should poll on a client of its own.
+
+### Fixed: replay stores
+
+- **AMQP and reactor nonces and DPoP `jti`s are kept one second longer**, so none is forgotten at
+  the last instant its message is still accepted. A caller's `JtiStore` is handed the later time.
+  A `NonceStore` you build yourself should use `2 * skew_seconds + 1`.
+
+### Fixed: sessions (CONTRACT.md §9 rules 8 and 9)
+
+- **A response takes effect only in the session it was sent under.** A late answer of an earlier
+  session (login, account, management, WebAuthn, linking) stores no cookie and no CSRF token. A
+  sign-in is adopted in one step, or not at all: an answer without a usable access cookie leaves
+  the previous session whole, and a login still in flight at a `logout()` or `close()` raises
+  `AuthError` and signs nobody in.
+- **`logout()` clears first and then sends**, so it cannot end a session signed in meanwhile.
+- **`logout()` ends the session at the server once the access cookie has expired** (or is
+  answered `401`): one private refresh, then one logout. It waits for a refresh already in flight and uses its result.
+- **Login, refresh and logout have a total deadline** (connect plus read timeout) that covers the
+  response body, so a server that trickles bytes no longer holds them open.
+- **`list_all` and manifest `plan`/`apply` stop** with `AuthError` before their next request when
+  the session changes; a §16 retry waiting at that moment is abandoned, and device and CIBA
+  polling stop once the client is closed.
+- **The decision memo is cleared by a sign-in and by a successful refresh** (§17.1), not only at
+  the start of a login.
+- **An explicit `refresh()` always reaches the server** unless one is already in flight; an
+  earlier result only serves a `401` whose request carried an older token.
+- **`resolved_org_id()` returns `None` after `logout()` or `close()`** unless `org_id` was
+  configured.
+- **The gRPC `check_access` and `batch_check` raise `AuthError` without a wire call when
+  `token_fn` returns nothing**, as the other three calls already did.
+- **`mfa_enroll`, `mfa_confirm`, the provider-link calls and `resend_own_verification` are
+  refused without a wire call after a logout.**
+
+- **A request is not repeated under another session.** The gRPC clients' retry after
+  `UNAUTHENTICATED` (with `refresh_fn=client.refresh`, or a function that calls it in the same
+  context) and the §16 retries raise `AuthError` instead.
+- **`logout()` clears the client whatever the server answers**, on a failure, a timeout or with
+  the access cookie already gone.
+
+### Upgrade notes
+
+- **With `resource_metadata_url`, one audience.** A guard with that option and several distinct
+  `expected_audience` values raises `ValidationError` at construction. Name only the document's
+  `resource`.
+- **A SET with a future `nbf` is refused** (beyond 300 s).
+- **`require_access` with an empty user id refuses without a call.**
+
+- **A refresh that a login, logout or `close()` overtakes is discarded** (CONTRACT §9 rule 8).
+  Nothing of its response reaches the session or the cookie jar, the callers waiting on it get
+  `AuthError`, and their requests are not sent again. A refresh asked for while a login or logout
+  is in progress fails the same way, without a wire call. `logout()` and `close()` now empty the
+  cookie jar themselves, and after `logout()` an authenticated call is `AuthError` without a wire
+  call (it used to be sent without credentials).
+
+- **Two manifest specs may not name one server object.** Two users with one `username`, or two
+  groups, roles or service accounts with one `name`, under different keys now fail `plan` and
+  `apply` before any request. Merge them into one spec.
+
+- **Time claims are range-checked and the subject is required.** A token whose `exp`, `nbf` or
+  `iat` is not a number from 0 to 253402300799, an ID token without a non-empty string `sub`, and
+  a logout token whose `sub` or `sid` is empty or not a string are refused.
+
+- **A route guard now needs an expected audience.** Without one, the FastAPI `require_*`
+  factories, the Django middleware and `verify_access_token` / `verify_with_proofs` /
+  `verify_sender_constrained` raise `ValidationError`. Set `expected_audience=` (Django:
+  `AXIAM_EXPECTED_AUDIENCE`) to `"axiam:user"` for a resource server that serves people,
+  `"axiam:m2m"` for one that serves machines, a list, or your own resource URI. To keep the old
+  behaviour, set `accept_any_tenant_audience=True` (Django: `AXIAM_ACCEPT_ANY_TENANT_AUDIENCE`).
+- **UMA permission tokens are refused by the guards.** A UMA resource server sets
+  `accept_permission_tokens=True` (Django: `AXIAM_ACCEPT_PERMISSION_TOKENS`) and reads
+  `user.permissions`.
+
+- **The SSF receiver refuses old SETs.** A SET whose `iat` is older than the replay window, or
+  more than 300 s ahead of the clock, is `invalid_request`: keep the host clock synchronized. A
+  custom `ReplayStore` is now asked to keep a `jti` for the window plus 600 s.
+
+- **`manifest.apply` removes assignments the manifest does not list.** For each subject and role
+  a manifest names, the scopes it lists are now the complete list: a direct assignment of that
+  role on any other scope, one made by hand included, is unassigned. Run `plan` first and read the
+  `remove` entries. Moving a role, or giving one a second scope, needs AXIAM
+  1.8.0 or later; against an older one `apply` stops at the `409` and unassigns nothing, so keep
+  the previous SDK until the server is upgraded if you move roles with a manifest.
+
+- **Empty secrets and non-finite tolerances are refused.** An empty AMQP signing key raises `ValueError`,
+  an empty webhook secret `WebhookVerifyError`, a NaN or infinite `skew_seconds`
+  `ValueError` (a NaN `oidc_clock_skew_sec` too). An infinite webhook tolerance, DPoP leeway,
+  replay or reactor skew accepts nothing, and an infinite SSF replay window is refused.
+
+### Added
+
+- Manifests: one role on several scopes for one subject. New plan change `"remove"` and outcome
+  status `"removed"` (`Change` and `Status` each gain a value: exhaustive matches need it). Moving
+  a role is now a `create` then a `remove`, not an `update`.
+- Key exchange: on Python 3.15+ with OpenSSL 3.5+, the REST, JWKS and AMQP connections also offer
+  `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` after `X25519MLKEM768`. Older Pythons and gRPC are
+  unchanged.
+- `NonceStore.forget(nonce)`: releases the nonce of a delivery that is requeued.
+- `SsfReceiver` / `AsyncSsfReceiver(wall_clock=)`, injectable for tests.
+- `JwksVerifier(accept_any_tenant_audience=, accept_permission_tokens=)`, several values for
+  `expected_audience`, `JwksVerifier.expected_audiences`, and `AxiamUser.permissions`.
+  `expected_audience` (the property) is `None` when more than one value is configured.
+
+### Fixed
+
+- A manifest with two specs of one natural name made each `apply` remove what the other listed.
+- An infinite tolerance switched the webhook, DPoP, AMQP and reactor freshness checks off.
+- A huge or infinite `exp`, `nbf` or `iat` raised `OverflowError` (a 500 instead of a 401) on the
+  token and DPoP paths, or passed the ID token's time checks. A UMA permission entry's `exp` may
+  now be written `5.0`, `1e10` or with a fraction.
+- An ID token with an empty `sub` was accepted, and one without `sub` raised an untyped error.
+- A cancelled async caller of `refresh()` could leave the refresh guard locked, so that every later
+  refresh hung until logout, and many waiters could starve the event loop's executor. A failed
+  refresh now reaches every waiting caller instead of each sending its own.
+- A guard with no expected audience admitted any access token of the tenant, whatever it was
+  issued for.
+- A UMA permission token (RPT) was accepted as a sign-in.
+- A token with an empty `sub` was accepted by the verifier.
+- A captured Security Event Token was accepted again once its replay window had passed (H-116).
+- A JWKS key now decides the algorithm (access token, ID token, logout token, SET): only an
+  `OKP`/`Ed25519` key with `alg` `EdDSA` or no `alg` member is used. A key with an empty or `null`
+  `alg` was accepted as if it had none.
+
+- `verify_logout_token` clamps `oidc_clock_skew_sec` to 0 to 60 seconds, as the ID-token path
+  does. A larger value switched the maximum-age check off. When the option is unset, the skew on
+  this path is now 60 seconds (it was 0).
+- OPAQUE: a password containing a NUL character is now refused with `NetworkError` before the
+  native library is called. It was silently truncated at the NUL.
+- AMQP consumer: when a handler error requeues a delivery, its nonce is released, so the
+  redelivery reaches the handler. It was discarded as a replay and the event was lost. A handler
+  that keeps failing is now retried until the message leaves the freshness window; raise
+  `ErrDrop` to drop it at once. A `NonceStore` subclass that keeps nonces elsewhere overrides
+  the new `NonceStore.forget(nonce)`.
+- An empty AMQP signing key was accepted by `consume` and the public sign and verify functions,
+  and an empty webhook secret by `verify_webhook`.
+- A NaN `tolerance`, `skew_seconds`, `leeway_seconds`, `oidc_clock_skew_sec` or DPoP proof `iat`
+  switched its time check off.
+
 ## [1.7.1] - 2026-12-22
 
 ### Changed

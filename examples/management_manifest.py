@@ -6,6 +6,10 @@ stops at the first failure, and tells you which steps never ran. There is no
 SDK that offered one could not honour it (§27.6 rule 7). Fix the cause and
 re-apply -- applying twice converges, which is what makes that safe.
 
+For each subject and role the manifest names, the listed scopes are the complete list:
+``apply`` removes that role's assignment on any other scope, one made by hand included.
+Run without ``--apply`` first and read the ``remove`` lines.
+
     AXIAM_URL=https://axiam.example.com \\
     AXIAM_TENANT=acme \\
     AXIAM_ADMIN=admin@example.com \\
@@ -27,6 +31,7 @@ from axiam_sdk.management.manifest import (
     PermissionSpec,
     ResourceSpec,
     RoleSpec,
+    ScopedRoleBinding,
     ScopeSpec,
     UserSpec,
     define_manifest,
@@ -91,7 +96,16 @@ TENANT_SHAPE = define_manifest(
         ),
     ],
     groups=[
-        GroupSpec(key="staff", name="Staff", description="Everyone in the org", roles=("reader",)),
+        GroupSpec(
+            key="staff",
+            name="Staff",
+            description="Everyone in the org",
+            # One role on two scopes, and these two are all of them.
+            roles=(
+                ScopedRoleBinding(role="reader", resource="docs"),
+                ScopedRoleBinding(role="reader", resource="archive", inherit=False),
+            ),
+        ),
     ],
     users=[
         UserSpec(
