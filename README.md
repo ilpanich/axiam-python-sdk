@@ -629,6 +629,11 @@ and a body with any other signed layout (the other event type included) is refus
 as `malformed` before the HMAC is computed; an application consuming both types
 runs two consumers.
 
+A correctly signed message whose `tenant_id` is not the `tenant_id` you configured, compared as
+UUIDs, is discarded as `malformed` (contract 1.76): the handler never runs and its nonce is not
+spent. Every holder of the tenant's subkey can sign, so the signature alone does not show which
+tenant a message is for. `consume` refuses a `tenant_id` that is not a UUID.
+
 An empty `signing_key` is refused (`ValueError`) before the broker is touched. When a handler error
 requeues a delivery, the consumer first releases its nonce with `nonce_store.forget(nonce)`, so the
 redelivery is not discarded as a replay. A `NonceStore` subclass that keeps nonces elsewhere (a

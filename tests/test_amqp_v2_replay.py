@@ -169,7 +169,7 @@ async def test_on_message_accepts_reference_vector_end_to_end() -> None:
         nonce_store=store,
         skew_seconds=300,
         now=now,
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type="authz_request",
     )
 
@@ -221,7 +221,7 @@ async def test_on_message_rejects_key_version_1() -> None:
         nonce_store=NonceStore(ttl_seconds=600),
         skew_seconds=300,
         now=now,
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type="authz_request",
     )
 
@@ -255,7 +255,7 @@ async def test_on_message_rejects_stale_issued_at() -> None:
         nonce_store=NonceStore(ttl_seconds=600),
         skew_seconds=300,
         now=now,
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type="audit_event",
     )
 
@@ -292,7 +292,7 @@ async def test_on_message_rejects_replayed_nonce() -> None:
         nonce_store=store,
         skew_seconds=300,
         now=now,
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type="authz_request",
     )
     assert first.acked is True
@@ -307,7 +307,7 @@ async def test_on_message_rejects_replayed_nonce() -> None:
         nonce_store=store,
         skew_seconds=300,
         now=now,
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type="authz_request",
     )
     assert second.acked is False

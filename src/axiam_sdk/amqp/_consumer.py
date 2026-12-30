@@ -46,6 +46,7 @@ import json
 import logging
 import math
 import re
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -226,6 +227,7 @@ def _verify(
     nonce_store: NonceStore,
     skew_seconds: float,
     now: datetime | None,
+    tenant_id: str,
 ) -> tuple[dict[str, Any] | None, str]:
     """Apply §8 steps 2a-2f and the v2 gates in the normative order of rule 4 (positions (1) to
     (8)); return ``(event, "")`` for an accepted message or ``(None, reason)`` for the first
@@ -248,6 +250,10 @@ def _verify(
     if event is None:
         return None, "signature"
     if not _decodes(event, message_type):  # (5)
+        return None, "malformed"
+    # (5) too (contract 1.76): the body names this consumer's tenant, compared as UUIDs. Every
+    # holder of the subkey can sign, so the HMAC does not show it.
+    if uuid.UUID(event["tenant_id"]) != uuid.UUID(tenant_id):
         return None, "malformed"
     if event["key_version"] < MIN_KEY_VERSION:  # (6)
         return None, "key_version"
@@ -352,7 +358,13 @@ async def _on_message(
         # verified canonical bytes; the body is never re-serialized (server #882, D-5).
         try:
             event, reason = _verify(
-                message.body, signing_key, message_type, nonce_store, skew_seconds, now
+                message.body,
+                signing_key,
+                message_type,
+                nonce_store,
+                skew_seconds,
+                now,
+                tenant_id,
             )
         except Exception:  # noqa: BLE001 -- no body may end the delivery loop (D-10)
             event, reason = None, "malformed"
@@ -407,6 +419,10 @@ async def consume(
     ONE signed type this consumer accepts (contract 1.69, D-9); an application consuming both
     types runs two consumers.
 
+    ``tenant_id`` must be a UUID (refused here, before the queue is read, otherwise). A verified
+    message whose own ``tenant_id`` is another tenant, compared as UUIDs, is discarded as
+    ``malformed`` and never reaches ``handler`` (contract 1.76).
+
     NEW-4 (AMQP replay protection): ``skew_seconds`` bounds how far
     ``issued_at`` may drift from wall-clock now (default 300s / 5 minutes)
     before a message is rejected as stale. ``nonce_store`` is an optional
@@ -429,6 +445,10 @@ async def consume(
         raise ValueError("message_type must be 'authz_request' or 'audit_event'")
     if not tenant_id:
         raise ValueError("tenant_id is required")
+    try:
+        uuid.UUID(tenant_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("tenant_id is not a UUID") from exc
     if logger is None:
         logger = _DEFAULT_LOGGER
     if nonce_store is None:

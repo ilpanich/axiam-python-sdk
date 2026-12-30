@@ -112,7 +112,7 @@ async def test_consume_sets_qos_declares_passive_and_registers_callback() -> Non
         "tenant-queue",
         VALID_SIGNING_KEY,
         handler,
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type="authz_request",
     )
 
@@ -134,7 +134,7 @@ async def test_consume_callback_dispatches_to_on_message() -> None:
         "q",
         VALID_SIGNING_KEY,
         handler,
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type="authz_request",
         prefetch=3,
     )
@@ -158,7 +158,12 @@ async def test_consume_uses_default_logger_when_none() -> None:
 
     # logger omitted -> the module NullHandler logger is used; must not raise.
     await consume(
-        channel, "q", VALID_SIGNING_KEY, handler, tenant_id="t-1", message_type="authz_request"
+        channel,
+        "q",
+        VALID_SIGNING_KEY,
+        handler,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
     assert channel.queue.callback is not None
 
@@ -180,7 +185,12 @@ async def test_on_message_validly_signed_non_object_body_nacks_without_requeue()
 
     logger = logging.getLogger("test.axiam_sdk.amqp.consume")
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is False

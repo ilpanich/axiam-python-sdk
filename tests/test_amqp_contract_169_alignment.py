@@ -80,7 +80,7 @@ async def _consume(
         key,
         handler,
         logging.getLogger("test.contract169"),
-        tenant_id="t-1",
+        tenant_id="11111111-1111-1111-1111-111111111111",
         message_type=kind,  # type: ignore[arg-type]
         nonce_store=NonceStore(ttl_seconds=600),
         now=ISSUED,

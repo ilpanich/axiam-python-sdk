@@ -103,7 +103,7 @@ async def test_handler_receives_the_value_parsed_from_the_verified_bytes() -> No
         KEY,
         handler,
         logging.getLogger("test.received"),
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type="authz_request",
     )
 
@@ -119,13 +119,13 @@ def _duplicate_key_attack() -> bytes:
     handler saw ``read`` while a decoder keeping the first duplicate would read ``admin``."""
     fields = _v2()
     reserialized = (
-        '{"correlation_id":"c","tenant_id":"t-1","subject_id":"s","action":"read","resource_id":"r",'
+        '{"correlation_id":"c","tenant_id":"22222222-2222-2222-2222-222222222222","subject_id":"s","action":"read","resource_id":"r",'
         + fields
         + "}"
     )
     mac = hmac.new(KEY, reserialized.encode(), hashlib.sha256).hexdigest()
     sent = (
-        '{"correlation_id":"c","tenant_id":"t-1","subject_id":"s","action":"admin",'
+        '{"correlation_id":"c","tenant_id":"22222222-2222-2222-2222-222222222222","subject_id":"s","action":"admin",'
         '"action":"read","resource_id":"r",' + fields + ',"hmac_signature":"' + mac + '"}'
     )
     return sent.encode("utf-8")
@@ -134,7 +134,7 @@ def _duplicate_key_attack() -> bytes:
 def _signed_duplicate_key() -> bytes:
     """A duplicate key, validly signed over the received bytes."""
     return _signed(
-        '{"correlation_id":"c","tenant_id":"t-1","subject_id":"s","action":"a","action":"b",'
+        '{"correlation_id":"c","tenant_id":"22222222-2222-2222-2222-222222222222","subject_id":"s","action":"a","action":"b",'
         '"resource_id":"r",' + _v2() + "}"
     )
 
@@ -183,7 +183,7 @@ async def test_a_body_with_a_duplicate_key_or_trailing_content_is_nacked_and_nev
         KEY,
         handler,
         logging.getLogger("test.received"),
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type="authz_request",
     )
 
@@ -236,7 +236,7 @@ async def test_the_two_v2_layouts_are_dispatched(canonical: str, kind: str) -> N
         KEY,
         handler,
         logging.getLogger("test.received"),
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type=kind,
     )
     assert len(handled) == 1 and message.acked is True
@@ -271,7 +271,7 @@ async def test_a_validly_signed_message_of_another_shape_is_nacked_and_never_dis
         KEY,
         handler,
         logging.getLogger("test.received"),
-        tenant_id="t-1",
+        tenant_id="22222222-2222-2222-2222-222222222222",
         message_type="authz_request",
     )
     assert handled == [] and message.nacked is False and message.acked is False
