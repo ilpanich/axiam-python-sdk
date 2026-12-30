@@ -1974,17 +1974,20 @@ class AsyncManifestApi:
             request = models.AssignRoleToServiceAccountRequest
 
         async def assign(resource_id: str | None, inherit: bool) -> None:
+            """Assign the role on one scope, with the carried ``tenant_scope``."""
             kwargs = _assign_kwargs(
                 id_field, subject_id, resource_id, _inherit_wire(inherit), tenant_scope
             )
             await assign_call(role_id, request(**kwargs))
 
         async def restore() -> None:
+            """Assign the previous binding again."""
             await assign(previous_resource_id, p["previous_inherit"])
 
         limit = c._session.deadline
 
         def lost() -> None:
+            """Log a pair that ended without the binding; ids only."""
             c._logger.error(
                 "axiam_sdk: apply was cancelled and a role rebind ended without the binding, "
                 "or not knowing: role=%s %s=%s resource=%s",

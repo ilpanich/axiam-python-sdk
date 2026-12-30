@@ -1093,6 +1093,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
     @_principal_tenant_id.setter
     def _principal_tenant_id(self, value: str | None) -> None:
+        """Record it on the shared session."""
         self._session.principal_tenant_id = value
 
     @property
