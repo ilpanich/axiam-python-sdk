@@ -132,6 +132,7 @@ async def _rebind(
     posts: tuple[int, ...] = (),
     cancel_at: str = "delete",
     end_session: bool = False,
+    check_held: bool = False,
 ) -> tuple[list[dict[str, object]], BaseException | None, list[str]]:
     """Run one rebind, cancelling it while the request named ``cancel_at`` is held. Returns the
     bodies POSTed, what the rebind raised, and the errors logged. ``delete=None``: never answered.
@@ -185,12 +186,17 @@ async def _rebind(
                 payload = {**_PAYLOAD, "subject_kind": kind}
                 await client.manifest._rebind_role(payload, resolved)
 
+        before = len(router.calls)
         task = asyncio.create_task(run())
         await asyncio.wait_for(arrived.wait(), 5)
         if end_session:
             client._session.end()
         task.cancel()
         await asyncio.sleep(0.05)
+        if check_held:
+            # CONTRACT §27.6.1: the cancellation neither aborts the unassign nor overtakes it.
+            assert sent == [] and not task.done()
+            assert len(router.calls) == before
         release.set()
         done, _ = await asyncio.wait({task}, timeout=5)
         assert done, "the rebind did not end"
@@ -237,9 +243,25 @@ async def test_cancelled_and_the_unassign_outcome_unknown_restores() -> None:
 
 
 async def test_a_restore_refused_as_already_assigned_is_not_a_failure() -> None:
-    _, raised, logged = await _rebind("group", "groups", delete=500, posts=(409,))
+    _, raised, logged = await _rebind("group", "groups", cancel_at="post1", posts=(204, 409))
     assert isinstance(raised, asyncio.CancelledError)
     assert logged == []
+
+
+@pytest.mark.parametrize("delete", [408, 500, None])
+async def test_already_assigned_proves_nothing_while_the_removal_is_unknown(
+    delete: int | None,
+) -> None:
+    sent, raised, logged = await _rebind("group", "groups", delete=delete, posts=(409,))
+    assert isinstance(raised, asyncio.CancelledError)
+    assert _previous(sent) == [True]
+    assert len(logged) == 1
+
+
+async def test_nothing_is_sent_while_the_unassign_is_unanswered() -> None:
+    sent, raised, logged = await _rebind("group", "groups", check_held=True)
+    assert isinstance(raised, asyncio.CancelledError)
+    assert _previous(sent) == [True] and logged == []
 
 
 async def test_a_lost_binding_nobody_hears_of_is_logged_once() -> None:

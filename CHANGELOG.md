@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - README and examples: AXIAM (1.9.0) asks the person before it signs them out without a valid `id_token_hint` for the current session.
 
+### Fixed
+
+- A cancelled `manifest.apply`: when the unassign's outcome stayed unknown, a `409` to the restore
+  is no longer taken as proof that the binding stays; the pair is logged as lost (CONTRACT §27.6.1).
+
 ## [1.8.0] - 2026-12-28
 
 ### Fixed: a key-exchange group Python cannot name reads `"unknown"` (CONTRACT §6.2 rule 5)

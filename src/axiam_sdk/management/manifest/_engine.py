@@ -1997,10 +1997,12 @@ class AsyncManifestApi:
                 previous_resource_id,
             )
 
-        async def put_back() -> None:
-            """Restore for a cancelled caller. ``409``: the binding was never removed."""
+        async def put_back(removed: bool) -> None:
+            """Restore for a cancelled caller. After a known removal a ``409`` says the binding
+            is there. With the unassign's outcome unknown it says only that it was there at
+            that moment: the removal may still follow."""
             err, _ = await _restore_uncancelled(restore, limit)
-            if err is not None and not isinstance(err, ConflictError):
+            if err is not None and not (removed and isinstance(err, ConflictError)):
                 lost()
 
         removal, cancelled = await _uncancelled(
@@ -2011,14 +2013,14 @@ class AsyncManifestApi:
             if err is None and not removal.result():
                 lost()  # AXIAM's 404: it was gone already, and nothing is restored
             elif not _refused(err):
-                await put_back()
+                await put_back(removed=err is None)
             raise cancelled
         held = removal.result()
         try:
             await assign(new_resource_id, p["inherit"])
         except asyncio.CancelledError:
             if held:
-                await put_back()
+                await put_back(removed=True)
             else:
                 lost()
             raise
