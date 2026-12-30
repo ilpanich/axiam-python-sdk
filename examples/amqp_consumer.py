@@ -63,7 +63,14 @@ async def main() -> None:
     except (ValueError, binascii.Error) as exc:
         raise SystemExit(f"invalid AXIAM_AMQP_SIGNING_KEY_HEX: {exc}") from exc
 
-    connection = await aio_pika.connect_robust(amqp_url)
+    failed = None
+    try:
+        connection = await aio_pika.connect_robust(amqp_url)
+    except Exception as exc:  # noqa: BLE001 - reported by type only
+        # Never the error's text: it can quote the URL, which holds the broker password.
+        failed = type(exc).__name__
+    if failed is not None:
+        raise SystemExit(f"could not connect to the broker ({failed})")
     async with connection:
         channel = await connection.channel()
 
