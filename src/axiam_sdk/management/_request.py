@@ -65,10 +65,11 @@ class ManagementCall:
     """The request body, already converted to its wire shape."""
 
     raw: bool = False
-    #: The URL holds a single-use token: sent once, and no error keeps the request.
-    secret_url: bool = False
     """The answer is data for the caller (§27.8 "Raw bodies"): returned as the bytes
     received, unparsed. Such a call is sent once, never retried by §16."""
+
+    secret_url: bool = False
+    """The URL holds a single-use token: sent once, and no error keeps the request."""
 
     def params(self) -> dict[str, str]:
         """The query parameters actually sent, with the unset ones dropped."""
