@@ -758,6 +758,17 @@ DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures", "manages_accounts", "single_use
 #: up to 1.7.1.
 DEFAULT_EMPTY_LIST_FIELDS = {"allowed_client_ids"}
 
+#: Optional arrays that read as empty when the member is absent (CONTRACT §27.18
+#: (c), contract 1.76): a server older than it sends none.
+ABSENT_IS_EMPTY_FIELDS = {"address_history"}
+
+#: Personal data that stays out of ``repr`` and ``str`` (CONTRACT §27.18 (c)):
+#: the addresses of a lock report. The values themselves are kept.
+NOT_IN_REPR = {
+    ("AccountLockReport", name)
+    for name in ("address_history", "current_email", "new_email", "old_email")
+} | {("AddressChange", name) for name in ("new_email", "old_email")}
+
 
 def field_lines(
     name: str,
@@ -766,6 +777,7 @@ def field_lines(
     required: bool,
     secret: bool,
     explicit_null: bool = False,
+    hidden: bool = False,
 ) -> list[str]:
     """One model field: its annotation, default and attribute docstring."""
     annotation = "SecretStr" if secret else py_type(schema)
@@ -773,7 +785,9 @@ def field_lines(
     alias = f'Field(alias="{name}")' if ident != name else None
     default_true = required and name in DEFAULT_TRUE_FIELDS
     default_false = required and name in DEFAULT_FALSE_FIELDS
-    default_empty = required and name in DEFAULT_EMPTY_LIST_FIELDS
+    default_empty = (required and name in DEFAULT_EMPTY_LIST_FIELDS) or (
+        name in ABSENT_IS_EMPTY_FIELDS
+    )
 
     if default_true:
         default = f' = Field(default=True, alias="{name}")' if alias else " = True"
@@ -793,7 +807,17 @@ def field_lines(
         annotation = f"{annotation} | None"
         default = f' = Field(default=None, alias="{name}")' if alias else " = None"
 
+    if hidden:
+        if default.startswith(" = Field("):
+            default = default[:-1] + ", repr=False)"
+        elif default:
+            default = f" = Field({default[3:]}, repr=False)"
+        else:
+            default = " = Field(repr=False)"
+
     text = schema.get("description") or f"``{name}``."
+    if hidden:
+        text += "\n\nPersonal data: left out of ``repr`` and ``str``."
     if default_true:
         text += (
             "\n\n**Defaults to ``True`` when absent from the wire**, even though the "
@@ -908,6 +932,7 @@ def emit_model_class(
                 required=pname in required,
                 secret=pname in secrets,
                 explicit_null=(class_name, pname) in EXPLICIT_NULL_FIELDS,
+                hidden=(class_name, pname) in NOT_IN_REPR,
             )
         )
         lines.append("")

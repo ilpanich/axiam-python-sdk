@@ -79,6 +79,9 @@ class WebauthnCredential(BaseModel):
     credential_type: str
     created_at: str
     last_used_at: str | None = None
+    algorithm: str | None = None
+    """The signature algorithm by name (``ES256``, ``EdDSA``, ...; an open set, contract
+    1.76). ``None`` while unrecorded, and from a server older than AXIAM 1.9.0."""
 
     model_config = {"frozen": True}
 
@@ -434,6 +437,7 @@ class _WebauthnMixin:
             credential_type=wire["credential_type"],
             created_at=wire["created_at"],
             last_used_at=wire.get("last_used_at"),
+            algorithm=wire.get("algorithm"),
         )
 
     def _webauthn_login_result(self, response: Any, operation: str) -> WebauthnLoginResult:

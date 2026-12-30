@@ -52,11 +52,13 @@ class AccountLockReport(ManagementModel):
     (CONTRACT §29.2, §32.2).
     """
 
-    address_history: list[AddressChange] | None = None
+    address_history: list[AddressChange] = Field(default_factory=list, repr=False)
     """The address changes of the seven days before the report, oldest first
 
     (#1102), at most 50. For the reviewer to read; the unlock takes no
     address from it. Empty for a report filed before schema v148.
+
+    Personal data: left out of ``repr`` and ``str``.
     """
 
     change_id: str
@@ -65,10 +67,12 @@ class AccountLockReport(ManagementModel):
     changed_at: str
     """When the email change was made."""
 
-    current_email: str | None = None
+    current_email: str | None = Field(None, repr=False)
     """The account's address once the lock was done: `old_email` when it was
 
     restored, the address the account had otherwise.
+
+    Personal data: left out of ``repr`` and ``str``.
     """
 
     id: str
@@ -84,11 +88,19 @@ class AccountLockReport(ManagementModel):
     unlock completes the wipe before anything else.
     """
 
-    new_email: str
-    """The address the change wrote."""
+    new_email: str = Field(repr=False)
+    """The address the change wrote.
 
-    old_email: str
-    """The address before the change; the account was put back on it."""
+
+    Personal data: left out of ``repr`` and ``str``.
+    """
+
+    old_email: str = Field(repr=False)
+    """The address before the change; the account was put back on it.
+
+
+    Personal data: left out of ``repr`` and ``str``.
+    """
 
     outcome: UnlockOutcome | None = None
     """``outcome``."""
@@ -212,11 +224,19 @@ class AddressChange(ManagementModel):
     changed_at: str
     """When the change was made."""
 
-    new_email: str
-    """The address the change wrote."""
+    new_email: str = Field(repr=False)
+    """The address the change wrote.
 
-    old_email: str
-    """The verified address the account had before the change."""
+
+    Personal data: left out of ``repr`` and ``str``.
+    """
+
+    old_email: str = Field(repr=False)
+    """The verified address the account had before the change.
+
+
+    Personal data: left out of ``repr`` and ``str``.
+    """
 
 
 class ApiProviderConfig(ManagementModel):

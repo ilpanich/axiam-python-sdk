@@ -36,7 +36,7 @@ def set_directory_config(config: models.DirectoryConfig) -> models.SetDirectoryC
     write changes ``url``, ``start_tls``, ``bind_dn`` or ``trust_anchors_pem``,
     which requires entering it again (§30.3 rule 2).
     """
-    return models.SetDirectoryConfig(
+    body = models.SetDirectoryConfig(
         base_dn=config.base_dn,
         bind_dn=config.bind_dn,
         enabled=config.enabled,
@@ -54,6 +54,11 @@ def set_directory_config(config: models.DirectoryConfig) -> models.SetDirectoryC
         user_attribute_map=config.user_attribute_map,
         user_filter=config.user_filter,
     )
+    # Left out, `set` puts the grace back to its default. A server older than contract
+    # 1.76 does not report it, and then no key is sent.
+    if config.link_deletion_grace_days is not None:
+        body.link_deletion_grace_days = config.link_deletion_grace_days
+    return body
 
 
 def saml_service_provider_input(
