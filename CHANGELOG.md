@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The gRPC clients' `custom_ca` takes inline PEM (`str` or `bytes`) as well as a path, like REST and
+  AMQP. Before, PEM text was opened as a file and the `OSError` repeated all of it; no error
+  repeats the value now.
 - A cancelled `manifest.apply`: when the unassign's outcome stayed unknown, a `409` to the restore
   is no longer taken as proof that the binding stays; the pair is logged as lost (CONTRACT §27.6.1).
 

@@ -8,6 +8,7 @@ import json
 import time
 from typing import Any
 
+import grpc
 import httpx
 import pytest
 import respx
@@ -15,6 +16,7 @@ import respx
 from axiam_sdk import NetworkError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import OidcConfiguration
+from axiam_sdk.grpc._tls import build_channel_credentials
 from axiam_sdk.management import models, set_directory_config
 from tests._oidc_testkit import (
     BASE_URL,
@@ -285,3 +287,24 @@ def test_register_finish_reads_the_algorithm() -> None:
             state_token=STATE_TOKEN, credential_name="laptop", response=REGISTRATION_RESPONSE
         )
     assert credential.algorithm == "ML-DSA-X"
+
+
+# --- gRPC ``custom_ca`` takes what the other transports take -------------------------------
+
+
+def test_grpc_takes_the_ca_as_pem_text_or_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    roots: list[object] = []
+    monkeypatch.setattr(
+        grpc, "ssl_channel_credentials", lambda **kwargs: roots.append(kwargs["root_certificates"])
+    )
+    pem = "-----BEGIN CERTIFICATE-----\n" + "A" * 4000 + "\n-----END CERTIFICATE-----\n"
+    build_channel_credentials(pem)
+    build_channel_credentials(pem.encode())
+    assert roots == [pem.encode(), pem.encode()]
+
+
+@pytest.mark.parametrize("value", ["not-armoured " + "A" * 4000, b"not-armoured"])
+def test_grpc_ca_errors_do_not_repeat_the_value(value: str | bytes) -> None:
+    with pytest.raises((OSError, ValueError)) as excinfo:
+        build_channel_credentials(value)
+    assert "armoured" not in str(excinfo.value) and "AAAA" not in str(excinfo.value)

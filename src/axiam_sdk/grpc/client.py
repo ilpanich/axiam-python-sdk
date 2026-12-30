@@ -205,7 +205,7 @@ class AuthzGrpcClient:
         token_fn: Callable[[], str | None],
         tenant_id: str,
         refresh_fn: SyncRefreshFn | None = None,
-        custom_ca: str | None = None,
+        custom_ca: str | bytes | None = None,
         client_cert: str | bytes | None = None,
         client_key: str | bytes | None = None,
     ) -> None:
@@ -223,7 +223,8 @@ class AuthzGrpcClient:
                 UNAUTHENTICATED response is mapped and raised immediately
                 with no retry.
             custom_ca: The sole *server*-trust override (§6) — a PEM CA
-                bundle, or ``None`` for strict default verification.
+                bundle (``str`` or ``bytes``) or the path of one, or ``None`` for strict default
+                verification.
             client_cert: Optional PEM client-certificate chain (``str`` or
                 ``bytes``) presented for mTLS client authentication
                 (CONTRACT.md §6.1); must be given together with
@@ -444,7 +445,7 @@ class AsyncAuthzGrpcClient:
         token_fn: Callable[[], str | None],
         tenant_id: str,
         refresh_fn: AsyncRefreshFn | None = None,
-        custom_ca: str | None = None,
+        custom_ca: str | bytes | None = None,
         client_cert: str | bytes | None = None,
         client_key: str | bytes | None = None,
     ) -> None:
