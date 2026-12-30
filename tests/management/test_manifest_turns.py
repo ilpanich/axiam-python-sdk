@@ -186,3 +186,35 @@ def test_a_run_left_pending_on_a_closed_loop_releases_the_gate() -> None:
             pass
 
     asyncio.run(asyncio.wait_for(next_run(), 2))
+
+
+def test_a_referenced_run_on_a_closed_loop_does_not_keep_the_gate() -> None:
+    gate = RunGate()
+
+    async def pending() -> None:
+        async with gate.task():
+            await asyncio.get_running_loop().create_future()
+
+    loop = asyncio.new_event_loop()
+    abandoned = loop.create_task(pending())
+    loop.run_until_complete(asyncio.sleep(0.02))
+    loop.close()
+    coroutine = abandoned.get_coro()
+    assert coroutine is not None
+
+    async def next_runs() -> None:
+        entered = asyncio.Event()
+
+        async def waiter() -> None:
+            async with gate.task():
+                entered.set()
+
+        async with gate.task():
+            # The abandoned run unwinds late: it must not open the new run's gate.
+            coroutine.close()  # type: ignore[attr-defined]
+            task = asyncio.create_task(waiter())
+            await asyncio.sleep(0.05)
+            assert not entered.is_set()
+        await task
+
+    asyncio.run(asyncio.wait_for(next_runs(), 2))

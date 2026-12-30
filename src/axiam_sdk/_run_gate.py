@@ -24,9 +24,10 @@ class RunGate:
     def __init__(self) -> None:
         """Make an open gate. Nothing here is bound to an event loop."""
         self._threads = threading.RLock()
-        self._tasks = threading.Lock()
-        #: The task holding the gate, weakly: a pending run nobody refers to is finalised.
-        self._owner: weakref.ref[asyncio.Task[Any]] | None = None
+        #: Re-entrant: a finaliser may release while this thread is inside.
+        self._mutex = threading.RLock()
+        #: The ``async`` hold that has the gate.
+        self._hold: _TaskHold | None = None
 
     @contextmanager
     def thread(self) -> Iterator[None]:
@@ -54,22 +55,28 @@ class _TaskHold:
     def __init__(self, gate: RunGate) -> None:
         """A hold of ``gate``, not yet taken."""
         self._gate = gate
-        self._taken = False
+        #: The holding task, weakly: a pending run nobody refers to is finalised.
+        self._task: weakref.ref[asyncio.Task[Any]] | None = None
 
     async def __aenter__(self) -> None:
         """Wait for the gate, unless this task holds it."""
         gate = self._gate
         task = asyncio.current_task()
-        if task is not None and gate._owner is not None and gate._owner() is task:
-            return
-        while not gate._tasks.acquire(blocking=False):
+        while True:
+            with gate._mutex:
+                holder = gate._hold
+                owner = None if holder is None or holder._task is None else holder._task()
+                if task is not None and owner is task:
+                    return
+                # A run whose event loop is closed never goes on: the gate is taken over.
+                if holder is None or (owner is not None and owner.get_loop().is_closed()):
+                    self._task = None if task is None else weakref.ref(task)
+                    gate._hold = self
+                    return
             await asyncio.sleep(_POLL_SECONDS)
-        gate._owner = None if task is None else weakref.ref(task)
-        self._taken = True
 
     async def __aexit__(self, *exc_info: object) -> None:
-        """Open the gate if this hold took it. Nothing here can fail or needs a loop."""
-        if self._taken:
-            self._taken = False
-            self._gate._owner = None
-            self._gate._tasks.release()
+        """Open the gate if this hold still has it. Nothing here can fail or needs a loop."""
+        with self._gate._mutex:
+            if self._gate._hold is self:
+                self._gate._hold = None
