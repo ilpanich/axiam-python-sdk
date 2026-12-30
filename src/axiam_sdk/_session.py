@@ -1018,7 +1018,9 @@ class _Session:
             response = self.sync_client.send(request)
         else:
             response = self.exchange_sync(self.sync_client, request)
-        self._received(ticket, epoch, response)
+        # An anonymous call's answer is not this session's: no cookie, no CSRF token.
+        if not request.extensions.get(_send_mark.DETACHED_EXTENSION):
+            self._received(ticket, epoch, response)
         return response
 
     async def _send_async(self, request: httpx.Request) -> httpx.Response:
@@ -1035,7 +1037,9 @@ class _Session:
             response = await self.async_client.send(request)
         else:
             response = await self.exchange_async(self.async_client, request)
-        self._received(ticket, epoch, response)
+        # An anonymous call's answer is not this session's: no cookie, no CSRF token.
+        if not request.extensions.get(_send_mark.DETACHED_EXTENSION):
+            self._received(ticket, epoch, response)
         return response
 
     def _credential_free_request(

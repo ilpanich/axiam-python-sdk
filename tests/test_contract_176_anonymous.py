@@ -92,3 +92,58 @@ def test_another_operation_is_still_refused_without_a_wire_call() -> None:
             with pytest.raises(AuthError):
                 client.users.list()
         assert not router.calls
+
+
+def _signs_in(path: str) -> httpx.Response:
+    """An answer that tries to hand the client a session."""
+    answer = _answer(path)
+    for name in ("axiam_access", "axiam_refresh"):
+        answer.headers = httpx.Headers(
+            [
+                *answer.headers.multi_items(),
+                ("set-cookie", f"{name}={secrets.token_hex(8)}; Path=/"),
+            ]
+        )
+    answer.headers["X-CSRF-Token"] = secrets.token_hex(8)
+    return answer
+
+
+def _mount(router: respx.MockRouter, path: str) -> None:
+    router.get(url__startswith=f"{BASE_URL}{path}").mock(return_value=_signs_in(path))
+    router.get(f"{BASE_URL}/health").mock(return_value=_signs_in("/health"))
+
+
+def _unchanged(client: Any, router: respx.MockRouter, sent: int) -> None:
+    assert client._session._csrf_token is None
+    assert router.calls.last.request.url.path == "/health"
+    headers = router.calls.last.request.headers
+    assert not headers.get("cookie") or "axiam_" not in headers["cookie"]
+    assert "x-csrf-token" not in headers
+    assert len(router.calls) == sent
+
+
+@pytest.mark.parametrize(("path", "call"), _CALLS)
+def test_its_answer_signs_nobody_in(path: str, call: Any) -> None:
+    with respx.mock(assert_all_called=False) as router:
+        _mount(router, path)
+        with AxiamClient(base_url=BASE_URL, tenant_slug="acme") as client:
+            call(client)
+            with pytest.raises(AuthError):
+                client.privacy.list_consents()
+            client.platform.health()
+            _unchanged(client, router, 2)
+
+
+@pytest.mark.parametrize(("path", "call"), _CALLS)
+def test_nor_does_it_on_the_async_client(path: str, call: Any) -> None:
+    async def run() -> None:
+        with respx.mock(assert_all_called=False) as router:
+            _mount(router, path)
+            async with AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme") as client:
+                await call(client)
+                with pytest.raises(AuthError):
+                    await client.privacy.list_consents()
+                await client.platform.health()
+                _unchanged(client, router, 2)
+
+    asyncio.run(run())

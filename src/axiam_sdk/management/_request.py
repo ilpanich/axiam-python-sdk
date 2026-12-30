@@ -167,6 +167,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
         request.extensions["axiam_credential_epoch"] = epoch
         if anonymous:
             request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
+            request.extensions[_send_mark.DETACHED_EXTENSION] = True
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = client._rest_send_sync(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device
@@ -219,6 +220,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
         request.extensions["axiam_credential_epoch"] = epoch
         if anonymous:
             request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
+            request.extensions[_send_mark.DETACHED_EXTENSION] = True
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = await client._rest_send_async(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device
