@@ -78,8 +78,9 @@ against an older server.
   and the call is never retried: store the bytes, and request a new export if the answer was
   lost. The audit trail is held in memory. The client's `timeout` bounds the whole request, the
   transfer included (connect plus read): a large export can need a longer one.
-  `httpx`'s own logger writes full request URLs at `INFO`, the export token included: keep it
-  quiet with `logging.getLogger("httpx").setLevel(logging.WARNING)`.
+  `httpx`'s own logger writes full request URLs at `INFO`, the single-use tokens of
+  `download_export`, `cancel_delete` and `password_reset_context` included: keep it quiet with
+  `logging.getLogger("httpx").setLevel(logging.WARNING)`.
 
   ```python
   exported = client.privacy.download_export(token)

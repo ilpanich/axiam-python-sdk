@@ -100,6 +100,7 @@ def _call_cancel_delete(
     """
     return ManagementCall(
         operation="privacy.cancel_delete",
+        secret_url=True,
         method="GET",
         path_template="/api/v1/auth/account/delete/cancel",
         path="/api/v1/auth/account/delete/cancel",
@@ -235,7 +236,10 @@ class PrivacyApi:
         )
 
     def cancel_delete(self, token: str) -> None:
-        """``GET /api/v1/auth/account/delete/cancel``"""
+        """``GET /api/v1/auth/account/delete/cancel``
+
+        **The link works once** and the call is never retried.
+        """
         send_management(
             self._client,
             _call_cancel_delete(self._client, self._scope, token),
@@ -343,7 +347,10 @@ class AsyncPrivacyApi:
         )
 
     async def cancel_delete(self, token: str) -> None:
-        """``GET /api/v1/auth/account/delete/cancel``"""
+        """``GET /api/v1/auth/account/delete/cancel``
+
+        **The link works once** and the call is never retried.
+        """
         await send_management_async(
             self._client,
             _call_cancel_delete(self._client, self._scope, token),

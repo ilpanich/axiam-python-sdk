@@ -192,3 +192,56 @@ def test_no_error_of_an_async_download_holds_the_token(
             return caught.value
 
     assert token not in _rendered(asyncio.run(run()))
+
+
+_SECRET_URL_CALLS = [
+    ("/api/v1/auth/reset/context", lambda c, t: c.password_reset_context(token=t)),
+    ("/api/v1/auth/account/delete/cancel", lambda c, t: c.privacy.cancel_delete(t)),
+    ("/api/v1/account/export/", lambda c, t: c.privacy.download_export(t)),
+]
+_FAULTS = [httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadTimeout]
+
+
+def _failing(fault: type[httpx.TransportError]) -> Any:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise fault(f"failed for {request.url}", request=request)
+
+    return fail
+
+
+@pytest.mark.parametrize(("path", "call"), _SECRET_URL_CALLS)
+@pytest.mark.parametrize("fault", _FAULTS)
+def test_no_error_of_a_secret_url_call_holds_the_token(
+    path: str, call: Any, fault: type[httpx.TransportError]
+) -> None:
+    token = "t" + secrets.token_hex(16)
+    with with_client() as (router, client):
+        router.get(url__startswith=f"{BASE_URL}{path}").mock(side_effect=_failing(fault))
+        with pytest.raises(NetworkError) as caught:
+            call(client, token)
+    assert token not in _rendered(caught.value)
+
+
+@pytest.mark.parametrize(("path", "call"), _SECRET_URL_CALLS)
+@pytest.mark.parametrize("fault", _FAULTS)
+def test_nor_of_the_async_client(path: str, call: Any, fault: type[httpx.TransportError]) -> None:
+    token = "t" + secrets.token_hex(16)
+
+    async def run() -> BaseException:
+        async with with_async_client() as (router, client):
+            router.get(url__startswith=f"{BASE_URL}{path}").mock(side_effect=_failing(fault))
+            with pytest.raises(NetworkError) as caught:
+                await call(client, token)
+            return caught.value
+
+    assert token not in _rendered(asyncio.run(run()))
+
+
+def test_cancel_delete_is_one_request_on_a_503() -> None:
+    with with_client() as (router, client):
+        route = router.get(url__startswith=f"{BASE_URL}/api/v1/auth/account/delete/cancel").mock(
+            return_value=httpx.Response(503)
+        )
+        with pytest.raises(NetworkError):
+            client.privacy.cancel_delete("t" + secrets.token_hex(16))
+    assert route.call_count == 1

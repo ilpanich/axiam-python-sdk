@@ -65,6 +65,8 @@ class ManagementCall:
     """The request body, already converted to its wire shape."""
 
     raw: bool = False
+    #: The URL holds a single-use token: sent once, and no error keeps the request.
+    secret_url: bool = False
     """The answer is data for the caller (§27.8 "Raw bodies"): returned as the bytes
     received, unparsed. Such a call is sent once, never retried by §16."""
 
@@ -173,7 +175,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             span.outcome = "success"
             return response.content if call.raw else _parsed(call.operation, response)
 
-    if call.raw:
+    if call.raw or call.secret_url:
         try:
             return attempt(1)
         except httpx.HTTPError:
@@ -222,7 +224,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             span.outcome = "success"
             return response.content if call.raw else _parsed(call.operation, response)
 
-    if call.raw:
+    if call.raw or call.secret_url:
         try:
             return await attempt(1)
         except httpx.HTTPError:

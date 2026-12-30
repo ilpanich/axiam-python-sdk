@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer resets it.
 - `device_authorize` and the OPAQUE start steps raise `NetworkError` for an answer that is no
   JSON. Before, the `JSONDecodeError` came through, and its `doc` held the body.
+- A transport failure of `password_reset_context` or `privacy.cancel_delete` is a `NetworkError`.
+  Before, the `httpx` error came through, with the single-use token in its request URL.
+  `cancel_delete` is no longer retried.
 - **Upgrade note:** `aio_pika_dialer` refuses a broker URL with no readable host or port
   (`InsecureReactorUrlError`), instead of leaving the default to the library.
 - A string path parameter of `""`, `"."` or `".."` is refused before any request: such a value

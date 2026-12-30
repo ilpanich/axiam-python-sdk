@@ -3917,7 +3917,14 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "GET", self._AC_RESET_CONTEXT, params={"token": _expose_token(token)}
         )
-        return self._reset_context(self._rest_send_sync(request))
+        try:
+            response = self._rest_send_sync(request)
+        except httpx.HTTPError:
+            response = None
+        # Raised outside the ``except`` block: the transport's error holds the URL, token included.
+        if response is None:
+            raise NetworkError("password_reset_context: the request failed")
+        return self._reset_context(response)
 
     def confirm_password_reset(
         self,

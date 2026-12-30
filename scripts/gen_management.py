@@ -1312,6 +1312,12 @@ RAW_BODY_NOTES = {
 }
 
 
+#: A ``GET`` that spends a single-use token in its URL (§16.2), and what its docstring adds.
+SECRET_URL_NOTES = {
+    "privacy.cancel_delete": "**The link works once** and the call is never retried.",
+}
+
+
 def response_expr(op: dict[str, Any], raw: str, operation: str) -> tuple[str, str]:
     """The declared return type and the expression producing it from ``raw``.
 
@@ -1451,6 +1457,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
     lines.append(f'        operation="{canonical}",')
     if op["response"]["kind"] == "bytes":
         lines.append("        raw=True,")
+    if canonical in SECRET_URL_NOTES:
+        lines.append("        secret_url=True,")
     lines.append(f'        method="{op["method"]}",')
     lines.append(f'        path_template="{op["path"]}",')
     lines.append(f'        path=f"{route}",' if "{" in route else f'        path="{route}",')
@@ -1499,6 +1507,8 @@ def operation_doc(op: dict[str, Any], canonical: str = "") -> str:
         )
     if canonical in RAW_BODY_NOTES:
         text += "\n\n" + RAW_BODY_NOTES[canonical]
+    if canonical in SECRET_URL_NOTES:
+        text += "\n\n" + SECRET_URL_NOTES[canonical]
     return text
 
 
