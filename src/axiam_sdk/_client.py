@@ -1138,6 +1138,22 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             return
         request.headers[ACTING_TENANT_HEADER] = self._acting_tenant
 
+    def _drop_token_of(self, account_id: str) -> None:
+        """Drop the held token if its ``sub`` is the service account ``account_id``. The claim
+        is read unverified: it only decides what this client stops sending."""
+        token = self._session.bearer_token
+        if token is None:
+            return
+        try:
+            subject = _decode_unverified_claims(token.get_secret_value()).get("sub")
+        except Exception:  # noqa: BLE001 -- not a JWT: nothing says it is the account's
+            return
+        if not isinstance(subject, str) or subject.lower() != account_id.lower():
+            return
+        if self._session.drop_bearer_credential(token):
+            self._decision_memo.clear()
+            self._principal_scope = None
+
     def _apply_bearer_credential(self, request: httpx.Request) -> None:
         """``Authorization: Bearer <token>`` when this session has adopted a
         device credential (CONTRACT.md §6.1 rule 6, contract 1.51), nothing

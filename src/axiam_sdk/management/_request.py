@@ -164,6 +164,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
                 response = client._retry_after_refresh_sync(request)
             span.status = response.status_code
             _raise_for_status(call, response)
+            _drop_ended_token(client, call)
             span.outcome = "success"
             return _parsed(response)
 
@@ -206,6 +207,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
                 response = await client._retry_after_refresh_async(request)
             span.status = response.status_code
             _raise_for_status(call, response)
+            _drop_ended_token(client, call)
             span.outcome = "success"
             return _parsed(response)
 
@@ -217,6 +219,13 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
         enabled=client._retry_enabled,
         telemetry=client._telemetry,
     )
+
+
+def _drop_ended_token(client: AxiamClient | AsyncAxiamClient, call: ManagementCall) -> None:
+    """CONTRACT.md §12.1 (contract 1.76): a rotation of a service account's secret ends every
+    access token of the account, so the one this client holds for it is dropped."""
+    if call.operation == "service_accounts.rotate_secret":
+        client._drop_token_of(call.path.split("/")[-2])
 
 
 def _parsed(response: httpx.Response) -> Any:

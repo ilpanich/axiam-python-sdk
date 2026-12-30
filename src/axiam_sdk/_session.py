@@ -733,6 +733,17 @@ class _Session:
             self.principal_tenant_id = None
             self._inflight = None
 
+    def drop_bearer_credential(self, token: SecretStr) -> bool:
+        """Drop ``token``, ended at the server, if it is still the one held. A session change,
+        not an end: a sign-in already in flight still counts (§9 rule 10)."""
+        with self._epoch_lock:
+            if self.bearer_token is not token:
+                return False
+            self._bump()
+            self.bearer_token = None
+            self.principal_tenant_id = None
+            return True
+
     def clear_bearer_credential(self) -> None:
         """Forget the adopted device credential, if any."""
         self.bearer_token = None
