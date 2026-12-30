@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
@@ -22,6 +21,7 @@ from axiam_sdk.management._request import (
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
+    path_segment,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -58,7 +58,7 @@ def _call_download_export(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    token = quote(token, safe="")
+    token = path_segment(token, "token", "privacy.download_export")
     return ManagementCall(
         operation="privacy.download_export",
         method="GET",
@@ -171,7 +171,7 @@ def _call_withdraw_scope_consent(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    client_id = quote(client_id, safe="")
+    client_id = path_segment(client_id, "client_id", "privacy.withdraw_scope_consent")
     return ManagementCall(
         operation="privacy.withdraw_scope_consent",
         method="DELETE",

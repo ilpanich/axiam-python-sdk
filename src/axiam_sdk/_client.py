@@ -2922,7 +2922,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """``GET /uma2/rreg/resource_set/{id}`` — read a resource set (§20.1)."""
         request = self._session.sync_client.build_request(
             "GET",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             headers=self._uma_protection_headers(pat),
         )
         response = self._rest_send_sync(request)
@@ -2941,7 +2941,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """
         request = self._session.sync_client.build_request(
             "PUT",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             json=self._uma_resource_payload(resource),
             headers=self._uma_protection_headers(pat),
         )
@@ -2953,7 +2953,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """``DELETE /uma2/rreg/resource_set/{id}`` — deregister (§20.1)."""
         request = self._session.sync_client.build_request(
             "DELETE",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             headers=self._uma_protection_headers(pat),
         )
         response = self._rest_send_sync(request)

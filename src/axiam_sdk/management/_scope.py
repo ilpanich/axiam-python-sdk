@@ -19,11 +19,12 @@ from axiam_sdk._errors import NetworkError
 # §12.3 rule 4's identical "a slug cannot be substituted" refusal, and a fourth
 # copy of the same regex is a fourth place for them to drift.
 from axiam_sdk._oidc import _UUID_RE
+from axiam_sdk._paths import path_segment
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._client import _AxiamClientBase
 
-__all__ = ["NamespaceScope"]
+__all__ = ["NamespaceScope", "path_segment"]
 
 
 @dataclass(frozen=True)

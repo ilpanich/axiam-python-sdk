@@ -1386,7 +1386,9 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
             )
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
         else:
-            prelude.append(f'    {safe(name)} = quote({safe(name)}, safe="")')
+            prelude.append(
+                f'    {safe(name)} = path_segment({safe(name)}, "{name}", "{canonical}")'
+            )
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
 
     required_q, optional_q = split_query(op)
@@ -1641,7 +1643,11 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         if n in rendered
     ]
     page_types = [n for n in ("PageRequest", "Page") if n in rendered]
-    scope_names = [n for n in ("require_uuid", "resolve_org", "resolve_tenant") if n in rendered]
+    scope_names = [
+        n
+        for n in ("path_segment", "require_uuid", "resolve_org", "resolve_tenant")
+        if n in rendered
+    ]
     needs_secret = "SecretStr" in rendered
     needs_step_up = "step_up_body(" in rendered
 
@@ -1662,8 +1668,6 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         stdlib.append("from typing import TYPE_CHECKING, " + ", ".join(typing_names))
     else:
         stdlib.append("from typing import TYPE_CHECKING")
-    if "quote(" in rendered:
-        stdlib.append("from urllib.parse import quote")
     # isort puts every `import x` above every `from x import y`, so the two
     # groups are sorted separately rather than as one list of strings.
     imports.extend(sorted(plain))

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
@@ -23,6 +22,7 @@ from axiam_sdk.management._request import (
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
+    path_segment,
     require_uuid,
     resolve_org,
 )
@@ -61,7 +61,7 @@ def _call_get_org(
     decided in exactly one place.
     """
     org_id = resolve_org(client, scope, "email_templates.get_org")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.get_org")
     return ManagementCall(
         operation="email_templates.get_org",
         method="GET",
@@ -82,7 +82,7 @@ def _call_set_org(
     decided in exactly one place.
     """
     org_id = resolve_org(client, scope, "email_templates.set_org")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.set_org")
     return ManagementCall(
         operation="email_templates.set_org",
         method="PUT",
@@ -103,7 +103,7 @@ def _call_delete_org(
     decided in exactly one place.
     """
     org_id = resolve_org(client, scope, "email_templates.delete_org")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.delete_org")
     return ManagementCall(
         operation="email_templates.delete_org",
         method="DELETE",
@@ -143,7 +143,7 @@ def _call_get_tenant(
     decided in exactly one place.
     """
     tenant_id = require_uuid(tenant_id, "tenant_id", "email_templates.get_tenant")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.get_tenant")
     return ManagementCall(
         operation="email_templates.get_tenant",
         method="GET",
@@ -165,7 +165,7 @@ def _call_set_tenant(
     decided in exactly one place.
     """
     tenant_id = require_uuid(tenant_id, "tenant_id", "email_templates.set_tenant")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.set_tenant")
     return ManagementCall(
         operation="email_templates.set_tenant",
         method="PUT",
@@ -187,7 +187,7 @@ def _call_delete_tenant(
     decided in exactly one place.
     """
     tenant_id = require_uuid(tenant_id, "tenant_id", "email_templates.delete_tenant")
-    kind = quote(kind, safe="")
+    kind = path_segment(kind, "kind", "email_templates.delete_tenant")
     return ManagementCall(
         operation="email_templates.delete_tenant",
         method="DELETE",

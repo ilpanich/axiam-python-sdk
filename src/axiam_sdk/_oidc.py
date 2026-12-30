@@ -77,6 +77,7 @@ from axiam_sdk._oidc_pkce import (
     native_nonce_pair,
     random_url_safe_token,
 )
+from axiam_sdk._paths import path_segment
 
 if TYPE_CHECKING:
     import logging
@@ -2166,6 +2167,11 @@ class _OidcMixin:
         """A Protection API URL. These are host-root paths fixed by UMA 2.0
         FedAuthz §2.2, not discovery-provided endpoints."""
         return f"{normalize_origin(self._session.base_url)}{path}"
+
+    def _uma_resource_url(self, resource_id: str) -> str:
+        """The URL of one resource set, its id as one path segment."""
+        segment = path_segment(resource_id, "resource_id", "uma resource set")
+        return self._uma_protection_url(f"/uma2/rreg/resource_set/{segment}")
 
     def _uma_protection_headers(self, pat: SecretStr | str) -> dict[str, str]:
         """The PAT goes in ``Authorization``.

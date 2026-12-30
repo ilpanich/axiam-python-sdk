@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
@@ -31,6 +30,7 @@ from axiam_sdk.management._request import (
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
+    path_segment,
     require_uuid,
 )
 
@@ -170,7 +170,7 @@ def _call_delete_mfa_method(
     decided in exactly one place.
     """
     user_id = require_uuid(user_id, "user_id", "users.delete_mfa_method")
-    method_id = quote(method_id, safe="")
+    method_id = path_segment(method_id, "method_id", "users.delete_mfa_method")
     return ManagementCall(
         operation="users.delete_mfa_method",
         method="DELETE",

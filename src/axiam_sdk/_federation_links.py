@@ -46,11 +46,11 @@ guard, so a request carrying ``current_password`` is sent exactly once.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 from pydantic import BaseModel, SecretStr
 
 from axiam_sdk._errors import AuthzError, error_from_http_status
+from axiam_sdk._paths import path_segment
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import httpx
@@ -321,7 +321,7 @@ class _FederationLinksMixin:
     @classmethod
     def _link_path(cls, link_id: str) -> str:
         """``/api/v1/users/me/federation-links/{link_id}``."""
-        return f"{cls._FL_LIST}/{quote(link_id, safe='')}"
+        return f"{cls._FL_LIST}/{path_segment(link_id, 'link_id', 'unlink_my_federation')}"
 
     @staticmethod
     def _link_failure(response: Any, operation: str) -> Exception:
