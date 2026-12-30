@@ -96,8 +96,9 @@ class LoginResult(BaseModel):
     """The caller's organization as a UUID — CONTRACT.md §5.2.2 rule 3.
 
     Read this rather than resolving a slug through ``GET
-    /api/v1/organizations``, which is ``super-admin``-only and returns only the
-    caller's own organization.
+    /api/v1/organizations``, which is ``super-admin``-only and, for a deployment
+    operator from AXIAM 1.9.0, lists every organization: never take the first
+    item for the caller's own.
     """
 
     reachable_tenant_ids: tuple[str, ...] | None = None

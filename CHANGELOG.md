@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **This SDK conforms to contract 1.76.** The new operations need AXIAM 1.9.0 or later.
 - Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`
   (`reactor.proto` changes only in comments) and regenerated the management layer: 216 operations
   in 30 namespaces. New, needing AXIAM 1.9.0: the `email_templates` namespace (eight operations)
@@ -17,8 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `link_deletion_grace_days` on the directory models, and `algorithm` on `MfaMethodResponse` and
   `ComplianceReportEntry`. The spec also gains the browser-only `POST /oauth2/authorize/logout`,
   which no SDK operation calls.
+- `AccountLockReport`'s addresses, and those of `AddressChange`, are no longer in `repr` or `str`.
+- A refused token (FastAPI and Django guards, `info`) and a failed JWKS fetch (`warning`) are
+  logged, with the error type only.
+
 ### Fixed
 
+- `management.set_directory_config` carries `link_deletion_grace_days`, so a read-modify-write no
+  longer resets it.
+- A string path parameter of `""`, `"."` or `".."` is refused before any request: such a value
+  could reach another route. A UMA resource set id is now percent-encoded.
+- `service_accounts.rotate_secret` of the account whose token the client holds drops that token.
 - `verify_webhook` accepts only ASCII digits in `timestamp_header` (the `X-Axiam-Timestamp`
   value), as it already did in the signature header's `t=`. A sign, an underscore, a line feed or
   digits of another script are refused.
@@ -32,7 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
   runs whether or not the caller is cancelled, within the client's request deadline, and
   `CancelledError` is raised afterwards. That includes a cancellation while the unassign is in
-  flight. The synchronous `apply` has no cancellation and is unchanged.
+  flight; the SDK waits for its answer, and restores nothing when the unassign was refused. A
+  pair that ends without the binding is logged as one error. Closing the client or signing out
+  ends the pair, so await `apply` first. The synchronous `apply` has no cancellation and is
+  unchanged.
 
 ## [1.8.0] - 2026-12-28
 
