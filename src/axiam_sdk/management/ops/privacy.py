@@ -122,6 +122,26 @@ def _call_list_consents(
     )
 
 
+def _call_get_oidc_consent_client(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    client_id: str,
+    redirect_uri: str | None = None,
+) -> ManagementCall:
+    """Build the ``privacy.get_oidc_consent_client`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    return ManagementCall(
+        operation="privacy.get_oidc_consent_client",
+        method="GET",
+        path_template="/api/v1/account/consents/oidc-client",
+        path="/api/v1/account/consents/oidc-client",
+        query={"client_id": client_id, "redirect_uri": redirect_uri},
+    )
+
+
 def _call_grant_scope_consent(
     client: _AxiamClientBase,
     scope: NamespaceScope,
@@ -219,6 +239,18 @@ class PrivacyApi:
         )
         return [models.ConsentView.model_validate(item) for item in raw or []]
 
+    def get_oidc_consent_client(
+        self,
+        client_id: str,
+        redirect_uri: str | None = None,
+    ) -> models.ConsentClientInfo:
+        """``GET /api/v1/account/consents/oidc-client``"""
+        raw = send_management(
+            self._client,
+            _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
+        )
+        return models.ConsentClientInfo.model_validate(raw)
+
     def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``
 
@@ -300,6 +332,18 @@ class AsyncPrivacyApi:
             _call_list_consents(self._client, self._scope),
         )
         return [models.ConsentView.model_validate(item) for item in raw or []]
+
+    async def get_oidc_consent_client(
+        self,
+        client_id: str,
+        redirect_uri: str | None = None,
+    ) -> models.ConsentClientInfo:
+        """``GET /api/v1/account/consents/oidc-client``"""
+        raw = await send_management_async(
+            self._client,
+            _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
+        )
+        return models.ConsentClientInfo.model_validate(raw)
 
     async def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``

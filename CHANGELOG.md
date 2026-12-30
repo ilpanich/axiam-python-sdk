@@ -9,9 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
-  `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
-  The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`
+  (`reactor.proto` changes only in comments) and regenerated the management layer: 216 operations
+  in 30 namespaces. New, needing AXIAM 1.9.0: the `email_templates` namespace (eight operations)
+  and `privacy.get_oidc_consent_client`. New optional members:
+  `ServiceAccountResponse.tokens_valid_after`, `AccountLockReport.address_history`,
+  `link_deletion_grace_days` on the directory models, and `algorithm` on `MfaMethodResponse` and
+  `ComplianceReportEntry`. The spec also gains the browser-only `POST /oauth2/authorize/logout`,
+  which no SDK operation calls.
 ### Fixed
 
 - `verify_webhook` accepts only ASCII digits in `timestamp_header` (the `X-Axiam-Timestamp`

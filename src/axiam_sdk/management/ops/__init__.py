@@ -5,7 +5,7 @@
 """One handle per §27 namespace, and the accessors that reach them.
 
 §27.2 makes this namespacing normative rather than stylistic: nineteen namespaces
-have a ``list`` and nineteen a ``get``, so flattening 206 operations onto the
+have a ``list`` and nineteen a ``get``, so flattening 216 operations onto the
 client would need a disambiguating prefix invented once per operation -- and
 would bury the eight §1 methods most callers actually want under twenty times
 as many they do not.
@@ -20,6 +20,7 @@ from axiam_sdk.management.ops.ca_certificates import AsyncCaCertificatesApi, CaC
 from axiam_sdk.management.ops.certificates import AsyncCertificatesApi, CertificatesApi
 from axiam_sdk.management.ops.directory import AsyncDirectoryApi, DirectoryApi
 from axiam_sdk.management.ops.email_config import AsyncEmailConfigApi, EmailConfigApi
+from axiam_sdk.management.ops.email_templates import AsyncEmailTemplatesApi, EmailTemplatesApi
 from axiam_sdk.management.ops.federation import AsyncFederationApi, FederationApi
 from axiam_sdk.management.ops.groups import AsyncGroupsApi, GroupsApi
 from axiam_sdk.management.ops.network import AsyncNetworkApi, NetworkApi
@@ -88,6 +89,8 @@ __all__ = [
     "NotificationRulesApi",
     "AsyncEmailConfigApi",
     "EmailConfigApi",
+    "AsyncEmailTemplatesApi",
+    "EmailTemplatesApi",
     "AsyncDirectoryApi",
     "DirectoryApi",
     "AsyncSamlApi",
@@ -239,6 +242,14 @@ class ManagementApi:
         overridable per tenant.
         """
         return EmailConfigApi(self._client)
+
+    @property
+    def email_templates(self) -> EmailTemplatesApi:
+        """The texts of AXIAM's mails (contract 1.76, §27.18 (f)): the
+        effective template of each kind, and its replacement at organization
+        level or per tenant.
+        """
+        return EmailTemplatesApi(self._client)
 
     @property
     def directory(self) -> DirectoryApi:
@@ -482,6 +493,14 @@ class ManagementNamespaces:
         return self.management.email_config
 
     @property
+    def email_templates(self) -> EmailTemplatesApi:
+        """The texts of AXIAM's mails (contract 1.76, §27.18 (f)): the
+        effective template of each kind, and its replacement at organization
+        level or per tenant.
+        """
+        return self.management.email_templates
+
+    @property
     def directory(self) -> DirectoryApi:
         """A tenant's LDAP / Active Directory identity source (CONTRACT §30):
         the one configuration, the explicit act that links an existing local
@@ -704,6 +723,14 @@ class AsyncManagementApi:
         overridable per tenant.
         """
         return AsyncEmailConfigApi(self._client)
+
+    @property
+    def email_templates(self) -> AsyncEmailTemplatesApi:
+        """The texts of AXIAM's mails (contract 1.76, §27.18 (f)): the
+        effective template of each kind, and its replacement at organization
+        level or per tenant.
+        """
+        return AsyncEmailTemplatesApi(self._client)
 
     @property
     def directory(self) -> AsyncDirectoryApi:
@@ -945,6 +972,14 @@ class AsyncManagementNamespaces:
         overridable per tenant.
         """
         return self.management.email_config
+
+    @property
+    def email_templates(self) -> AsyncEmailTemplatesApi:
+        """The texts of AXIAM's mails (contract 1.76, §27.18 (f)): the
+        effective template of each kind, and its replacement at organization
+        level or per tenant.
+        """
+        return self.management.email_templates
 
     @property
     def directory(self) -> AsyncDirectoryApi:

@@ -52,6 +52,13 @@ class AccountLockReport(ManagementModel):
     (CONTRACT §29.2, §32.2).
     """
 
+    address_history: list[AddressChange] | None = None
+    """The address changes of the seven days before the report, oldest first
+
+    (#1102), at most 50. For the reviewer to read; the unlock takes no
+    address from it. Empty for a report filed before schema v148.
+    """
+
     change_id: str
     """The email change the report is about."""
 
@@ -192,6 +199,24 @@ class AddServiceAccountMemberRequest(ManagementModel):
 
     service_account_id: str
     """``service_account_id``."""
+
+
+class AddressChange(ManagementModel):
+    """One address change, as copied onto a report when it was filed (#1102).
+
+    Taken from the email-change notices, which are recorded only for a
+    change away from a **verified** address: every `old_email` here was
+    verified, and a change away from an unverified address is not listed.
+    """
+
+    changed_at: str
+    """When the change was made."""
+
+    new_email: str
+    """The address the change wrote."""
+
+    old_email: str
+    """The verified address the account had before the change."""
 
 
 class ApiProviderConfig(ManagementModel):
@@ -1063,6 +1088,9 @@ class ComplianceReportEntry(ManagementModel):
     aaguid: str | None = None
     """``aaguid``."""
 
+    algorithm: str | None = None
+    """The signature algorithm, by name; an open set, absent while unrecorded."""
+
     authenticator_name: str | None = None
     """``authenticator_name``."""
 
@@ -1091,6 +1119,28 @@ class ComplianceReportEntry(ManagementModel):
 
     user_id: str
     """``user_id``."""
+
+
+class ConsentClientInfo(ManagementModel):
+    """What a consent screen may show about a client."""
+
+    client_id: str
+    """``client_id``."""
+
+    name: str
+    """The registered name, without control or direction characters and at most
+
+    100 characters. A self-registered client chose it itself.
+    """
+
+    redirect_origins: list[str]
+    """The origin of the registered redirect URI matching `redirect_uri`, or
+
+    every registered origin when none matches or none was given.
+    """
+
+    verified: bool
+    """`true` only for a client an administrator registered."""
 
 
 class ConsentView(ManagementModel):
@@ -2135,6 +2185,13 @@ class DirectoryConfig(ManagementModel):
     kind: DirectoryKind
     """The kind of directory, which selects defaults."""
 
+    link_deletion_grace_days: int | None = None
+    """Days the sign-in links of an account are kept after the sync first found
+
+    its entry gone. `0`: the next full run deletes them. The account is
+    deactivated at once either way.
+    """
+
     start_tls: bool
     """Upgrade an `ldap://` connection with StartTLS before any bind."""
 
@@ -2308,6 +2365,59 @@ class EmailConfigOverride(ManagementModel):
     """`Some(None)` explicitly clears reply-to; `None` inherits."""
 
 
+class EmailTemplateView(ManagementModel):
+    """The effective mail template of one kind, at one level."""
+
+    _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
+        "kind": frozenset(
+            {
+                "activation",
+                "password_reset",
+                "mfa_setup_reminder",
+                "admin_notification",
+                "deletion_scheduled",
+                "export_ready",
+                "ciba_approval",
+                "email_change_notice",
+                "federation_linked",
+                "federation_link_invitation",
+                "federation_unlinked",
+                "password_changed",
+            }
+        ),
+        "source": frozenset({"tenant", "organization", "builtin"}),
+    }
+    """The open enums among this model's fields and the values this SDK knows:
+
+    an unknown value decodes, and :meth:`to_wire` refuses to send it
+    (CONTRACT §29.2, §32.2).
+    """
+
+    html_body: str
+    """``html_body``."""
+
+    kind: TemplateKind
+    """``kind``."""
+
+    placeholders: list[str]
+    """The `{{name}}` placeholders this mail is given."""
+
+    required_placeholders: list[str]
+    """The placeholders a replacement must keep in both bodies."""
+
+    source: TemplateSource
+    """``source``."""
+
+    subject: str
+    """``subject``."""
+
+    text_body: str
+    """``text_body``."""
+
+    updated_at: str | None = None
+    """When the stored texts were last saved; absent for the built-in."""
+
+
 class EmailTestResult(ManagementModel):
     """What a test send did."""
 
@@ -2325,10 +2435,19 @@ class EmailVerificationPolicy(ManagementModel):
     """Email verification requirements."""
 
     email_verification_grace_period_hours: int
-    """``email_verification_grace_period_hours``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+    applies.
+    """
 
     email_verification_required: bool
-    """``email_verification_required``."""
+    """Stored and returned by the settings API, but not read by the server:
+
+    password sign-in refuses an unverified account after the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+    says.
+    """
 
 
 class EncryptRequest(ManagementModel):
@@ -3253,6 +3372,12 @@ class MfaMethodResponse(ManagementModel):
     (CONTRACT §29.2, §32.2).
     """
 
+    algorithm: str | None = None
+    """The signature algorithm of a passkey or security key (`ES256`, `EdDSA`,
+
+    `RS256`, …; an open set). Absent for TOTP and while unrecorded.
+    """
+
     created_at: str
     """``created_at``."""
 
@@ -3287,7 +3412,10 @@ class MfaPolicy(ManagementModel):
     """Multi-factor authentication policy."""
 
     mfa_challenge_lifetime_secs: int
-    """``mfa_challenge_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    """
 
     mfa_enforced: bool
     """``mfa_enforced``."""
@@ -3659,7 +3787,10 @@ class NotificationPolicy(ManagementModel):
     """Admin notification preferences."""
 
     admin_notifications_enabled: bool
-    """``admin_notifications_enabled``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    tenant's notification rules decide what is mailed.
+    """
 
 
 class NotificationRuleResponse(ManagementModel):
@@ -6226,6 +6357,12 @@ class ServiceAccountResponse(ManagementModel):
     tenant_id: str
     """``tenant_id``."""
 
+    tokens_valid_after: str | None = None
+    """Set by a rotation of the secret: a token of this account issued in this
+
+    second or before is refused. Absent while the secret was never rotated.
+    """
+
     updated_at: str
     """``updated_at``."""
 
@@ -6348,6 +6485,12 @@ class SetDirectoryConfig(ManagementModel):
     kind: DirectoryKind
     """Chooses defaults only."""
 
+    link_deletion_grace_days: int | None = None
+    """Days the sign-in links of an account whose entry vanished are kept; `0`
+
+    deletes them at the next full sync run. Defaults to 7.
+    """
+
     start_tls: bool
     """Upgrade an `ldap://` connection with StartTLS before any bind."""
 
@@ -6365,6 +6508,19 @@ class SetDirectoryConfig(ManagementModel):
 
     user_filter: str
     """One `{username}` placeholder in value position."""
+
+
+class SetEmailTemplateRequest(ManagementModel):
+    """The texts of a replacement template."""
+
+    html_body: str
+    """``html_body``."""
+
+    subject: str
+    """``subject``."""
+
+    text_body: str
+    """``text_body``."""
 
 
 class SetMtlsTrustAnchor(ManagementModel):
@@ -6406,10 +6562,16 @@ class SetOrgSettings(ManagementModel):
     """
 
     access_token_lifetime_secs: int
-    """``access_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    """
 
     admin_notifications_enabled: bool
-    """``admin_notifications_enabled``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    tenant's notification rules decide what is mailed.
+    """
 
     cimd: CimdPolicy | None = None
     """T21.5 — defaulted, so an API client written before this task lands on
@@ -6443,10 +6605,19 @@ class SetOrgSettings(ManagementModel):
     """``dynamic_registration``."""
 
     email_verification_grace_period_hours: int
-    """``email_verification_grace_period_hours``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+    applies.
+    """
 
     email_verification_required: bool
-    """``email_verification_required``."""
+    """Stored and returned by the settings API, but not read by the server:
+
+    password sign-in refuses an unverified account after the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+    says.
+    """
 
     external_client_allowed_resources: list[str] | None = None
     """``external_client_allowed_resources``."""
@@ -6470,7 +6641,10 @@ class SetOrgSettings(ManagementModel):
     """``max_lockout_duration_secs``."""
 
     mfa_challenge_lifetime_secs: int
-    """``mfa_challenge_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    """
 
     mfa_enforced: bool
     """``mfa_enforced``."""
@@ -6500,7 +6674,10 @@ class SetOrgSettings(ManagementModel):
     """
 
     refresh_token_lifetime_secs: int
-    """``refresh_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    """
 
     require_digits: bool
     """``require_digits``."""
@@ -7012,6 +7189,50 @@ offered — nothing in AXIAM consumes them yet.
 """
 
 
+TemplateKind = (
+    Literal[
+        "activation",
+        "password_reset",
+        "mfa_setup_reminder",
+        "admin_notification",
+        "deletion_scheduled",
+        "export_ready",
+        "ciba_approval",
+        "email_change_notice",
+        "federation_linked",
+        "federation_link_invitation",
+        "federation_unlinked",
+        "password_changed",
+    ]
+    | str
+)
+"""Which email template this is.
+
+
+An **open** enum. The trailing ``| str`` is what makes a value this SDK's
+copy of the spec does not list validate instead of raising -- CONTRACT
+§27.11 rule 1. A bare ``Literal`` is validated strictly by pydantic, so the
+next value the server adds would fail the *whole* response it arrived in,
+taking down every record on the page over one field of one of them. The
+listed members stay in the annotation because they are what a reader needs;
+what the widening removes is the claim that nothing else can occur.
+"""
+
+
+TemplateSource = Literal["tenant", "organization", "builtin"] | str
+"""Where the effective texts of a kind come from.
+
+
+An **open** enum. The trailing ``| str`` is what makes a value this SDK's
+copy of the spec does not list validate instead of raising -- CONTRACT
+§27.11 rule 1. A bare ``Literal`` is validated strictly by pydantic, so the
+next value the server adds would fail the *whole* response it arrived in,
+taking down every record on the page over one field of one of them. The
+listed members stay in the annotation because they are what a reader needs;
+what the widening removes is the claim that nothing else can occur.
+"""
+
+
 class Tenant(ManagementModel):
     """A tenant is an isolated context within an organization.
 
@@ -7101,10 +7322,16 @@ class TenantSettingsOverride(ManagementModel):
     """
 
     access_token_lifetime_secs: int | None = None
-    """``access_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    """
 
     admin_notifications_enabled: bool | None = None
-    """``admin_notifications_enabled``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    tenant's notification rules decide what is mailed.
+    """
 
     cimd: CimdPolicy | None = None
     """``cimd``."""
@@ -7137,10 +7364,19 @@ class TenantSettingsOverride(ManagementModel):
     """``dynamic_registration``."""
 
     email_verification_grace_period_hours: int | None = None
-    """``email_verification_grace_period_hours``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
+    applies.
+    """
 
     email_verification_required: bool | None = None
-    """``email_verification_required``."""
+    """Stored and returned by the settings API, but not read by the server:
+
+    password sign-in refuses an unverified account after the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
+    says.
+    """
 
     external_client_allowed_resources: list[str] | None = None
     """``external_client_allowed_resources``."""
@@ -7164,7 +7400,10 @@ class TenantSettingsOverride(ManagementModel):
     """``max_lockout_duration_secs``."""
 
     mfa_challenge_lifetime_secs: int | None = None
-    """``mfa_challenge_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    """
 
     mfa_enforced: bool | None = None
     """``mfa_enforced``."""
@@ -7188,7 +7427,10 @@ class TenantSettingsOverride(ManagementModel):
     """``refresh_reuse_response``."""
 
     refresh_token_lifetime_secs: int | None = None
-    """``refresh_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    """
 
     require_digits: bool | None = None
     """``require_digits``."""
@@ -7344,10 +7586,16 @@ class TokenPolicy(ManagementModel):
     """Token lifetime configuration."""
 
     access_token_lifetime_secs: int
-    """``access_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    """
 
     refresh_token_lifetime_secs: int
-    """``refresh_token_lifetime_secs``."""
+    """Stored and returned by the settings API, but not read by the server: the
+
+    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    """
 
 
 UnknownAaguidAction = Literal["allow", "deny"] | str
@@ -7521,6 +7769,9 @@ class UpdateDirectoryConfig(ManagementModel):
 
     kind: DirectoryKind | None = None
     """``kind``."""
+
+    link_deletion_grace_days: int | None = None
+    """See [`SetDirectoryConfig::link_deletion_grace_days`]."""
 
     start_tls: bool | None = None
     """See [`SetDirectoryConfig::start_tls`]."""
@@ -8513,6 +8764,7 @@ for _model in (
     AcsEndpoint,
     AddMemberRequest,
     AddServiceAccountMemberRequest,
+    AddressChange,
     ApiProviderConfig,
     AssignRoleToGroupRequest,
     AssignRoleToServiceAccountRequest,
@@ -8525,6 +8777,7 @@ for _model in (
     CertificatePolicy,
     CimdPolicy,
     ComplianceReportEntry,
+    ConsentClientInfo,
     ConsentView,
     CreateCaCertificateRequest,
     CreateCertificateRequest,
@@ -8555,6 +8808,7 @@ for _model in (
     DirectorySyncStatus,
     EmailConfig,
     EmailConfigOverride,
+    EmailTemplateView,
     EmailTestResult,
     EmailVerificationPolicy,
     EncryptRequest,
@@ -8653,6 +8907,7 @@ for _model in (
     ServiceAccountResponse,
     SessionResponse,
     SetDirectoryConfig,
+    SetEmailTemplateRequest,
     SetMtlsTrustAnchor,
     SetOrgEmailConfig,
     SetOrgSettings,
