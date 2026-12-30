@@ -255,11 +255,11 @@ def verify_webhook(
     t_raw, timestamp, v1_values, v2_values = _parse_signature_header(signature_header)
 
     if timestamp_header is not None:
-        try:
-            separate_timestamp = int(timestamp_header.strip())
-        except ValueError:
-            raise WebhookVerifyError("malformed X-Axiam-Timestamp header") from None
-        if separate_timestamp != timestamp:
+        # ASCII digits only, as for t=: int() alone also takes "+5", "1_7" and other scripts.
+        separate = timestamp_header.strip(" \t")
+        if not _DIGITS.fullmatch(separate) or len(separate) > 20:
+            raise WebhookVerifyError("malformed X-Axiam-Timestamp header")
+        if int(separate) != timestamp:
             raise WebhookVerifyError("X-Axiam-Timestamp does not match signature header's t=")
 
     # A tolerance that is not finite would accept a delivery of any age.

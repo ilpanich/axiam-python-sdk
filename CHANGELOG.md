@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The SDK's API and `CONTRACT.md` (1.75) are unchanged.
 ### Fixed
 
+- `verify_webhook` accepts only ASCII digits in `timestamp_header` (the `X-Axiam-Timestamp`
+  value), as it already did in the signature header's `t=`. A sign, an underscore, a line feed or
+  digits of another script are refused.
 - **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A
   correctly signed message whose `tenant_id` is not the configured one, compared as UUIDs, is
   nacked without requeue as `malformed`; the handler does not run and the nonce is not recorded.
