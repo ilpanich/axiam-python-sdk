@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A transport failure of `password_reset_context` or `privacy.cancel_delete` is a `NetworkError`.
   Before, the `httpx` error came through, with the single-use token in its request URL.
   `cancel_delete` is no longer retried.
+- `platform.health`, `platform.ready` and `privacy.cancel_delete` no longer raise `AuthError`
+  without a session, so an account marked for deletion can be kept (CONTRACT §27.4 rule 1).
 - **Upgrade note:** `aio_pika_dialer` refuses a broker URL with no readable host or port
   (`InsecureReactorUrlError`), instead of leaving the default to the library.
 - A string path parameter of `""`, `"."` or `".."` is refused before any request: such a value

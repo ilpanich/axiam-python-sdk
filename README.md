@@ -89,6 +89,8 @@ against an older server.
   Path("audit.ndjson").write_bytes(trail)
   ```
 
+- **No session needed.** `platform.health`, `platform.ready` and `privacy.cancel_delete` work on
+  a client that never signed in: someone whose account is marked for deletion cannot sign in.
 - **Consent screen.** `privacy.get_oidc_consent_client(client_id, redirect_uri=None)`.
 - **Optional members.** `ServiceAccountResponse.tokens_valid_after`,
   `AccountLockReport.address_history` (empty when absent; no address of a report appears in

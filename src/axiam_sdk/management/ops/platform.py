@@ -39,6 +39,7 @@ def _call_health(
     """
     return ManagementCall(
         operation="platform.health",
+        anonymous=True,
         method="GET",
         path_template="/health",
         path="/health",
@@ -56,6 +57,7 @@ def _call_ready(
     """
     return ManagementCall(
         operation="platform.ready",
+        anonymous=True,
         method="GET",
         path_template="/ready",
         path="/ready",
@@ -112,7 +114,10 @@ class PlatformApi:
         self._scope = scope or NamespaceScope()
 
     def health(self) -> models.HealthResponse:
-        """``GET /health``"""
+        """``GET /health``
+
+        This call needs no session.
+        """
         raw = send_management(
             self._client,
             _call_health(self._client, self._scope),
@@ -120,7 +125,10 @@ class PlatformApi:
         return decode("platform.health", models.HealthResponse.model_validate, raw)
 
     def ready(self) -> models.ReadyResponse:
-        """``GET /ready``"""
+        """``GET /ready``
+
+        This call needs no session.
+        """
         raw = send_management(
             self._client,
             _call_ready(self._client, self._scope),
@@ -164,7 +172,10 @@ class AsyncPlatformApi:
         self._scope = scope or NamespaceScope()
 
     async def health(self) -> models.HealthResponse:
-        """``GET /health``"""
+        """``GET /health``
+
+        This call needs no session.
+        """
         raw = await send_management_async(
             self._client,
             _call_health(self._client, self._scope),
@@ -172,7 +183,10 @@ class AsyncPlatformApi:
         return decode("platform.health", models.HealthResponse.model_validate, raw)
 
     async def ready(self) -> models.ReadyResponse:
-        """``GET /ready``"""
+        """``GET /ready``
+
+        This call needs no session.
+        """
         raw = await send_management_async(
             self._client,
             _call_ready(self._client, self._scope),

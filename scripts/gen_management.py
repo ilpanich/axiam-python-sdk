@@ -1459,6 +1459,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         lines.append("        raw=True,")
     if canonical in SECRET_URL_NOTES:
         lines.append("        secret_url=True,")
+    if op["authenticated"] is False:
+        lines.append("        anonymous=True,")
     lines.append(f'        method="{op["method"]}",')
     lines.append(f'        path_template="{op["path"]}",')
     lines.append(f'        path=f"{route}",' if "{" in route else f'        path="{route}",')
@@ -1509,6 +1511,8 @@ def operation_doc(op: dict[str, Any], canonical: str = "") -> str:
         text += "\n\n" + RAW_BODY_NOTES[canonical]
     if canonical in SECRET_URL_NOTES:
         text += "\n\n" + SECRET_URL_NOTES[canonical]
+    if op["authenticated"] is False:
+        text += "\n\nThis call needs no session."
     return text
 
 

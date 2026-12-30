@@ -101,6 +101,7 @@ def _call_cancel_delete(
     return ManagementCall(
         operation="privacy.cancel_delete",
         secret_url=True,
+        anonymous=True,
         method="GET",
         path_template="/api/v1/auth/account/delete/cancel",
         path="/api/v1/auth/account/delete/cancel",
@@ -239,6 +240,8 @@ class PrivacyApi:
         """``GET /api/v1/auth/account/delete/cancel``
 
         **The link works once** and the call is never retried.
+
+        This call needs no session.
         """
         send_management(
             self._client,
@@ -350,6 +353,8 @@ class AsyncPrivacyApi:
         """``GET /api/v1/auth/account/delete/cancel``
 
         **The link works once** and the call is never retried.
+
+        This call needs no session.
         """
         await send_management_async(
             self._client,
