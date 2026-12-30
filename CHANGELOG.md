@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `management.set_directory_config` carries `link_deletion_grace_days`, so a read-modify-write no
   longer resets it.
+- `device_authorize` and the OPAQUE start steps raise `NetworkError` for an answer that is no
+  JSON. Before, the `JSONDecodeError` came through, and its `doc` held the body.
+- **Upgrade note:** `aio_pika_dialer` refuses a broker URL with no readable host or port
+  (`InsecureReactorUrlError`), instead of leaving the default to the library.
 - A string path parameter of `""`, `"."` or `".."` is refused before any request: such a value
   could reach another route. A UMA resource set id is now percent-encoded.
 - `service_accounts.rotate_secret` of the account whose token the client holds drops that token.

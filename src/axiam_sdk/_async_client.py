@@ -273,7 +273,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "login/start")
-        started = OpaqueLoginStart.from_wire(response.json())
+        started = decode("login_opaque", lambda r: OpaqueLoginStart.from_wire(r.json()), response)
 
         try:
             ke3 = self._opaque_finish_login(exchange, started, password)
@@ -338,7 +338,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         response = await self._rest_send_async(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "register/start")
-        started = response.json()
+        started = decode("opaque_enrollment", lambda r: r.json(), response)
 
         return {
             "opaque_session": started["opaque_session"],
@@ -935,7 +935,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             raise error_from_oauth2_response(
                 response.status_code, response, "device authorization request failed"
             )
-        return self._build_device_authorization(response.json())
+        return decode(
+            "device_authorize", lambda r: self._build_device_authorization(r.json()), response
+        )
 
     async def device_poll(
         self,
