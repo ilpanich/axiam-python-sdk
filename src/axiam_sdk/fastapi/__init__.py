@@ -129,6 +129,7 @@ from axiam_sdk._oidc_binding import (
     binding_matches,
     encode_redirect_location,
     new_binding,
+    public_failure,
     resolve_return_to,
 )
 from axiam_sdk._oidc_state import MemoryOidcStateStore, OidcStateEntry, OidcStateStore
@@ -318,6 +319,14 @@ async def _authenticate(
         claims = await run_in_threadpool(
             verifier.verify_access_token, token, expected_tenant_id=configured_tenant
         )
+    except ValidationError as exc:
+        # A verifier reconfigured after the guard was built: the server's fault, not the
+        # caller's. The detail is for the operator.
+        _LOGGER.error("axiam_sdk: the guard is misconfigured (%s)", exc)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": "the server is misconfigured"},
+        ) from exc
     except Exception as exc:
         # For the operator: the type and reason code only, never the token or a message.
         _LOGGER.info(
@@ -1096,11 +1105,14 @@ def oidc_login_router(
         """The callback proper; :func:`callback` clears the binding cookie on
         whatever this returns."""
         if error:
+            # Both are query parameters anyone can write into a link: logged, not echoed.
+            _LOGGER.info(
+                "axiam_sdk: the sign-in was refused at authorization (%r %r)",
+                error,
+                error_description,
+            )
             return _error_response(
-                _OIDC_AUTH_FAILED_STATUS,
-                _oidc_auth_failed_detail(
-                    f"{error}: {error_description}" if error_description else error
-                ),
+                _OIDC_AUTH_FAILED_STATUS, _oidc_auth_failed_detail(public_failure(error))
             )
         if not state or not code:
             return _error_response(
@@ -1146,7 +1158,11 @@ def oidc_login_router(
         except AuthError as exc:
             # AuthError (including OAuthProtocolError and every §12.4 reason
             # code): a login that cannot be proven is a failed login.
-            return _error_response(_OIDC_AUTH_FAILED_STATUS, _oidc_auth_failed_detail(exc.message))
+            _LOGGER.info("axiam_sdk: the code exchange failed (%s)", exc.message)
+            return _error_response(
+                _OIDC_AUTH_FAILED_STATUS,
+                _oidc_auth_failed_detail(public_failure(getattr(exc, "error", None))),
+            )
 
         if on_success is not None:
             await on_success(tokens, entry)

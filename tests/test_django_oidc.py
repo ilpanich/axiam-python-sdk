@@ -9,6 +9,7 @@ returned ``(login_view, callback_view)`` pair as plain functions against a
 
 from __future__ import annotations
 
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import django
@@ -208,6 +209,19 @@ def test_callback_view_idp_error_is_401() -> None:
     assert response.status_code == 401
 
 
+def test_callback_view_repeats_no_text_of_the_link() -> None:
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    _login_view, callback_view = oidc_login_views(
+        client, redirect_uri=REDIRECT_URI, tenant_id=TENANT_ID
+    )
+
+    response = callback_view(
+        RequestFactory().get("/oidc/callback", {"error": "call_0800", "error_description": "now"})
+    )
+
+    assert json.loads(response.content)["message"] == "the sign-in failed"
+
+
 def test_callback_view_unknown_state_is_401() -> None:
     client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
     _login_view, callback_view = oidc_login_views(
@@ -248,7 +262,7 @@ def test_callback_view_oauth_protocol_error_is_401(respx_mock: respx.MockRouter)
     assert response.status_code == 401
     import json
 
-    assert json.loads(response.content)["message"] == "invalid_grant: code replayed"
+    assert json.loads(response.content)["message"] == "invalid_grant"
 
 
 def test_login_and_callback_share_the_same_default_store(respx_mock: respx.MockRouter) -> None:

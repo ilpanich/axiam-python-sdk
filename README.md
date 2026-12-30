@@ -87,7 +87,9 @@ against an older server.
   signing out or signing in as somebody else ends the pair too: await `apply` first.**
 - **Path parameters** are one percent-encoded segment each; `""`, `"."` and `".."` are refused.
 - **Guards** log a refused token and a failed JWKS fetch on the `axiam_sdk` loggers, without the
-  token.
+  token. A guard that finds its verifier misconfigured at a request answers `500`
+  `internal_error`; the login callback's `401` says an RFC 6749 `error` code or
+  `the sign-in failed`, the rest goes to the log.
 - **Organizations.** A deployment operator's `organizations.list` now returns every
   organization: match on id or slug, never take the first item.
 

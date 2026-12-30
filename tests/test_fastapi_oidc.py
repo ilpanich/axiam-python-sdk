@@ -198,7 +198,17 @@ def test_callback_idp_error_is_401(respx_mock: respx.MockRouter) -> None:
     )
 
     assert response.status_code == 401
-    assert response.json()["detail"]["message"] == "access_denied: user cancelled"
+    assert response.json()["detail"]["message"] == "access_denied"
+
+
+def test_callback_repeats_no_text_of_the_link(respx_mock: respx.MockRouter) -> None:
+    _mock_discovery(respx_mock)
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    app = _build_app(client, MemoryOidcStateStore())
+
+    response = app.get("/callback", params={"error": "call_0800", "error_description": "now"})
+
+    assert response.json()["detail"]["message"] == "the sign-in failed"
 
 
 def test_callback_unknown_state_is_401(respx_mock: respx.MockRouter) -> None:
@@ -269,4 +279,4 @@ def test_callback_oauth_protocol_error_is_401(respx_mock: respx.MockRouter) -> N
     )
 
     assert response.status_code == 401
-    assert response.json()["detail"]["message"] == "invalid_grant: code replayed"
+    assert response.json()["detail"]["message"] == "invalid_grant"

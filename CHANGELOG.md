@@ -47,6 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends the pair, so await `apply` first. The synchronous `apply` has no cancellation and is
   unchanged.
 
+### Changed: what a guard and the login callback answer (contract 1.76)
+
+- **Upgrade note:** the OIDC login callback's `401` (FastAPI, Django) says the RFC 6749 `error`
+  code, or `the sign-in failed`; no `error_description` and no exchange error. Both are logged on
+  `axiam_sdk` at `INFO`.
+- A FastAPI or Django guard whose verifier is misconfigured at a request answers `500`
+  `{"error": "internal_error", "message": "the server is misconfigured"}` and logs the detail;
+  before, it answered `401`.
+
 ## [1.8.0] - 2026-12-28
 
 ### Fixed: a key-exchange group Python cannot name reads `"unknown"` (CONTRACT §6.2 rule 5)

@@ -65,6 +65,7 @@ from axiam_sdk._claims import roles_from_claims, rpt_permissions_from_claims, sc
 from axiam_sdk._jwks import DEFAULT_CLOCK_SKEW_SECONDS, JwksVerifier
 from axiam_sdk._mcp import McpGuardChallenges, challenge_for_401, is_metadata_document_request
 from axiam_sdk._models import RptPermission
+from axiam_sdk.management._errors import ValidationError
 
 _LOGGER = logging.getLogger("axiam_sdk")
 
@@ -431,6 +432,14 @@ class AxiamAuthMiddleware:
             # accept.
             claims = self._verifier.verify_access_token(
                 token, expected_tenant_id=self._configured_tenant
+            )
+        except ValidationError as exc:
+            # A verifier reconfigured after Django loaded the middleware: the server's fault,
+            # not the caller's. The detail is for the operator.
+            _LOGGER.error("axiam_sdk: the guard is misconfigured (%s)", exc)
+            return JsonResponse(
+                {"error": "internal_error", "message": "the server is misconfigured"},
+                status=500,
             )
         except Exception as exc:
             # For the operator: the type and reason code only, never the token or a message.
