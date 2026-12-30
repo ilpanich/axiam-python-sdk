@@ -599,7 +599,17 @@ def aio_pika_dialer(
         import aio_pika
 
         context = reactor_tls_context(ca_bundle)
-        connection = await aio_pika.connect_robust(url, ssl_context=context, heartbeat=heartbeat)
+        unparsable = False
+        try:
+            connection = await aio_pika.connect_robust(
+                url, ssl_context=context, heartbeat=heartbeat
+            )
+        except ValueError:
+            unparsable = True
+        # Raised outside the ``except`` block: the parser's message quotes the URL, which
+        # can hold the broker password (§8b).
+        if unparsable:
+            raise InsecureReactorUrlError("the reactor amqps:// URL could not be parsed")
         channel = await connection.channel()
         await channel.set_qos(prefetch_count=prefetch)
         return _AioPikaTransport(connection, channel)
