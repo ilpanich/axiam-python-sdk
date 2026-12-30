@@ -43,6 +43,7 @@ from pydantic import SecretStr
 from axiam_sdk import _send_mark
 from axiam_sdk._errors import AuthError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
+from axiam_sdk._run_gate import RunGate
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
 from axiam_sdk.token.refresh_guard import RefreshGuard
@@ -431,6 +432,8 @@ class _Session:
         # CONTRACT.md §9 rules 8 and 10: every request belongs to the session it was sent
         # under. The epoch moves at each session change: a sign-in adopted, a logout, a close.
         self._epoch_lock = threading.RLock()
+        #: ``manifest.plan`` and ``apply`` of this session take turns (§27.6.1).
+        self.run_gate = RunGate()
         self.credential_epoch = 0
         self.changed_at = 0
         #: How often the session was ended (logout, close): a sign-in begun before is refused.

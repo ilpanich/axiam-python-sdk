@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, Any
 from pydantic import SecretStr
 
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError
-from axiam_sdk._send_mark import one_session
+from axiam_sdk._run_gate import RunGate
+from axiam_sdk._send_mark import one_session, operation_epoch
 from axiam_sdk.management import models
 from axiam_sdk.management._errors import (
     ConflictError,
@@ -54,6 +55,7 @@ from axiam_sdk.management.manifest._spec import (
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._async_client import AsyncAxiamClient
     from axiam_sdk._client import AxiamClient
+    from axiam_sdk._session import _Session
 
 __all__ = ["AsyncManifestApi", "ManifestApi"]
 
@@ -1239,6 +1241,13 @@ def _create_resource_request(p: dict[str, Any], parent: str | None) -> models.Cr
     return models.CreateResourceRequest(**kwargs)
 
 
+def _turn(session: _Session) -> RunGate:
+    """The gate to wait at. The operation is bound to the session it was called under before
+    the wait, so a sign-in meanwhile refuses it (§9 rule 10)."""
+    operation_epoch(session, session.credential_epoch)
+    return session.run_gate
+
+
 class ManifestApi:
     """The declarative-management handle, reached as ``client.manifest``."""
 
@@ -1254,12 +1263,14 @@ class ManifestApi:
         with the value as the read returns it (a profile's *effective*, clamped one).
         """
         with one_session():
-            validate(manifest)
-            snapshot = self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            steps = _compute(manifest, snapshot, Resolved())
-            _needs_password(manifest, steps)
-            return ManagementPlan(tuple(action for action, _ in steps))
+            gate = _turn(self._client._session)
+            with gate.thread():
+                validate(manifest)
+                snapshot = self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                steps = _compute(manifest, snapshot, Resolved())
+                _needs_password(manifest, steps)
+                return ManagementPlan(tuple(action for action, _ in steps))
 
     def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure.
@@ -1268,13 +1279,15 @@ class ManifestApi:
         applying twice converges (§27.6 rule 6).
         """
         with one_session():
-            validate(manifest)
-            snapshot = self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            resolved = Resolved()
-            steps = _compute(manifest, snapshot, resolved)
-            _needs_password(manifest, steps)
-            return self._execute(steps, resolved)
+            gate = _turn(self._client._session)
+            with gate.thread():
+                validate(manifest)
+                snapshot = self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                resolved = Resolved()
+                steps = _compute(manifest, snapshot, resolved)
+                _needs_password(manifest, steps)
+                return self._execute(steps, resolved)
 
     def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""
@@ -1678,23 +1691,27 @@ class AsyncManifestApi:
     async def plan(self, manifest: ManagementManifest) -> ManagementPlan:
         """What reconciling ``manifest`` would do. **Issues no writes.**"""
         with one_session():
-            validate(manifest)
-            snapshot = await self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            steps = _compute(manifest, snapshot, Resolved())
-            _needs_password(manifest, steps)
-            return ManagementPlan(tuple(action for action, _ in steps))
+            gate = _turn(self._client._session)
+            async with gate.task():
+                validate(manifest)
+                snapshot = await self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                steps = _compute(manifest, snapshot, Resolved())
+                _needs_password(manifest, steps)
+                return ManagementPlan(tuple(action for action, _ in steps))
 
     async def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure."""
         with one_session():
-            validate(manifest)
-            snapshot = await self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            resolved = Resolved()
-            steps = _compute(manifest, snapshot, resolved)
-            _needs_password(manifest, steps)
-            return await self._execute(steps, resolved)
+            gate = _turn(self._client._session)
+            async with gate.task():
+                validate(manifest)
+                snapshot = await self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                resolved = Resolved()
+                steps = _compute(manifest, snapshot, resolved)
+                _needs_password(manifest, steps)
+                return await self._execute(steps, resolved)
 
     async def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""
