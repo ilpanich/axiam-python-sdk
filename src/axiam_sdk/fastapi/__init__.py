@@ -319,6 +319,12 @@ async def _authenticate(
             verifier.verify_access_token, token, expected_tenant_id=configured_tenant
         )
     except Exception as exc:
+        # For the operator: the type and reason code only, never the token or a message.
+        _LOGGER.info(
+            "axiam_sdk: a token was refused (%s %s)",
+            type(exc).__name__,
+            getattr(exc, "reason", None) or "",
+        )
         raise HTTPException(
             status_code=_AUTH_FAILED_STATUS,
             detail="invalid or expired token",

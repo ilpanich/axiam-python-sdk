@@ -1223,7 +1223,10 @@ class JwksVerifier:
         outcome: tuple[list[PyJWK], bool, str | None, int | None] | None = None
         try:
             outcome = self._fetch(etag, held)
-        except Exception:  # noqa: BLE001 -- every failure is a failed refresh, never an escape
+        except Exception as exc:  # noqa: BLE001 -- every failure is a failed refresh
+            # The type only: a transport message can name internal hosts. At most one per
+            # refetch window.
+            _LOGGER.warning("axiam_sdk: the JWKS fetch failed (%s)", type(exc).__name__)
             outcome = None
         finally:
             with self._refetch_lock:
