@@ -73,6 +73,18 @@ against an older server.
 
 - **Email templates.** `client.email_templates`: `list_`, `get_`, `set_` and `delete_` for
   `_org` and `_tenant`. `set_*` replaces all three texts. An unknown `kind` or `source` decodes.
+- **Exports return their content.** `privacy.download_export` and `tenants.export_audit` return
+  `bytes`, the body as received. Both hold personal data. The personal download link works once
+  and the call is never retried: store the bytes, and request a new export if the answer was
+  lost. The audit trail is held in memory.
+
+  ```python
+  exported = client.privacy.download_export(token)
+  Path("my-data.json").write_bytes(exported)
+  trail = client.tenants.export_audit(tenant_id)  # NDJSON
+  Path("audit.ndjson").write_bytes(trail)
+  ```
+
 - **Consent screen.** `privacy.get_oidc_consent_client(client_id, redirect_uri=None)`.
 - **Optional members.** `ServiceAccountResponse.tokens_valid_after`,
   `AccountLockReport.address_history` (empty when absent; no address of a report appears in

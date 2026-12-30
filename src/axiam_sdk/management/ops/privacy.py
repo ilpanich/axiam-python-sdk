@@ -62,6 +62,7 @@ def _call_download_export(
     token = path_segment(token, "token", "privacy.download_export")
     return ManagementCall(
         operation="privacy.download_export",
+        raw=True,
         method="GET",
         path_template="/api/v1/account/export/{token}",
         path=f"/api/v1/account/export/{token}",
@@ -207,12 +208,18 @@ class PrivacyApi:
             _call_request_export(self._client, self._scope, body),
         )
 
-    def download_export(self, token: str) -> None:
-        """``GET /api/v1/account/export/{token}``"""
-        send_management(
+    def download_export(self, token: str) -> bytes:
+        """``GET /api/v1/account/export/{token}``
+
+        Returns the export as the bytes received: personal data. **The link
+        works once** and the call is never retried: store the bytes, and
+        request a new export if the answer was lost.
+        """
+        raw = send_management(
             self._client,
             _call_download_export(self._client, self._scope, token),
         )
+        return bytes(raw)
 
     def request_delete(self, body: Any) -> None:
         """``POST /api/v1/account/delete``
@@ -307,12 +314,18 @@ class AsyncPrivacyApi:
             _call_request_export(self._client, self._scope, body),
         )
 
-    async def download_export(self, token: str) -> None:
-        """``GET /api/v1/account/export/{token}``"""
-        await send_management_async(
+    async def download_export(self, token: str) -> bytes:
+        """``GET /api/v1/account/export/{token}``
+
+        Returns the export as the bytes received: personal data. **The link
+        works once** and the call is never retried: store the bytes, and
+        request a new export if the answer was lost.
+        """
+        raw = await send_management_async(
             self._client,
             _call_download_export(self._client, self._scope, token),
         )
+        return bytes(raw)
 
     async def request_delete(self, body: Any) -> None:
         """``POST /api/v1/account/delete``

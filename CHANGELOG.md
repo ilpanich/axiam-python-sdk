@@ -73,6 +73,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Upgrade note:** `privacy.download_export` and `tenants.export_audit` return the body as
+  `bytes` instead of `None`. Before, the export was fetched and thrown away, and the personal
+  download link was spent. `download_export` is no longer retried (CONTRACT.md §27.8).
+- A broker URL the reactor's dialer could not parse was quoted in the error chain, password
+  included; it now raises `InsecureReactorUrlError` with a fixed text.
+
 - `manifest.plan` and `apply` of one client wait for each other. Before, two runs at once (a
   second thread, or a run the caller stopped waiting for) could read between another's unassign
   and assign and lose the binding's `tenant_scope` (CONTRACT.md §27.6.1).

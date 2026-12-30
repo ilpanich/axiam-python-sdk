@@ -401,7 +401,7 @@ def test_tenants_export_audit() -> None:
             "POST",
             f"/api/v1/organizations/{ORG_ID}/tenants/{EXAMPLE_ID}/audit-export",
             200,
-            None,
+            {"exported": True},
         )
         client.tenants.export_audit(EXAMPLE_ID)
 
@@ -415,7 +415,7 @@ async def test_tenants_export_audit_async() -> None:
             "POST",
             f"/api/v1/organizations/{ORG_ID}/tenants/{EXAMPLE_ID}/audit-export",
             200,
-            None,
+            {"exported": True},
         )
         await client.tenants.export_audit(EXAMPLE_ID)
 
@@ -9785,7 +9785,7 @@ async def test_privacy_request_export_async() -> None:
 def test_privacy_download_export() -> None:
     """``privacy.download_export`` -- GET /api/v1/account/export/{token}."""
     with with_client() as (router, client):
-        mount_json(router, "GET", "/api/v1/account/export/example", 200, None)
+        mount_json(router, "GET", "/api/v1/account/export/example", 200, {"exported": True})
         client.privacy.download_export("example")
 
 
@@ -9793,7 +9793,7 @@ def test_privacy_download_export() -> None:
 async def test_privacy_download_export_async() -> None:
     """``privacy.download_export`` through the async handle."""
     async with with_async_client() as (router, client):
-        mount_json(router, "GET", "/api/v1/account/export/example", 200, None)
+        mount_json(router, "GET", "/api/v1/account/export/example", 200, {"exported": True})
         await client.privacy.download_export("example")
 
 

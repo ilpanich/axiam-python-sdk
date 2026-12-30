@@ -18,7 +18,7 @@ from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
 from axiam_sdk._decode import decode
-from axiam_sdk._errors import AuthError, error_from_http_status
+from axiam_sdk._errors import AuthError, NetworkError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
 from axiam_sdk.management._errors import (
     ConflictError,
@@ -63,6 +63,10 @@ class ManagementCall:
 
     body: Any = None
     """The request body, already converted to its wire shape."""
+
+    raw: bool = False
+    """The answer is data for the caller (§27.8 "Raw bodies"): returned as the bytes
+    received, unparsed. Such a call is sent once, never retried by §16."""
 
     def params(self) -> dict[str, str]:
         """The query parameters actually sent, with the unset ones dropped."""
@@ -167,8 +171,14 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             _raise_for_status(call, response)
             _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(call.operation, response)
+            return response.content if call.raw else _parsed(call.operation, response)
 
+    if call.raw:
+        try:
+            return attempt(1)
+        except httpx.HTTPError:
+            pass
+        raise _broken(call)
     if call.method != "GET":
         return attempt(1)
     return retry_sync(
@@ -210,8 +220,14 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             _raise_for_status(call, response)
             _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(call.operation, response)
+            return response.content if call.raw else _parsed(call.operation, response)
 
+    if call.raw:
+        try:
+            return await attempt(1)
+        except httpx.HTTPError:
+            pass
+        raise _broken(call)
     if call.method != "GET":
         return await attempt(1)
     return await retry_async(
@@ -227,6 +243,12 @@ def _drop_ended_token(client: AxiamClient | AsyncAxiamClient, call: ManagementCa
     access token of the account, so the one this client holds for it is dropped."""
     if call.operation == "service_accounts.rotate_secret":
         client._drop_token_of(call.path.split("/")[-2])
+
+
+def _broken(call: ManagementCall) -> NetworkError:
+    """The error of a raw-body call whose transfer failed (§27.8): no cause, which would
+    hold the request, and nothing of what arrived."""
+    return NetworkError(f"{call.operation}: the request or the transfer of the answer failed")
 
 
 def _parsed(operation: str, response: httpx.Response) -> Any:

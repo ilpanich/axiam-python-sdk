@@ -155,6 +155,7 @@ def _call_export_audit(
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.export_audit")
     return ManagementCall(
         operation="tenants.export_audit",
+        raw=True,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",
@@ -245,17 +246,22 @@ class TenantsApi:
             _call_delete(self._client, self._scope, tenant_id),
         )
 
-    def export_audit(self, tenant_id: str) -> None:
+    def export_audit(self, tenant_id: str) -> bytes:
         """``POST
         /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
         is issued exactly once, including the ones that look idempotent.
+
+        Returns the audit trail (NDJSON) as the bytes received: personal
+        data. The whole trail is held in memory; for a very large one,
+        request the route directly and stream it.
         """
-        send_management(
+        raw = send_management(
             self._client,
             _call_export_audit(self._client, self._scope, tenant_id),
         )
+        return bytes(raw)
 
 
 class AsyncTenantsApi:
@@ -342,14 +348,19 @@ class AsyncTenantsApi:
             _call_delete(self._client, self._scope, tenant_id),
         )
 
-    async def export_audit(self, tenant_id: str) -> None:
+    async def export_audit(self, tenant_id: str) -> bytes:
         """``POST
         /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
         is issued exactly once, including the ones that look idempotent.
+
+        Returns the audit trail (NDJSON) as the bytes received: personal
+        data. The whole trail is held in memory; for a very large one,
+        request the route directly and stream it.
         """
-        await send_management_async(
+        raw = await send_management_async(
             self._client,
             _call_export_audit(self._client, self._scope, tenant_id),
         )
+        return bytes(raw)

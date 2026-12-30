@@ -1295,6 +1295,20 @@ def is_union(name: str) -> bool:
     return bool(discriminated(SCHEMAS.get(name, {})))
 
 
+#: What the docstring of a raw-body operation says beyond the server's own text.
+RAW_BODY_NOTES = {
+    "privacy.download_export": (
+        "Returns the export as the bytes received: personal data. **The link works once** and "
+        "the call is never retried: store the bytes, and request a new export if the answer was "
+        "lost."
+    ),
+    "tenants.export_audit": (
+        "Returns the audit trail (NDJSON) as the bytes received: personal data. The whole trail "
+        "is held in memory; for a very large one, request the route directly and stream it."
+    ),
+}
+
+
 def response_expr(op: dict[str, Any], raw: str, operation: str) -> tuple[str, str]:
     """The declared return type and the expression producing it from ``raw``.
 
@@ -1304,6 +1318,10 @@ def response_expr(op: dict[str, Any], raw: str, operation: str) -> tuple[str, st
     kind, schema = op["response"]["kind"], op["response"]["schema"]
     if kind == "none":
         return "None", ""
+    if kind == "bytes":
+        return "bytes", f"bytes({raw})"
+    if kind not in ("object", "array", "page"):
+        raise NotImplementedError(f"{operation}: unknown response kind {kind!r}")
     model = f"models.{pascal(schema)}"
     ret = model
     if is_union(schema):
@@ -1428,6 +1446,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         lines.append(f"    _checks.{PRECHECKS[canonical]}(body)")
     lines.append("    return ManagementCall(")
     lines.append(f'        operation="{canonical}",')
+    if op["response"]["kind"] == "bytes":
+        lines.append("        raw=True,")
     lines.append(f'        method="{op["method"]}",')
     lines.append(f'        path_template="{op["path"]}",')
     lines.append(f'        path=f"{route}",' if "{" in route else f'        path="{route}",')
@@ -1474,6 +1494,8 @@ def operation_doc(op: dict[str, Any], canonical: str = "") -> str:
             "\n\nNot retried on failure (§27.4 rule 8): every write on this surface is "
             "issued exactly once, including the ones that look idempotent."
         )
+    if canonical in RAW_BODY_NOTES:
+        text += "\n\n" + RAW_BODY_NOTES[canonical]
     return text
 
 
@@ -1904,6 +1926,8 @@ def example_response(op: dict[str, Any]) -> str:
     kind, schema = op["response"]["kind"], op["response"]["schema"]
     if kind == "none":
         return "None"
+    if kind == "bytes":
+        return repr({"exported": True})
     # `repr`, not `json.dumps`: this literal is pasted into a Python test module,
     # where JSON's `true`/`null` are NameErrors.
     one = example_json(SCHEMAS.get(schema, {}))
