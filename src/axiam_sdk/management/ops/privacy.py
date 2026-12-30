@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING, Any
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -237,7 +238,11 @@ class PrivacyApi:
             self._client,
             _call_list_consents(self._client, self._scope),
         )
-        return [models.ConsentView.model_validate(item) for item in raw or []]
+        return decode(
+            "privacy.list_consents",
+            lambda items: [models.ConsentView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def get_oidc_consent_client(
         self,
@@ -249,7 +254,9 @@ class PrivacyApi:
             self._client,
             _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
         )
-        return models.ConsentClientInfo.model_validate(raw)
+        return decode(
+            "privacy.get_oidc_consent_client", models.ConsentClientInfo.model_validate, raw
+        )
 
     def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``
@@ -331,7 +338,11 @@ class AsyncPrivacyApi:
             self._client,
             _call_list_consents(self._client, self._scope),
         )
-        return [models.ConsentView.model_validate(item) for item in raw or []]
+        return decode(
+            "privacy.list_consents",
+            lambda items: [models.ConsentView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def get_oidc_consent_client(
         self,
@@ -343,7 +354,9 @@ class AsyncPrivacyApi:
             self._client,
             _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
         )
-        return models.ConsentClientInfo.model_validate(raw)
+        return decode(
+            "privacy.get_oidc_consent_client", models.ConsentClientInfo.model_validate, raw
+        )
 
     async def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``

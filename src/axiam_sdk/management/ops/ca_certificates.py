@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -274,7 +275,7 @@ class CaCertificatesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.CaCertificate)
+        return decode("ca_certificates.list", lambda page: page_of(page, models.CaCertificate), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.CaCertificate]:
         """Walk ``ca_certificates.list`` to exhaustion, concatenating every
@@ -301,7 +302,7 @@ class CaCertificatesApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedCaCertificate.model_validate(raw)
+        return decode("ca_certificates.generate", models.GeneratedCaCertificate.model_validate, raw)
 
     def import_ca(self, body: models.ImportCaCertificateRequest) -> models.CaCertificate:
         """``POST /api/v1/organizations/{org_id}/ca-certificates/import``
@@ -313,7 +314,7 @@ class CaCertificatesApi:
             self._client,
             _call_import_ca(self._client, self._scope, body),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode("ca_certificates.import_ca", models.CaCertificate.model_validate, raw)
 
     def get(self, id: str) -> models.CaCertificate:
         """``GET /api/v1/organizations/{org_id}/ca-certificates/{id}``"""
@@ -321,7 +322,7 @@ class CaCertificatesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode("ca_certificates.get", models.CaCertificate.model_validate, raw)
 
     def revoke(self, id: str) -> None:
         """``POST /api/v1/organizations/{org_id}/ca-certificates/{id}/revoke``
@@ -345,7 +346,9 @@ class CaCertificatesApi:
             self._client,
             _call_migrate_custody(self._client, self._scope, id),
         )
-        return models.MigrateCustodyResponse.model_validate(raw)
+        return decode(
+            "ca_certificates.migrate_custody", models.MigrateCustodyResponse.model_validate, raw
+        )
 
     def set_mtls_trust_anchor(
         self,
@@ -369,7 +372,11 @@ class CaCertificatesApi:
             self._client,
             _call_set_mtls_trust_anchor(self._client, self._scope, id, body),
         )
-        return models.MtlsTrustAnchorResponse.model_validate(raw)
+        return decode(
+            "ca_certificates.set_mtls_trust_anchor",
+            models.MtlsTrustAnchorResponse.model_validate,
+            raw,
+        )
 
     def list_signing_cas(
         self,
@@ -383,7 +390,11 @@ class CaCertificatesApi:
             self._client,
             _call_list_signing_cas(self._client, self._scope, tenant_id, page),
         )
-        return page_of(raw, models.CaCertificate)
+        return decode(
+            "ca_certificates.list_signing_cas",
+            lambda page: page_of(page, models.CaCertificate),
+            raw,
+        )
 
     def list_signing_cas_all(
         self,
@@ -419,7 +430,9 @@ class CaCertificatesApi:
             self._client,
             _call_generate_signing_ca(self._client, self._scope, tenant_id, body),
         )
-        return models.GeneratedCaCertificate.model_validate(raw)
+        return decode(
+            "ca_certificates.generate_signing_ca", models.GeneratedCaCertificate.model_validate, raw
+        )
 
     def sign_signing_ca_csr(
         self,
@@ -436,7 +449,9 @@ class CaCertificatesApi:
             self._client,
             _call_sign_signing_ca_csr(self._client, self._scope, tenant_id, body),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode(
+            "ca_certificates.sign_signing_ca_csr", models.CaCertificate.model_validate, raw
+        )
 
 
 class AsyncCaCertificatesApi:
@@ -468,7 +483,7 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.CaCertificate)
+        return decode("ca_certificates.list", lambda page: page_of(page, models.CaCertificate), raw)
 
     async def list_all(
         self,
@@ -501,7 +516,7 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedCaCertificate.model_validate(raw)
+        return decode("ca_certificates.generate", models.GeneratedCaCertificate.model_validate, raw)
 
     async def import_ca(self, body: models.ImportCaCertificateRequest) -> models.CaCertificate:
         """``POST /api/v1/organizations/{org_id}/ca-certificates/import``
@@ -513,7 +528,7 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_import_ca(self._client, self._scope, body),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode("ca_certificates.import_ca", models.CaCertificate.model_validate, raw)
 
     async def get(self, id: str) -> models.CaCertificate:
         """``GET /api/v1/organizations/{org_id}/ca-certificates/{id}``"""
@@ -521,7 +536,7 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode("ca_certificates.get", models.CaCertificate.model_validate, raw)
 
     async def revoke(self, id: str) -> None:
         """``POST /api/v1/organizations/{org_id}/ca-certificates/{id}/revoke``
@@ -545,7 +560,9 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_migrate_custody(self._client, self._scope, id),
         )
-        return models.MigrateCustodyResponse.model_validate(raw)
+        return decode(
+            "ca_certificates.migrate_custody", models.MigrateCustodyResponse.model_validate, raw
+        )
 
     async def set_mtls_trust_anchor(
         self,
@@ -569,7 +586,11 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_set_mtls_trust_anchor(self._client, self._scope, id, body),
         )
-        return models.MtlsTrustAnchorResponse.model_validate(raw)
+        return decode(
+            "ca_certificates.set_mtls_trust_anchor",
+            models.MtlsTrustAnchorResponse.model_validate,
+            raw,
+        )
 
     async def list_signing_cas(
         self,
@@ -583,7 +604,11 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_list_signing_cas(self._client, self._scope, tenant_id, page),
         )
-        return page_of(raw, models.CaCertificate)
+        return decode(
+            "ca_certificates.list_signing_cas",
+            lambda page: page_of(page, models.CaCertificate),
+            raw,
+        )
 
     async def list_signing_cas_all(
         self,
@@ -619,7 +644,9 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_generate_signing_ca(self._client, self._scope, tenant_id, body),
         )
-        return models.GeneratedCaCertificate.model_validate(raw)
+        return decode(
+            "ca_certificates.generate_signing_ca", models.GeneratedCaCertificate.model_validate, raw
+        )
 
     async def sign_signing_ca_csr(
         self,
@@ -636,4 +663,6 @@ class AsyncCaCertificatesApi:
             self._client,
             _call_sign_signing_ca_csr(self._client, self._scope, tenant_id, body),
         )
-        return models.CaCertificate.model_validate(raw)
+        return decode(
+            "ca_certificates.sign_signing_ca_csr", models.CaCertificate.model_validate, raw
+        )

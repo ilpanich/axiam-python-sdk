@@ -85,6 +85,13 @@ against an older server.
   the new binding in place; `CancelledError` follows once that is settled, within the request
   deadline. A pair that ends without the binding is logged as one error. **Closing the client,
   signing out or signing in as somebody else ends the pair too: await `apply` first.**
+  After a rebind whose assign and restore both failed, run `plan` and look before running `apply`
+  again.
+- **Two runs on one client.** `manifest.plan` and `apply` of one client (sync or async, and every
+  handle that shares its session) wait for each other; the wait of an `async` run can be
+  cancelled. Another client or process is not waited for.
+- **Undecodable answers** raise `NetworkError`, naming the operation and members and never a
+  value.
 - **Path parameters** are one percent-encoded segment each; `""`, `"."` and `".."` are refused.
 - **Guards** log a refused token and a failed JWKS fetch on the `axiam_sdk` loggers, without the
   token. A guard that finds its verifier misconfigured at a request answers `500`

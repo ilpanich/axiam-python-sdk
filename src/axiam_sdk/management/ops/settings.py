@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -195,7 +196,7 @@ class SettingsApi:
             self._client,
             _call_get_org(self._client, self._scope),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.get_org", models.SecuritySettings.model_validate, raw)
 
     def set_org(self, body: models.SetOrgSettings) -> models.SecuritySettings:
         """``PUT /api/v1/organizations/{org_id}/settings``
@@ -214,7 +215,7 @@ class SettingsApi:
             self._client,
             _call_set_org(self._client, self._scope, body),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.set_org", models.SecuritySettings.model_validate, raw)
 
     def get_effective(self) -> models.SecuritySettings:
         """``GET /api/v1/settings``"""
@@ -222,7 +223,7 @@ class SettingsApi:
             self._client,
             _call_get_effective(self._client, self._scope),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.get_effective", models.SecuritySettings.model_validate, raw)
 
     def set_effective(self, body: models.TenantSettingsOverride) -> models.SecuritySettings:
         """``PUT /api/v1/settings``
@@ -234,7 +235,7 @@ class SettingsApi:
             self._client,
             _call_set_effective(self._client, self._scope, body),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.set_effective", models.SecuritySettings.model_validate, raw)
 
     def get_tenant_override(self) -> models.TenantSettingsOverride:
         """``GET /api/v1/tenants/{tenant_id}/settings``"""
@@ -242,7 +243,9 @@ class SettingsApi:
             self._client,
             _call_get_tenant_override(self._client, self._scope),
         )
-        return models.TenantSettingsOverride.model_validate(raw)
+        return decode(
+            "settings.get_tenant_override", models.TenantSettingsOverride.model_validate, raw
+        )
 
     def set_tenant_override(
         self,
@@ -257,7 +260,9 @@ class SettingsApi:
             self._client,
             _call_set_tenant_override(self._client, self._scope, body),
         )
-        return models.TenantSettingsOverride.model_validate(raw)
+        return decode(
+            "settings.set_tenant_override", models.TenantSettingsOverride.model_validate, raw
+        )
 
     def delete_tenant_override(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/settings``
@@ -308,7 +313,7 @@ class AsyncSettingsApi:
             self._client,
             _call_get_org(self._client, self._scope),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.get_org", models.SecuritySettings.model_validate, raw)
 
     async def set_org(self, body: models.SetOrgSettings) -> models.SecuritySettings:
         """``PUT /api/v1/organizations/{org_id}/settings``
@@ -327,7 +332,7 @@ class AsyncSettingsApi:
             self._client,
             _call_set_org(self._client, self._scope, body),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.set_org", models.SecuritySettings.model_validate, raw)
 
     async def get_effective(self) -> models.SecuritySettings:
         """``GET /api/v1/settings``"""
@@ -335,7 +340,7 @@ class AsyncSettingsApi:
             self._client,
             _call_get_effective(self._client, self._scope),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.get_effective", models.SecuritySettings.model_validate, raw)
 
     async def set_effective(self, body: models.TenantSettingsOverride) -> models.SecuritySettings:
         """``PUT /api/v1/settings``
@@ -347,7 +352,7 @@ class AsyncSettingsApi:
             self._client,
             _call_set_effective(self._client, self._scope, body),
         )
-        return models.SecuritySettings.model_validate(raw)
+        return decode("settings.set_effective", models.SecuritySettings.model_validate, raw)
 
     async def get_tenant_override(self) -> models.TenantSettingsOverride:
         """``GET /api/v1/tenants/{tenant_id}/settings``"""
@@ -355,7 +360,9 @@ class AsyncSettingsApi:
             self._client,
             _call_get_tenant_override(self._client, self._scope),
         )
-        return models.TenantSettingsOverride.model_validate(raw)
+        return decode(
+            "settings.get_tenant_override", models.TenantSettingsOverride.model_validate, raw
+        )
 
     async def set_tenant_override(
         self,
@@ -370,7 +377,9 @@ class AsyncSettingsApi:
             self._client,
             _call_set_tenant_override(self._client, self._scope, body),
         )
-        return models.TenantSettingsOverride.model_validate(raw)
+        return decode(
+            "settings.set_tenant_override", models.TenantSettingsOverride.model_validate, raw
+        )
 
     async def delete_tenant_override(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/settings``

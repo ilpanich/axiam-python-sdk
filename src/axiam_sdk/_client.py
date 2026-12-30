@@ -48,6 +48,7 @@ from axiam_sdk._ciba import (
     poll_step,
 )
 from axiam_sdk._decision_memo import DecisionMemo, memo_key
+from axiam_sdk._decode import decode, reads_answer
 from axiam_sdk._errors import (
     AuthError,
     AuthzError,
@@ -646,6 +647,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         )
         return {"challenge_token": token_value, "totp_code": code}
 
+    @reads_answer("login")
     def _handle_login_response(self, response: httpx.Response) -> LoginResult:
         """Parse a ``login``/``verify_mfa`` HTTP response into a typed
         :class:`~axiam_sdk._models.LoginResult`.
@@ -717,6 +719,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         )
 
     @staticmethod
+    @reads_answer("login")
     def _mfa_setup_required(response: httpx.Response) -> LoginResult | None:
         """The ``403 mfa_setup_required`` branch of ``login`` (§25.2 rule 1).
 
@@ -1328,6 +1331,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
                 return message
         return "authenticate_device failed"
 
+    @reads_answer("authenticate_device")
     def _handle_device_auth_response(self, response: httpx.Response) -> DeviceToken:
         """Parse ``POST /api/v1/auth/device``'s response into a typed
         :class:`~axiam_sdk._models.DeviceToken` and adopt it as this
@@ -1876,7 +1880,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         body = self._access_check_body(action, resource_id, scope, subject_id)
         epoch = self._session.credential_epoch
         wire = self._authz_post_sync(CHECK_PATH, body, operation="check_access")
-        result = AccessResult(**wire)
+        result = decode("check_access", lambda w: AccessResult(**w), wire)
 
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
@@ -1897,7 +1901,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         body = {"checks": [c.model_dump(exclude_none=True) for c in checks]}
         wire = self._authz_post_sync(BATCH_CHECK_PATH, body, operation="batch_check")
-        return BatchCheckResult(**wire).results
+        return decode("batch_check", lambda w: BatchCheckResult(**w).results, wire)
 
     def _authz_post_sync(
         self, path: str, body: dict[str, Any], *, operation: str
@@ -1950,7 +1954,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
                     response.status_code, "authz check failed", response=response
                 )
             span.outcome = "success"
-            result: dict[str, Any] = response.json()
+            result: dict[str, Any] = decode(operation, httpx.Response.json, response)
             return result
 
     def _send_account_sync(self, request: httpx.Request) -> httpx.Response:

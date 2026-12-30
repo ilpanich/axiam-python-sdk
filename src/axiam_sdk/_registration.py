@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from axiam_sdk._decode import decode
 from axiam_sdk._errors import NetworkError, error_from_oauth2_response
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -300,4 +301,4 @@ def decode_registration(response: httpx.Response, operation: str) -> ClientRegis
         raise NetworkError(f"{operation}: the response is not JSON") from None
     if not isinstance(raw, dict) or not isinstance(raw.get("client_id"), str):
         raise NetworkError(f"{operation}: the response is not a client registration")
-    return ClientRegistration.model_validate(raw)
+    return decode(operation, ClientRegistration.model_validate, raw)

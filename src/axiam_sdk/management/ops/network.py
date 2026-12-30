@@ -20,6 +20,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -316,7 +317,9 @@ class NetworkApi:
             self._client,
             _call_list_segments(self._client, self._scope, site, page),
         )
-        return page_of(raw, models.NetworkSegmentResponse)
+        return decode(
+            "network.list_segments", lambda page: page_of(page, models.NetworkSegmentResponse), raw
+        )
 
     def list_segments_all(
         self,
@@ -351,7 +354,7 @@ class NetworkApi:
             self._client,
             _call_create_segment(self._client, self._scope, body),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.create_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     def get_segment(self, id: str) -> models.NetworkSegmentResponse:
         """``GET /api/v1/network/segments/{id}``"""
@@ -359,7 +362,7 @@ class NetworkApi:
             self._client,
             _call_get_segment(self._client, self._scope, id),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.get_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     def replace_segment(
         self,
@@ -391,7 +394,7 @@ class NetworkApi:
             self._client,
             _call_replace_segment(self._client, self._scope, id, body),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.replace_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     def delete_segment(self, id: str, version: int) -> None:
         """``DELETE /api/v1/network/segments/{id}``
@@ -419,7 +422,9 @@ class NetworkApi:
             self._client,
             _call_list_profiles(self._client, self._scope, page),
         )
-        return page_of(raw, models.NetworkReplyProfile)
+        return decode(
+            "network.list_profiles", lambda page: page_of(page, models.NetworkReplyProfile), raw
+        )
 
     def list_profiles_all(
         self,
@@ -456,7 +461,7 @@ class NetworkApi:
             self._client,
             _call_create_profile(self._client, self._scope, body),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.create_profile", models.NetworkReplyProfile.model_validate, raw)
 
     def get_profile(self, segment_id: str) -> models.NetworkReplyProfile:
         """``GET /api/v1/network/profiles/{segment_id}``"""
@@ -464,7 +469,7 @@ class NetworkApi:
             self._client,
             _call_get_profile(self._client, self._scope, segment_id),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.get_profile", models.NetworkReplyProfile.model_validate, raw)
 
     def replace_profile(
         self,
@@ -500,7 +505,7 @@ class NetworkApi:
             self._client,
             _call_replace_profile(self._client, self._scope, segment_id, body),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.replace_profile", models.NetworkReplyProfile.model_validate, raw)
 
     def delete_profile(self, segment_id: str, version: int) -> None:
         """``DELETE /api/v1/network/profiles/{segment_id}``
@@ -528,7 +533,7 @@ class NetworkApi:
             self._client,
             _call_get_policy(self._client, self._scope),
         )
-        return models.NetworkPolicyResponse.model_validate(raw)
+        return decode("network.get_policy", models.NetworkPolicyResponse.model_validate, raw)
 
     def replace_policy(
         self,
@@ -559,7 +564,7 @@ class NetworkApi:
             self._client,
             _call_replace_policy(self._client, self._scope, body),
         )
-        return models.NetworkPolicyResponse.model_validate(raw)
+        return decode("network.replace_policy", models.NetworkPolicyResponse.model_validate, raw)
 
 
 class AsyncNetworkApi:
@@ -599,7 +604,9 @@ class AsyncNetworkApi:
             self._client,
             _call_list_segments(self._client, self._scope, site, page),
         )
-        return page_of(raw, models.NetworkSegmentResponse)
+        return decode(
+            "network.list_segments", lambda page: page_of(page, models.NetworkSegmentResponse), raw
+        )
 
     async def list_segments_all(
         self,
@@ -634,7 +641,7 @@ class AsyncNetworkApi:
             self._client,
             _call_create_segment(self._client, self._scope, body),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.create_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     async def get_segment(self, id: str) -> models.NetworkSegmentResponse:
         """``GET /api/v1/network/segments/{id}``"""
@@ -642,7 +649,7 @@ class AsyncNetworkApi:
             self._client,
             _call_get_segment(self._client, self._scope, id),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.get_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     async def replace_segment(
         self,
@@ -674,7 +681,7 @@ class AsyncNetworkApi:
             self._client,
             _call_replace_segment(self._client, self._scope, id, body),
         )
-        return models.NetworkSegmentResponse.model_validate(raw)
+        return decode("network.replace_segment", models.NetworkSegmentResponse.model_validate, raw)
 
     async def delete_segment(self, id: str, version: int) -> None:
         """``DELETE /api/v1/network/segments/{id}``
@@ -705,7 +712,9 @@ class AsyncNetworkApi:
             self._client,
             _call_list_profiles(self._client, self._scope, page),
         )
-        return page_of(raw, models.NetworkReplyProfile)
+        return decode(
+            "network.list_profiles", lambda page: page_of(page, models.NetworkReplyProfile), raw
+        )
 
     async def list_profiles_all(
         self,
@@ -742,7 +751,7 @@ class AsyncNetworkApi:
             self._client,
             _call_create_profile(self._client, self._scope, body),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.create_profile", models.NetworkReplyProfile.model_validate, raw)
 
     async def get_profile(self, segment_id: str) -> models.NetworkReplyProfile:
         """``GET /api/v1/network/profiles/{segment_id}``"""
@@ -750,7 +759,7 @@ class AsyncNetworkApi:
             self._client,
             _call_get_profile(self._client, self._scope, segment_id),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.get_profile", models.NetworkReplyProfile.model_validate, raw)
 
     async def replace_profile(
         self,
@@ -786,7 +795,7 @@ class AsyncNetworkApi:
             self._client,
             _call_replace_profile(self._client, self._scope, segment_id, body),
         )
-        return models.NetworkReplyProfile.model_validate(raw)
+        return decode("network.replace_profile", models.NetworkReplyProfile.model_validate, raw)
 
     async def delete_profile(self, segment_id: str, version: int) -> None:
         """``DELETE /api/v1/network/profiles/{segment_id}``
@@ -814,7 +823,7 @@ class AsyncNetworkApi:
             self._client,
             _call_get_policy(self._client, self._scope),
         )
-        return models.NetworkPolicyResponse.model_validate(raw)
+        return decode("network.get_policy", models.NetworkPolicyResponse.model_validate, raw)
 
     async def replace_policy(
         self,
@@ -845,4 +854,4 @@ class AsyncNetworkApi:
             self._client,
             _call_replace_policy(self._client, self._scope, body),
         )
-        return models.NetworkPolicyResponse.model_validate(raw)
+        return decode("network.replace_policy", models.NetworkPolicyResponse.model_validate, raw)

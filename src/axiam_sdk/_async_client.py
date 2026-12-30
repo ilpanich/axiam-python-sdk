@@ -59,6 +59,7 @@ from axiam_sdk._client import (
     changes_credentials,
 )
 from axiam_sdk._decision_memo import memo_key
+from axiam_sdk._decode import decode
 from axiam_sdk._errors import (
     AuthError,
     NetworkError,
@@ -500,7 +501,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         body = self._access_check_body(action, resource_id, scope, subject_id)
         epoch = self._session.credential_epoch
         wire = await self._authz_post_async(CHECK_PATH, body, operation="check_access")
-        result = AccessResult(**wire)
+        result = decode("check_access", lambda w: AccessResult(**w), wire)
 
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
@@ -521,7 +522,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         returned in the same order as ``checks``."""
         body = {"checks": [c.model_dump(exclude_none=True) for c in checks]}
         wire = await self._authz_post_async(BATCH_CHECK_PATH, body, operation="batch_check")
-        return BatchCheckResult(**wire).results
+        return decode("batch_check", lambda w: BatchCheckResult(**w).results, wire)
 
     async def _authz_post_async(
         self, path: str, body: dict[str, Any], *, operation: str
@@ -574,7 +575,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
                     response.status_code, "authz check failed", response=response
                 )
             span.outcome = "success"
-            result: dict[str, Any] = response.json()
+            result: dict[str, Any] = decode(operation, httpx.Response.json, response)
             return result
 
     async def _send_account_async(self, request: httpx.Request) -> httpx.Response:

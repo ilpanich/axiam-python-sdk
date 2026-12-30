@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -155,7 +156,7 @@ class WebhooksApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.WebhookResponse)
+        return decode("webhooks.list", lambda page: page_of(page, models.WebhookResponse), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.WebhookResponse]:
         """Walk ``webhooks.list`` to exhaustion, concatenating every page.
@@ -176,7 +177,7 @@ class WebhooksApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.create", models.WebhookResponse.model_validate, raw)
 
     def get(self, id: str) -> models.WebhookResponse:
         """``GET /api/v1/webhooks/{id}``"""
@@ -184,7 +185,7 @@ class WebhooksApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.get", models.WebhookResponse.model_validate, raw)
 
     def update(self, id: str, body: models.UpdateWebhookRequest) -> models.WebhookResponse:
         """``PUT /api/v1/webhooks/{id}``
@@ -196,7 +197,7 @@ class WebhooksApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.update", models.WebhookResponse.model_validate, raw)
 
     def delete(self, id: str) -> None:
         """``DELETE /api/v1/webhooks/{id}``
@@ -231,7 +232,7 @@ class AsyncWebhooksApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.WebhookResponse)
+        return decode("webhooks.list", lambda page: page_of(page, models.WebhookResponse), raw)
 
     async def list_all(
         self,
@@ -255,7 +256,7 @@ class AsyncWebhooksApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.create", models.WebhookResponse.model_validate, raw)
 
     async def get(self, id: str) -> models.WebhookResponse:
         """``GET /api/v1/webhooks/{id}``"""
@@ -263,7 +264,7 @@ class AsyncWebhooksApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.get", models.WebhookResponse.model_validate, raw)
 
     async def update(self, id: str, body: models.UpdateWebhookRequest) -> models.WebhookResponse:
         """``PUT /api/v1/webhooks/{id}``
@@ -275,7 +276,7 @@ class AsyncWebhooksApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.WebhookResponse.model_validate(raw)
+        return decode("webhooks.update", models.WebhookResponse.model_validate, raw)
 
     async def delete(self, id: str) -> None:
         """``DELETE /api/v1/webhooks/{id}``

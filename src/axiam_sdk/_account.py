@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, SecretStr
 
+from axiam_sdk._decode import reads_answer
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._session import _Session
 
@@ -139,6 +141,7 @@ class _AccountMixin:
             body["current_password"] = _expose(current_password)
         return body
 
+    @reads_answer("mfa_enroll")
     def _mfa_enrollment(self, response: Any, operation: str) -> MfaEnrollment:
         """Parse an ``MfaEnrollResponse``."""
         from axiam_sdk._errors import error_from_http_status
@@ -153,6 +156,7 @@ class _AccountMixin:
             totp_uri=SecretStr(wire["totp_uri"]),
         )
 
+    @reads_answer("mfa_confirm")
     def _mfa_confirmed(self, response: Any) -> bool:
         """Parse an ``MfaConfirmResponse``."""
         from axiam_sdk._errors import error_from_http_status
@@ -163,6 +167,7 @@ class _AccountMixin:
             )
         return bool(response.json().get("mfa_enabled", False))
 
+    @reads_answer("password_reset_context")
     def _reset_context(self, response: Any) -> PasswordResetContext:
         """Parse a ``ResetContextResponse``.
 

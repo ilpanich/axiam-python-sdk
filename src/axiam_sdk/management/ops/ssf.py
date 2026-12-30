@@ -16,6 +16,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -174,7 +175,7 @@ class SsfApi:
             self._client,
             _call_list_streams(self._client, self._scope, page),
         )
-        return page_of(raw, models.SsfStream)
+        return decode("ssf.list_streams", lambda page: page_of(page, models.SsfStream), raw)
 
     def list_streams_all(self, start: PageRequest | None = None) -> builtins.list[models.SsfStream]:
         """Walk ``ssf.list_streams`` to exhaustion, concatenating every page.
@@ -195,7 +196,7 @@ class SsfApi:
             self._client,
             _call_create_stream(self._client, self._scope, body),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.create_stream", models.SsfStream.model_validate, raw)
 
     def get_stream(self, stream_id: str) -> models.SsfStream:
         """``GET /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``"""
@@ -203,7 +204,7 @@ class SsfApi:
             self._client,
             _call_get_stream(self._client, self._scope, stream_id),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.get_stream", models.SsfStream.model_validate, raw)
 
     def update_stream(self, stream_id: str, body: models.SsfStreamInput) -> models.SsfStream:
         """``PUT /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``
@@ -247,7 +248,7 @@ class SsfApi:
             self._client,
             _call_update_stream(self._client, self._scope, stream_id, body),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.update_stream", models.SsfStream.model_validate, raw)
 
     def delete_stream(self, stream_id: str) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``
@@ -292,7 +293,7 @@ class AsyncSsfApi:
             self._client,
             _call_list_streams(self._client, self._scope, page),
         )
-        return page_of(raw, models.SsfStream)
+        return decode("ssf.list_streams", lambda page: page_of(page, models.SsfStream), raw)
 
     async def list_streams_all(
         self,
@@ -316,7 +317,7 @@ class AsyncSsfApi:
             self._client,
             _call_create_stream(self._client, self._scope, body),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.create_stream", models.SsfStream.model_validate, raw)
 
     async def get_stream(self, stream_id: str) -> models.SsfStream:
         """``GET /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``"""
@@ -324,7 +325,7 @@ class AsyncSsfApi:
             self._client,
             _call_get_stream(self._client, self._scope, stream_id),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.get_stream", models.SsfStream.model_validate, raw)
 
     async def update_stream(self, stream_id: str, body: models.SsfStreamInput) -> models.SsfStream:
         """``PUT /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``
@@ -368,7 +369,7 @@ class AsyncSsfApi:
             self._client,
             _call_update_stream(self._client, self._scope, stream_id, body),
         )
-        return models.SsfStream.model_validate(raw)
+        return decode("ssf.update_stream", models.SsfStream.model_validate, raw)
 
     async def delete_stream(self, stream_id: str) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}``

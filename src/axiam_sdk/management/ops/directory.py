@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -174,7 +175,7 @@ class DirectoryApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.get", models.DirectoryConfig.model_validate, raw)
 
     def set(self, body: models.SetDirectoryConfig) -> models.DirectoryConfig:
         """``PUT /api/v1/tenants/{tenant_id}/directory``
@@ -204,7 +205,7 @@ class DirectoryApi:
             self._client,
             _call_set(self._client, self._scope, body),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.set", models.DirectoryConfig.model_validate, raw)
 
     def update(self, body: models.UpdateDirectoryConfig) -> models.DirectoryConfig:
         """``PATCH /api/v1/tenants/{tenant_id}/directory``
@@ -225,7 +226,7 @@ class DirectoryApi:
             self._client,
             _call_update(self._client, self._scope, body),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.update", models.DirectoryConfig.model_validate, raw)
 
     def delete(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/directory``
@@ -262,7 +263,7 @@ class DirectoryApi:
             self._client,
             _call_link_account(self._client, self._scope, body),
         )
-        return models.DirectoryLinkResult.model_validate(raw)
+        return decode("directory.link_account", models.DirectoryLinkResult.model_validate, raw)
 
     def get_sync_status(self) -> models.DirectorySyncStatus:
         """``GET /api/v1/tenants/{tenant_id}/directory/sync-status``"""
@@ -270,7 +271,7 @@ class DirectoryApi:
             self._client,
             _call_get_sync_status(self._client, self._scope),
         )
-        return models.DirectorySyncStatus.model_validate(raw)
+        return decode("directory.get_sync_status", models.DirectorySyncStatus.model_validate, raw)
 
 
 class AsyncDirectoryApi:
@@ -303,7 +304,7 @@ class AsyncDirectoryApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.get", models.DirectoryConfig.model_validate, raw)
 
     async def set(self, body: models.SetDirectoryConfig) -> models.DirectoryConfig:
         """``PUT /api/v1/tenants/{tenant_id}/directory``
@@ -333,7 +334,7 @@ class AsyncDirectoryApi:
             self._client,
             _call_set(self._client, self._scope, body),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.set", models.DirectoryConfig.model_validate, raw)
 
     async def update(self, body: models.UpdateDirectoryConfig) -> models.DirectoryConfig:
         """``PATCH /api/v1/tenants/{tenant_id}/directory``
@@ -354,7 +355,7 @@ class AsyncDirectoryApi:
             self._client,
             _call_update(self._client, self._scope, body),
         )
-        return models.DirectoryConfig.model_validate(raw)
+        return decode("directory.update", models.DirectoryConfig.model_validate, raw)
 
     async def delete(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/directory``
@@ -391,7 +392,7 @@ class AsyncDirectoryApi:
             self._client,
             _call_link_account(self._client, self._scope, body),
         )
-        return models.DirectoryLinkResult.model_validate(raw)
+        return decode("directory.link_account", models.DirectoryLinkResult.model_validate, raw)
 
     async def get_sync_status(self) -> models.DirectorySyncStatus:
         """``GET /api/v1/tenants/{tenant_id}/directory/sync-status``"""
@@ -399,4 +400,4 @@ class AsyncDirectoryApi:
             self._client,
             _call_get_sync_status(self._client, self._scope),
         )
-        return models.DirectorySyncStatus.model_validate(raw)
+        return decode("directory.get_sync_status", models.DirectorySyncStatus.model_validate, raw)

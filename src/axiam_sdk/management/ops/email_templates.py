@@ -14,6 +14,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -227,7 +228,11 @@ class EmailTemplatesApi:
             self._client,
             _call_list_org(self._client, self._scope),
         )
-        return [models.EmailTemplateView.model_validate(item) for item in raw or []]
+        return decode(
+            "email_templates.list_org",
+            lambda items: [models.EmailTemplateView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def get_org(self, kind: str) -> models.EmailTemplateView:
         """``GET /api/v1/organizations/{org_id}/email-templates/{kind}``"""
@@ -235,7 +240,7 @@ class EmailTemplatesApi:
             self._client,
             _call_get_org(self._client, self._scope, kind),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.get_org", models.EmailTemplateView.model_validate, raw)
 
     def set_org(self, kind: str, body: models.SetEmailTemplateRequest) -> models.EmailTemplateView:
         """``PUT /api/v1/organizations/{org_id}/email-templates/{kind}``
@@ -254,7 +259,7 @@ class EmailTemplatesApi:
             self._client,
             _call_set_org(self._client, self._scope, kind, body),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.set_org", models.EmailTemplateView.model_validate, raw)
 
     def delete_org(self, kind: str) -> None:
         """``DELETE /api/v1/organizations/{org_id}/email-templates/{kind}``
@@ -273,7 +278,11 @@ class EmailTemplatesApi:
             self._client,
             _call_list_tenant(self._client, self._scope, tenant_id),
         )
-        return [models.EmailTemplateView.model_validate(item) for item in raw or []]
+        return decode(
+            "email_templates.list_tenant",
+            lambda items: [models.EmailTemplateView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def get_tenant(self, tenant_id: str, kind: str) -> models.EmailTemplateView:
         """``GET /api/v1/tenants/{tenant_id}/email-templates/{kind}``"""
@@ -281,7 +290,7 @@ class EmailTemplatesApi:
             self._client,
             _call_get_tenant(self._client, self._scope, tenant_id, kind),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.get_tenant", models.EmailTemplateView.model_validate, raw)
 
     def set_tenant(
         self,
@@ -305,7 +314,7 @@ class EmailTemplatesApi:
             self._client,
             _call_set_tenant(self._client, self._scope, tenant_id, kind, body),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.set_tenant", models.EmailTemplateView.model_validate, raw)
 
     def delete_tenant(self, tenant_id: str, kind: str) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/email-templates/{kind}``
@@ -350,7 +359,11 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_list_org(self._client, self._scope),
         )
-        return [models.EmailTemplateView.model_validate(item) for item in raw or []]
+        return decode(
+            "email_templates.list_org",
+            lambda items: [models.EmailTemplateView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def get_org(self, kind: str) -> models.EmailTemplateView:
         """``GET /api/v1/organizations/{org_id}/email-templates/{kind}``"""
@@ -358,7 +371,7 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_get_org(self._client, self._scope, kind),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.get_org", models.EmailTemplateView.model_validate, raw)
 
     async def set_org(
         self,
@@ -381,7 +394,7 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_set_org(self._client, self._scope, kind, body),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.set_org", models.EmailTemplateView.model_validate, raw)
 
     async def delete_org(self, kind: str) -> None:
         """``DELETE /api/v1/organizations/{org_id}/email-templates/{kind}``
@@ -400,7 +413,11 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_list_tenant(self._client, self._scope, tenant_id),
         )
-        return [models.EmailTemplateView.model_validate(item) for item in raw or []]
+        return decode(
+            "email_templates.list_tenant",
+            lambda items: [models.EmailTemplateView.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def get_tenant(self, tenant_id: str, kind: str) -> models.EmailTemplateView:
         """``GET /api/v1/tenants/{tenant_id}/email-templates/{kind}``"""
@@ -408,7 +425,7 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_get_tenant(self._client, self._scope, tenant_id, kind),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.get_tenant", models.EmailTemplateView.model_validate, raw)
 
     async def set_tenant(
         self,
@@ -432,7 +449,7 @@ class AsyncEmailTemplatesApi:
             self._client,
             _call_set_tenant(self._client, self._scope, tenant_id, kind, body),
         )
-        return models.EmailTemplateView.model_validate(raw)
+        return decode("email_templates.set_tenant", models.EmailTemplateView.model_validate, raw)
 
     async def delete_tenant(self, tenant_id: str, kind: str) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/email-templates/{kind}``

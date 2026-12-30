@@ -1295,22 +1295,22 @@ def is_union(name: str) -> bool:
     return bool(discriminated(SCHEMAS.get(name, {})))
 
 
-def response_expr(op: dict[str, Any], raw: str) -> tuple[str, str]:
-    """The declared return type and the expression producing it from ``raw``."""
+def response_expr(op: dict[str, Any], raw: str, operation: str) -> tuple[str, str]:
+    """The declared return type and the expression producing it from ``raw``.
+
+    Every expression goes through ``decode``: an answer it cannot read raises a
+    ``NetworkError`` naming ``operation``, never pydantic's error, which quotes input.
+    """
     kind, schema = op["response"]["kind"], op["response"]["schema"]
     if kind == "none":
         return "None", ""
     model = f"models.{pascal(schema)}"
+    ret = model
     if is_union(schema):
         # A discriminated union is an `Annotated` alias, not a class: it has no
         # `.model_validate`, so pydantic validates it through a TypeAdapter,
         # built once at import in models.py rather than per call.
-        adapter = f"models.{pascal(schema)}Adapter"
-        if kind == "array":
-            return (
-                f"builtins.list[{model}]",
-                f"[{adapter}.validate_python(item) for item in {raw} or []]",
-            )
+        read = f"models.{pascal(schema)}Adapter.validate_python"
         if kind == "page":
             raise NotImplementedError(
                 f"{op['summary']}: a paginated response whose item schema is a discriminated "
@@ -1318,15 +1318,15 @@ def response_expr(op: dict[str, Any], raw: str) -> tuple[str, str]:
                 f"_page.py and teach response_expr about it rather than shipping a call "
                 f"to a helper that is not there."
             )
-        return model, f"{adapter}.validate_python({raw})"
+    else:
+        read = f"{model}.model_validate"
     if kind == "array":
-        return (
-            f"builtins.list[{model}]",
-            f"[{model}.model_validate(item) for item in {raw} or []]",
-        )
-    if kind == "page":
-        return f"Page[{model}]", f"page_of({raw}, {model})"
-    return model, f"{model}.model_validate({raw})"
+        ret = f"builtins.list[{model}]"
+        read = f"lambda items: [{read}(item) for item in items or []]"
+    elif kind == "page":
+        ret = f"Page[{model}]"
+        read = f"lambda page: page_of(page, {model})"
+    return ret, f'decode("{operation}", {read}, {raw})'
 
 
 def operation_signature(
@@ -1555,7 +1555,7 @@ def emit_handle(namespace: str, nsdef: dict[str, Any], *, is_async: bool) -> lis
     for opname, op in ops.items():
         args = operation_signature(namespace, opname, op)
         method = safe(opname)
-        ret, expr = response_expr(op, "raw")
+        ret, expr = response_expr(op, "raw", f"{namespace}.{opname}")
         forward = ", ".join(n for n, _, _ in args)
         call = f"_call_{method}(self._client, self._scope{', ' + forward if forward else ''})"
 
@@ -1673,6 +1673,8 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
     imports.extend(sorted(plain))
     imports.extend(sorted(stdlib))
     imports.append("")
+    if "decode(" in rendered:
+        imports.append("from axiam_sdk._decode import decode")
     if "_checks." in rendered and "models." in rendered:
         imports.append("from axiam_sdk.management import _checks, models")
     elif "models." in rendered:

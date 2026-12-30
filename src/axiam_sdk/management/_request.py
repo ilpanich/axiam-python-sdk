@@ -17,6 +17,7 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
+from axiam_sdk._decode import decode
 from axiam_sdk._errors import AuthError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
 from axiam_sdk.management._errors import (
@@ -166,7 +167,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             _raise_for_status(call, response)
             _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(response)
+            return _parsed(call.operation, response)
 
     if call.method != "GET":
         return attempt(1)
@@ -209,7 +210,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             _raise_for_status(call, response)
             _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(response)
+            return _parsed(call.operation, response)
 
     if call.method != "GET":
         return await attempt(1)
@@ -228,11 +229,11 @@ def _drop_ended_token(client: AxiamClient | AsyncAxiamClient, call: ManagementCa
         client._drop_token_of(call.path.split("/")[-2])
 
 
-def _parsed(response: httpx.Response) -> Any:
+def _parsed(operation: str, response: httpx.Response) -> Any:
     """The response body, or ``None`` for the 204s this surface returns."""
     if response.status_code == httpx.codes.NO_CONTENT or not response.content:
         return None
-    return response.json()
+    return decode(operation, httpx.Response.json, response)
 
 
 def _raise_for_status(call: ManagementCall, response: httpx.Response) -> None:

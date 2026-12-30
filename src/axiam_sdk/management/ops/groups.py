@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -302,7 +303,7 @@ class GroupsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Group)
+        return decode("groups.list", lambda page: page_of(page, models.Group), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Group]:
         """Walk ``groups.list`` to exhaustion, concatenating every page.
@@ -323,7 +324,7 @@ class GroupsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.create", models.Group.model_validate, raw)
 
     def get(self, group_id: str) -> models.Group:
         """``GET /api/v1/groups/{group_id}``"""
@@ -331,7 +332,7 @@ class GroupsApi:
             self._client,
             _call_get(self._client, self._scope, group_id),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.get", models.Group.model_validate, raw)
 
     def update(self, group_id: str, body: models.UpdateGroup) -> models.Group:
         """``PUT /api/v1/groups/{group_id}``
@@ -343,7 +344,7 @@ class GroupsApi:
             self._client,
             _call_update(self._client, self._scope, group_id, body),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.update", models.Group.model_validate, raw)
 
     def delete(self, group_id: str) -> None:
         """``DELETE /api/v1/groups/{group_id}``
@@ -366,7 +367,7 @@ class GroupsApi:
             self._client,
             _call_list_members(self._client, self._scope, group_id, page),
         )
-        return page_of(raw, models.UserResponse)
+        return decode("groups.list_members", lambda page: page_of(page, models.UserResponse), raw)
 
     def list_members_all(
         self,
@@ -410,7 +411,11 @@ class GroupsApi:
             self._client,
             _call_list_roles(self._client, self._scope, group_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "groups.list_roles",
+            lambda items: [models.RoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def list_service_accounts(
         self,
@@ -422,7 +427,11 @@ class GroupsApi:
             self._client,
             _call_list_service_accounts(self._client, self._scope, group_id, page),
         )
-        return page_of(raw, models.ServiceAccountResponse)
+        return decode(
+            "groups.list_service_accounts",
+            lambda page: page_of(page, models.ServiceAccountResponse),
+            raw,
+        )
 
     def list_service_accounts_all(
         self,
@@ -487,7 +496,7 @@ class AsyncGroupsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Group)
+        return decode("groups.list", lambda page: page_of(page, models.Group), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Group]:
         """Walk ``groups.list`` to exhaustion, concatenating every page.
@@ -508,7 +517,7 @@ class AsyncGroupsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.create", models.Group.model_validate, raw)
 
     async def get(self, group_id: str) -> models.Group:
         """``GET /api/v1/groups/{group_id}``"""
@@ -516,7 +525,7 @@ class AsyncGroupsApi:
             self._client,
             _call_get(self._client, self._scope, group_id),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.get", models.Group.model_validate, raw)
 
     async def update(self, group_id: str, body: models.UpdateGroup) -> models.Group:
         """``PUT /api/v1/groups/{group_id}``
@@ -528,7 +537,7 @@ class AsyncGroupsApi:
             self._client,
             _call_update(self._client, self._scope, group_id, body),
         )
-        return models.Group.model_validate(raw)
+        return decode("groups.update", models.Group.model_validate, raw)
 
     async def delete(self, group_id: str) -> None:
         """``DELETE /api/v1/groups/{group_id}``
@@ -551,7 +560,7 @@ class AsyncGroupsApi:
             self._client,
             _call_list_members(self._client, self._scope, group_id, page),
         )
-        return page_of(raw, models.UserResponse)
+        return decode("groups.list_members", lambda page: page_of(page, models.UserResponse), raw)
 
     async def list_members_all(
         self,
@@ -595,7 +604,11 @@ class AsyncGroupsApi:
             self._client,
             _call_list_roles(self._client, self._scope, group_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "groups.list_roles",
+            lambda items: [models.RoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def list_service_accounts(
         self,
@@ -607,7 +620,11 @@ class AsyncGroupsApi:
             self._client,
             _call_list_service_accounts(self._client, self._scope, group_id, page),
         )
-        return page_of(raw, models.ServiceAccountResponse)
+        return decode(
+            "groups.list_service_accounts",
+            lambda page: page_of(page, models.ServiceAccountResponse),
+            raw,
+        )
 
     async def list_service_accounts_all(
         self,

@@ -60,7 +60,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - README and examples: AXIAM (1.9.0) asks the person before it signs them out without a valid `id_token_hint` for the current session.
 
+### Changed: an answer that cannot be decoded (contract 1.76)
+
+- **Upgrade note:** where a server answer did not fit its model, the SDK let pydantic's
+  `ValidationError`, `json.JSONDecodeError`, `KeyError` or `TypeError` through; pydantic's quotes
+  the input, which can be a secret or personal data. It now raises `NetworkError` with the
+  operation and member names, no value and no cause. Code that caught those types for this
+  catches `NetworkError`.
+- The SDK's pydantic models hide input in their validation errors.
+- The login callbacks of the Django and FastAPI glue log a failed exchange with control
+  characters escaped.
+
 ### Fixed
+
+- `manifest.plan` and `apply` of one client wait for each other. Before, two runs at once (a
+  second thread, or a run the caller stopped waiting for) could read between another's unassign
+  and assign and lose the binding's `tenant_scope` (CONTRACT.md §27.6.1).
 
 - The gRPC clients' `custom_ca` takes inline PEM (`str` or `bytes`) as well as a path, like REST and
   AMQP. Before, PEM text was opened as a file and the `OSError` repeated all of it; no error

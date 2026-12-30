@@ -13,6 +13,7 @@ import builtins
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -170,7 +171,7 @@ class AuditApi:
             self._client,
             _call_list(self._client, self._scope, filter, page),
         )
-        return page_of(raw, models.AuditLogEntry)
+        return decode("audit.list", lambda page: page_of(page, models.AuditLogEntry), raw)
 
     def list_all(
         self,
@@ -195,7 +196,7 @@ class AuditApi:
             self._client,
             _call_list_system(self._client, self._scope, filter, page),
         )
-        return page_of(raw, models.AuditLogEntry)
+        return decode("audit.list_system", lambda page: page_of(page, models.AuditLogEntry), raw)
 
     def list_system_all(
         self,
@@ -235,7 +236,7 @@ class AsyncAuditApi:
             self._client,
             _call_list(self._client, self._scope, filter, page),
         )
-        return page_of(raw, models.AuditLogEntry)
+        return decode("audit.list", lambda page: page_of(page, models.AuditLogEntry), raw)
 
     async def list_all(
         self,
@@ -260,7 +261,7 @@ class AsyncAuditApi:
             self._client,
             _call_list_system(self._client, self._scope, filter, page),
         )
-        return page_of(raw, models.AuditLogEntry)
+        return decode("audit.list_system", lambda page: page_of(page, models.AuditLogEntry), raw)
 
     async def list_system_all(
         self,

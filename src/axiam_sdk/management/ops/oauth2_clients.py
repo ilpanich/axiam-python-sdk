@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -210,7 +211,9 @@ class Oauth2ClientsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.OAuth2ClientResponse)
+        return decode(
+            "oauth2_clients.list", lambda page: page_of(page, models.OAuth2ClientResponse), raw
+        )
 
     def list_all(
         self,
@@ -240,7 +243,9 @@ class Oauth2ClientsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.OAuth2ClientCreatedResponse.model_validate(raw)
+        return decode(
+            "oauth2_clients.create", models.OAuth2ClientCreatedResponse.model_validate, raw
+        )
 
     def get(self, id: str) -> models.OAuth2ClientResponse:
         """``GET /api/v1/oauth2-clients/{id}``"""
@@ -248,7 +253,7 @@ class Oauth2ClientsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.OAuth2ClientResponse.model_validate(raw)
+        return decode("oauth2_clients.get", models.OAuth2ClientResponse.model_validate, raw)
 
     def update(
         self,
@@ -264,7 +269,7 @@ class Oauth2ClientsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.OAuth2ClientResponse.model_validate(raw)
+        return decode("oauth2_clients.update", models.OAuth2ClientResponse.model_validate, raw)
 
     def delete(self, id: str) -> None:
         """``DELETE /api/v1/oauth2-clients/{id}``
@@ -295,7 +300,11 @@ class Oauth2ClientsApi:
             self._client,
             _call_create_registration_token(self._client, self._scope, body),
         )
-        return models.CreateRegistrationTokenResponse.model_validate(raw)
+        return decode(
+            "oauth2_clients.create_registration_token",
+            models.CreateRegistrationTokenResponse.model_validate,
+            raw,
+        )
 
     def list_registration_tokens(self) -> builtins.list[models.RegistrationTokenResponse]:
         """``GET /api/v1/oauth2-clients/registration-tokens``"""
@@ -303,7 +312,13 @@ class Oauth2ClientsApi:
             self._client,
             _call_list_registration_tokens(self._client, self._scope),
         )
-        return [models.RegistrationTokenResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "oauth2_clients.list_registration_tokens",
+            lambda items: [
+                models.RegistrationTokenResponse.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     def revoke_registration_token(self, token_id: str) -> None:
         """``DELETE /api/v1/oauth2-clients/registration-tokens/{token_id}``
@@ -338,7 +353,9 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.OAuth2ClientResponse)
+        return decode(
+            "oauth2_clients.list", lambda page: page_of(page, models.OAuth2ClientResponse), raw
+        )
 
     async def list_all(
         self,
@@ -371,7 +388,9 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.OAuth2ClientCreatedResponse.model_validate(raw)
+        return decode(
+            "oauth2_clients.create", models.OAuth2ClientCreatedResponse.model_validate, raw
+        )
 
     async def get(self, id: str) -> models.OAuth2ClientResponse:
         """``GET /api/v1/oauth2-clients/{id}``"""
@@ -379,7 +398,7 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.OAuth2ClientResponse.model_validate(raw)
+        return decode("oauth2_clients.get", models.OAuth2ClientResponse.model_validate, raw)
 
     async def update(
         self,
@@ -395,7 +414,7 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.OAuth2ClientResponse.model_validate(raw)
+        return decode("oauth2_clients.update", models.OAuth2ClientResponse.model_validate, raw)
 
     async def delete(self, id: str) -> None:
         """``DELETE /api/v1/oauth2-clients/{id}``
@@ -426,7 +445,11 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_create_registration_token(self._client, self._scope, body),
         )
-        return models.CreateRegistrationTokenResponse.model_validate(raw)
+        return decode(
+            "oauth2_clients.create_registration_token",
+            models.CreateRegistrationTokenResponse.model_validate,
+            raw,
+        )
 
     async def list_registration_tokens(self) -> builtins.list[models.RegistrationTokenResponse]:
         """``GET /api/v1/oauth2-clients/registration-tokens``"""
@@ -434,7 +457,13 @@ class AsyncOauth2ClientsApi:
             self._client,
             _call_list_registration_tokens(self._client, self._scope),
         )
-        return [models.RegistrationTokenResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "oauth2_clients.list_registration_tokens",
+            lambda items: [
+                models.RegistrationTokenResponse.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     async def revoke_registration_token(self, token_id: str) -> None:
         """``DELETE /api/v1/oauth2-clients/registration-tokens/{token_id}``

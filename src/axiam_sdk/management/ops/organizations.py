@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -124,7 +125,7 @@ class OrganizationsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Organization)
+        return decode("organizations.list", lambda page: page_of(page, models.Organization), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Organization]:
         """Walk ``organizations.list`` to exhaustion, concatenating every page.
@@ -141,7 +142,7 @@ class OrganizationsApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.Organization.model_validate(raw)
+        return decode("organizations.get", models.Organization.model_validate, raw)
 
     def update(self, body: models.UpdateOrganizationRequest) -> models.Organization:
         """``PUT /api/v1/organizations/{org_id}``
@@ -153,7 +154,7 @@ class OrganizationsApi:
             self._client,
             _call_update(self._client, self._scope, body),
         )
-        return models.Organization.model_validate(raw)
+        return decode("organizations.update", models.Organization.model_validate, raw)
 
 
 class AsyncOrganizationsApi:
@@ -186,7 +187,7 @@ class AsyncOrganizationsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Organization)
+        return decode("organizations.list", lambda page: page_of(page, models.Organization), raw)
 
     async def list_all(
         self,
@@ -206,7 +207,7 @@ class AsyncOrganizationsApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.Organization.model_validate(raw)
+        return decode("organizations.get", models.Organization.model_validate, raw)
 
     async def update(self, body: models.UpdateOrganizationRequest) -> models.Organization:
         """``PUT /api/v1/organizations/{org_id}``
@@ -218,4 +219,4 @@ class AsyncOrganizationsApi:
             self._client,
             _call_update(self._client, self._scope, body),
         )
-        return models.Organization.model_validate(raw)
+        return decode("organizations.update", models.Organization.model_validate, raw)

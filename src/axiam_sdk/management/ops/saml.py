@@ -18,6 +18,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import _checks, models
 from axiam_sdk.management._page import (
     Page,
@@ -295,7 +296,7 @@ class SamlApi:
             self._client,
             _call_get_idp(self._client, self._scope),
         )
-        return models.SamlIdpInfo.model_validate(raw)
+        return decode("saml.get_idp", models.SamlIdpInfo.model_validate, raw)
 
     def list_service_providers(
         self,
@@ -306,7 +307,11 @@ class SamlApi:
             self._client,
             _call_list_service_providers(self._client, self._scope, page),
         )
-        return page_of(raw, models.SamlServiceProvider)
+        return decode(
+            "saml.list_service_providers",
+            lambda page: page_of(page, models.SamlServiceProvider),
+            raw,
+        )
 
     def list_service_providers_all(
         self,
@@ -341,7 +346,9 @@ class SamlApi:
             self._client,
             _call_create_service_provider(self._client, self._scope, body),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode(
+            "saml.create_service_provider", models.SamlServiceProvider.model_validate, raw
+        )
 
     def get_service_provider(self, sp_id: str) -> models.SamlServiceProvider:
         """``GET /api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}``"""
@@ -349,7 +356,7 @@ class SamlApi:
             self._client,
             _call_get_service_provider(self._client, self._scope, sp_id),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode("saml.get_service_provider", models.SamlServiceProvider.model_validate, raw)
 
     def update_service_provider(
         self,
@@ -383,7 +390,9 @@ class SamlApi:
             self._client,
             _call_update_service_provider(self._client, self._scope, sp_id, body),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode(
+            "saml.update_service_provider", models.SamlServiceProvider.model_validate, raw
+        )
 
     def delete_service_provider(self, sp_id: str) -> None:
         """``DELETE
@@ -418,7 +427,7 @@ class SamlApi:
             self._client,
             _call_parse_sp_metadata(self._client, self._scope, body),
         )
-        return models.SamlSpMetadataDraft.model_validate(raw)
+        return decode("saml.parse_sp_metadata", models.SamlSpMetadataDraft.model_validate, raw)
 
     def list_idp_credentials(self) -> builtins.list[models.SamlIdpCredential]:
         """``GET /api/v1/tenants/{tenant_id}/saml/idp-credentials``"""
@@ -426,7 +435,11 @@ class SamlApi:
             self._client,
             _call_list_idp_credentials(self._client, self._scope),
         )
-        return [models.SamlIdpCredential.model_validate(item) for item in raw or []]
+        return decode(
+            "saml.list_idp_credentials",
+            lambda items: [models.SamlIdpCredential.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def issue_idp_credential(self, body: models.IssueSamlIdpCredential) -> models.SamlIdpCredential:
         """``POST /api/v1/tenants/{tenant_id}/saml/idp-credentials``
@@ -441,7 +454,7 @@ class SamlApi:
             self._client,
             _call_issue_idp_credential(self._client, self._scope, body),
         )
-        return models.SamlIdpCredential.model_validate(raw)
+        return decode("saml.issue_idp_credential", models.SamlIdpCredential.model_validate, raw)
 
     def promote_idp_credential(self, credential_id: str) -> models.SamlIdpCredentialPromotion:
         """``POST
@@ -458,7 +471,9 @@ class SamlApi:
             self._client,
             _call_promote_idp_credential(self._client, self._scope, credential_id),
         )
-        return models.SamlIdpCredentialPromotion.model_validate(raw)
+        return decode(
+            "saml.promote_idp_credential", models.SamlIdpCredentialPromotion.model_validate, raw
+        )
 
     def retire_idp_credential(self, credential_id: str) -> models.SamlIdpCredential:
         """``POST
@@ -477,7 +492,7 @@ class SamlApi:
             self._client,
             _call_retire_idp_credential(self._client, self._scope, credential_id),
         )
-        return models.SamlIdpCredential.model_validate(raw)
+        return decode("saml.retire_idp_credential", models.SamlIdpCredential.model_validate, raw)
 
 
 class AsyncSamlApi:
@@ -513,7 +528,7 @@ class AsyncSamlApi:
             self._client,
             _call_get_idp(self._client, self._scope),
         )
-        return models.SamlIdpInfo.model_validate(raw)
+        return decode("saml.get_idp", models.SamlIdpInfo.model_validate, raw)
 
     async def list_service_providers(
         self,
@@ -524,7 +539,11 @@ class AsyncSamlApi:
             self._client,
             _call_list_service_providers(self._client, self._scope, page),
         )
-        return page_of(raw, models.SamlServiceProvider)
+        return decode(
+            "saml.list_service_providers",
+            lambda page: page_of(page, models.SamlServiceProvider),
+            raw,
+        )
 
     async def list_service_providers_all(
         self,
@@ -559,7 +578,9 @@ class AsyncSamlApi:
             self._client,
             _call_create_service_provider(self._client, self._scope, body),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode(
+            "saml.create_service_provider", models.SamlServiceProvider.model_validate, raw
+        )
 
     async def get_service_provider(self, sp_id: str) -> models.SamlServiceProvider:
         """``GET /api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}``"""
@@ -567,7 +588,7 @@ class AsyncSamlApi:
             self._client,
             _call_get_service_provider(self._client, self._scope, sp_id),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode("saml.get_service_provider", models.SamlServiceProvider.model_validate, raw)
 
     async def update_service_provider(
         self,
@@ -601,7 +622,9 @@ class AsyncSamlApi:
             self._client,
             _call_update_service_provider(self._client, self._scope, sp_id, body),
         )
-        return models.SamlServiceProvider.model_validate(raw)
+        return decode(
+            "saml.update_service_provider", models.SamlServiceProvider.model_validate, raw
+        )
 
     async def delete_service_provider(self, sp_id: str) -> None:
         """``DELETE
@@ -639,7 +662,7 @@ class AsyncSamlApi:
             self._client,
             _call_parse_sp_metadata(self._client, self._scope, body),
         )
-        return models.SamlSpMetadataDraft.model_validate(raw)
+        return decode("saml.parse_sp_metadata", models.SamlSpMetadataDraft.model_validate, raw)
 
     async def list_idp_credentials(self) -> builtins.list[models.SamlIdpCredential]:
         """``GET /api/v1/tenants/{tenant_id}/saml/idp-credentials``"""
@@ -647,7 +670,11 @@ class AsyncSamlApi:
             self._client,
             _call_list_idp_credentials(self._client, self._scope),
         )
-        return [models.SamlIdpCredential.model_validate(item) for item in raw or []]
+        return decode(
+            "saml.list_idp_credentials",
+            lambda items: [models.SamlIdpCredential.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def issue_idp_credential(
         self,
@@ -665,7 +692,7 @@ class AsyncSamlApi:
             self._client,
             _call_issue_idp_credential(self._client, self._scope, body),
         )
-        return models.SamlIdpCredential.model_validate(raw)
+        return decode("saml.issue_idp_credential", models.SamlIdpCredential.model_validate, raw)
 
     async def promote_idp_credential(self, credential_id: str) -> models.SamlIdpCredentialPromotion:
         """``POST
@@ -682,7 +709,9 @@ class AsyncSamlApi:
             self._client,
             _call_promote_idp_credential(self._client, self._scope, credential_id),
         )
-        return models.SamlIdpCredentialPromotion.model_validate(raw)
+        return decode(
+            "saml.promote_idp_credential", models.SamlIdpCredentialPromotion.model_validate, raw
+        )
 
     async def retire_idp_credential(self, credential_id: str) -> models.SamlIdpCredential:
         """``POST
@@ -701,4 +730,4 @@ class AsyncSamlApi:
             self._client,
             _call_retire_idp_credential(self._client, self._scope, credential_id),
         )
-        return models.SamlIdpCredential.model_validate(raw)
+        return decode("saml.retire_idp_credential", models.SamlIdpCredential.model_validate, raw)
