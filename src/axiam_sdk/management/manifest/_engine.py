@@ -17,10 +17,15 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
 
-from axiam_sdk._errors import NetworkError
+from axiam_sdk._errors import AuthError, AuthzError, NetworkError
 from axiam_sdk._send_mark import one_session
 from axiam_sdk.management import models
-from axiam_sdk.management._errors import ConflictError, NotFoundError, local_refusal
+from axiam_sdk.management._errors import (
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+    local_refusal,
+)
 from axiam_sdk.management._page import PageRequest
 from axiam_sdk.management.manifest._plan import (
     AppliedStep,
@@ -83,25 +88,53 @@ async def _unassigned_async(unassign: Callable[..., Awaitable[None]], *args: Any
     return True
 
 
-async def _restore_uncancelled(
-    restore: Callable[[], Awaitable[None]], limit: float
-) -> BaseException | None:
-    """Run the restore of a rebind where cancelling the caller cannot stop it, for at most
-    ``limit`` seconds, and return its error.
+async def _uncancelled(
+    run: Callable[[], Awaitable[Any]], limit: float
+) -> tuple[asyncio.Future[Any], asyncio.CancelledError | None]:
+    """Run a request of a rebind where cancelling the caller cannot stop it, and wait for it.
 
-    It runs in a task of its own and is only waited for. A ``CancelledError`` that arrives
-    meanwhile is raised once the restore has ended."""
-    task = asyncio.ensure_future(asyncio.wait_for(restore(), limit))
+    Returns the finished task and the caller's cancellation, if one arrived meanwhile. From
+    that moment the request has ``limit`` seconds left, so that a server that never answers
+    does not hold the caller."""
+    loop = asyncio.get_running_loop()
+    task = asyncio.ensure_future(run())
     cancelled: asyncio.CancelledError | None = None
+    end: float | None = None
     while not task.done():
         try:
-            await asyncio.wait({task})
+            await asyncio.wait({task}, timeout=None if end is None else max(0, end - loop.time()))
         except asyncio.CancelledError as err:
             cancelled = err
-    failure = asyncio.CancelledError() if task.cancelled() else task.exception()
-    if cancelled is not None:
-        raise cancelled
-    return failure
+            if end is None:
+                end = loop.time() + limit
+        if end is not None and not task.done() and loop.time() >= end:
+            task.cancel()
+            end = None
+    return task, cancelled
+
+
+def _failure(task: asyncio.Future[Any]) -> BaseException | None:
+    """What a finished task raised, or a ``CancelledError`` if it was given up."""
+    return asyncio.CancelledError() if task.cancelled() else task.exception()
+
+
+async def _restore_uncancelled(
+    restore: Callable[[], Awaitable[None]], limit: float
+) -> tuple[BaseException | None, asyncio.CancelledError | None]:
+    """Run the restore of a rebind where cancelling the caller cannot stop it, for at most
+    ``limit`` seconds. Returns its error, and the cancellation that arrived meanwhile."""
+    task, cancelled = await _uncancelled(lambda: asyncio.wait_for(restore(), limit), limit)
+    return _failure(task), cancelled
+
+
+def _refused(err: BaseException | None) -> bool:
+    """Whether an unassign's error says for certain that the binding was not removed: AXIAM or
+    the SDK refused it. A ``404`` that is not AXIAM's, a timeout, a ``408`` or a ``5xx`` says
+    nothing."""
+    if isinstance(err, (AuthError, AuthzError, ValidationError, ConflictError)):
+        return True
+    status = getattr(err, "_status", 0)
+    return 400 <= status < 500 and status != 408
 
 
 def _note_nothing_held(err: Exception) -> None:
@@ -1908,8 +1941,14 @@ class AsyncManifestApi:
     async def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
         """Async twin of :meth:`ManifestApi._rebind_role`.
 
-        Cancelling the caller does not stop the restore (see
-        :func:`_restore_uncancelled`); ``CancelledError`` is raised after it."""
+        Cancelling the caller does not leave the subject without the role (CONTRACT
+        §27.6.1, contract 1.76). The unassign is waited for, and the previous binding is
+        restored unless the answer says that nothing was removed; a cancelled assign is
+        followed by the restore. ``CancelledError`` is raised afterwards. Such a caller
+        gets no report, so a pair that ends without the binding is logged.
+
+        Closing the client, signing out or signing in as somebody else ends the pair: what
+        is left of it is refused locally. Await ``apply`` before doing one of these."""
         c = self._client
         role_id = r.roles[p["role"]]
         new_resource_id = _resource_step_id(r, p["resource"])
@@ -1944,23 +1983,51 @@ class AsyncManifestApi:
             await assign(previous_resource_id, p["previous_inherit"])
 
         limit = c._session.deadline
-        try:
-            held = await _unassigned_async(unassign, role_id, subject_id, previous_resource_id)
-        except asyncio.CancelledError:
-            # The server may have carried the unassign out. A refused restore means it had not.
-            await _restore_uncancelled(restore, limit)
-            raise
+
+        def lost() -> None:
+            c._logger.error(
+                "axiam_sdk: apply was cancelled and a role rebind ended without the binding, "
+                "or not knowing: role=%s %s=%s resource=%s",
+                role_id,
+                id_field,
+                subject_id,
+                previous_resource_id,
+            )
+
+        async def put_back() -> None:
+            """Restore for a cancelled caller. ``409``: the binding was never removed."""
+            err, _ = await _restore_uncancelled(restore, limit)
+            if err is not None and not isinstance(err, ConflictError):
+                lost()
+
+        removal, cancelled = await _uncancelled(
+            lambda: _unassigned_async(unassign, role_id, subject_id, previous_resource_id), limit
+        )
+        if cancelled is not None:
+            err = _failure(removal)
+            if err is None and not removal.result():
+                lost()  # AXIAM's 404: it was gone already, and nothing is restored
+            elif not _refused(err):
+                await put_back()
+            raise cancelled
+        held = removal.result()
         try:
             await assign(new_resource_id, p["inherit"])
         except asyncio.CancelledError:
             if held:
-                await _restore_uncancelled(restore, limit)
+                await put_back()
+            else:
+                lost()
             raise
         except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
             if not held:  # this run removed nothing: nothing to restore
                 _note_nothing_held(err)
                 raise
-            restore_err = await _restore_uncancelled(restore, limit)
+            restore_err, cancelled = await _restore_uncancelled(restore, limit)
+            if cancelled is not None:
+                if restore_err is not None and not isinstance(restore_err, ConflictError):
+                    lost()
+                raise cancelled from err
             restored = restore_err is None
             restored_word = (
                 "restored" if restored else "NOT restored — the subject now holds no such role"
