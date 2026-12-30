@@ -213,7 +213,9 @@ class PrivacyApi:
 
         Returns the export as the bytes received: personal data. **The link
         works once** and the call is never retried: store the bytes, and
-        request a new export if the answer was lost.
+        request a new export if the answer was lost. The client's
+        ``timeout`` bounds the whole request, the transfer included: a large
+        export can need a longer one.
         """
         raw = send_management(
             self._client,
@@ -319,7 +321,9 @@ class AsyncPrivacyApi:
 
         Returns the export as the bytes received: personal data. **The link
         works once** and the call is never retried: store the bytes, and
-        request a new export if the answer was lost.
+        request a new export if the answer was lost. The client's
+        ``timeout`` bounds the whole request, the transfer included: a large
+        export can need a longer one.
         """
         raw = await send_management_async(
             self._client,

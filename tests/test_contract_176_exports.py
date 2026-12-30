@@ -147,3 +147,48 @@ def test_no_error_repeats_a_broker_url(url: str) -> None:
     text = "".join(traceback.format_exception(caught.value))
     assert password not in text
     assert caught.value.__context__ is None
+
+
+def _rendered(error: BaseException) -> str:
+    """Everything an application could print of ``error``: chain, context and debug forms."""
+    seen: list[str] = []
+    link: BaseException | None = error
+    while link is not None:
+        seen += [str(link), repr(link), repr(vars(link))]
+        link = link.__cause__ or link.__context__
+    return "".join(seen + traceback.format_exception(error))
+
+
+@pytest.mark.parametrize(
+    "fault", [httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadTimeout]
+)
+def test_no_error_of_a_download_holds_the_token(fault: type[httpx.TransportError]) -> None:
+    token = "t" + secrets.token_hex(16)
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise fault(f"failed for {request.url}", request=request)
+
+    with with_client() as (router, client):
+        router.get(f"{BASE_URL}/api/v1/account/export/{token}").mock(side_effect=fail)
+        with pytest.raises(NetworkError) as caught:
+            client.privacy.download_export(token)
+    assert token not in _rendered(caught.value)
+
+
+@pytest.mark.parametrize("fault", [httpx.ConnectError, httpx.ReadTimeout])
+def test_no_error_of_an_async_download_holds_the_token(
+    fault: type[httpx.TransportError],
+) -> None:
+    token = "t" + secrets.token_hex(16)
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise fault(f"failed for {request.url}", request=request)
+
+    async def run() -> BaseException:
+        async with with_async_client() as (router, client):
+            router.get(f"{BASE_URL}/api/v1/account/export/{token}").mock(side_effect=fail)
+            with pytest.raises(NetworkError) as caught:
+                await client.privacy.download_export(token)
+            return caught.value
+
+    assert token not in _rendered(asyncio.run(run()))

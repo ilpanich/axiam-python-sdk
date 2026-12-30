@@ -255,7 +255,9 @@ class TenantsApi:
 
         Returns the audit trail (NDJSON) as the bytes received: personal
         data. The whole trail is held in memory; for a very large one,
-        request the route directly and stream it.
+        request the route directly and stream it. The client's ``timeout``
+        bounds the whole request, the transfer included: a large export can
+        need a longer one.
         """
         raw = send_management(
             self._client,
@@ -357,7 +359,9 @@ class AsyncTenantsApi:
 
         Returns the audit trail (NDJSON) as the bytes received: personal
         data. The whole trail is held in memory; for a very large one,
-        request the route directly and stream it.
+        request the route directly and stream it. The client's ``timeout``
+        bounds the whole request, the transfer included: a large export can
+        need a longer one.
         """
         raw = await send_management_async(
             self._client,

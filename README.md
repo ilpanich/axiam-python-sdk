@@ -76,7 +76,8 @@ against an older server.
 - **Exports return their content.** `privacy.download_export` and `tenants.export_audit` return
   `bytes`, the body as received. Both hold personal data. The personal download link works once
   and the call is never retried: store the bytes, and request a new export if the answer was
-  lost. The audit trail is held in memory.
+  lost. The audit trail is held in memory. The client's `timeout` bounds the whole request, the
+  transfer included (connect plus read): a large export can need a longer one.
 
   ```python
   exported = client.privacy.download_export(token)

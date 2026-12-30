@@ -1300,11 +1300,14 @@ RAW_BODY_NOTES = {
     "privacy.download_export": (
         "Returns the export as the bytes received: personal data. **The link works once** and "
         "the call is never retried: store the bytes, and request a new export if the answer was "
-        "lost."
+        "lost. The client's ``timeout`` bounds the whole request, the transfer included: a large "
+        "export can need a longer one."
     ),
     "tenants.export_audit": (
         "Returns the audit trail (NDJSON) as the bytes received: personal data. The whole trail "
-        "is held in memory; for a very large one, request the route directly and stream it."
+        "is held in memory; for a very large one, request the route directly and stream it. The "
+        "client's ``timeout`` bounds the whole request, the transfer included: a large export can "
+        "need a longer one."
     ),
 }
 
