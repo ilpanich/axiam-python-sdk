@@ -5,6 +5,7 @@ without the ``tenant_scope``."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import threading
 from typing import Any
@@ -149,3 +150,39 @@ async def test_the_gate_is_released_when_a_run_fails() -> None:
             pass
 
     await asyncio.wait_for(asyncio.create_task(next_run()), 5)
+
+
+async def test_a_task_created_inside_a_run_waits_like_any_other() -> None:
+    gate = RunGate()
+    entered = asyncio.Event()
+
+    async def child() -> None:
+        async with gate.task():
+            entered.set()
+
+    async with gate.task():
+        task = asyncio.create_task(child())
+        await asyncio.sleep(0.05)
+        assert not entered.is_set()
+    await asyncio.wait_for(task, 5)
+
+
+def test_a_run_left_pending_on_a_closed_loop_releases_the_gate() -> None:
+    gate = RunGate()
+
+    async def pending() -> None:
+        async with gate.task():
+            await asyncio.get_running_loop().create_future()
+
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(pending())
+    loop.run_until_complete(asyncio.sleep(0.02))
+    loop.close()
+    del task
+    gc.collect()
+
+    async def next_run() -> None:
+        async with gate.task():
+            pass
+
+    asyncio.run(asyncio.wait_for(next_run(), 2))
