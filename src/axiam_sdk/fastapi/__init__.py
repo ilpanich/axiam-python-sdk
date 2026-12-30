@@ -1158,7 +1158,7 @@ def oidc_login_router(
         except AuthError as exc:
             # AuthError (including OAuthProtocolError and every §12.4 reason
             # code): a login that cannot be proven is a failed login.
-            _LOGGER.info("axiam_sdk: the code exchange failed (%s)", exc.message)
+            _LOGGER.info("axiam_sdk: the code exchange failed (%r)", exc.message)
             return _error_response(
                 _OIDC_AUTH_FAILED_STATUS,
                 _oidc_auth_failed_detail(public_failure(getattr(exc, "error", None))),

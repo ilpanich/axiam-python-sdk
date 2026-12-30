@@ -308,7 +308,7 @@ def oidc_login_views(
         except AuthError as exc:
             # AuthError (including OAuthProtocolError and every §12.4
             # reason code): a login that cannot be proven is a failed login.
-            _LOGGER.info("axiam_sdk: the code exchange failed (%s)", exc.message)
+            _LOGGER.info("axiam_sdk: the code exchange failed (%r)", exc.message)
             code_of = public_failure(getattr(exc, "error", None))
             return JsonResponse(
                 {"error": "authentication_failed", "message": code_of},

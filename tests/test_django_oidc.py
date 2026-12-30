@@ -10,10 +10,12 @@ returned ``(login_view, callback_view)`` pair as plain functions against a
 from __future__ import annotations
 
 import json
+import logging
 from urllib.parse import parse_qs, urlsplit
 
 import django
 import httpx
+import pytest
 import respx
 from django.conf import settings as django_settings
 from django.http import HttpResponseRedirect, JsonResponse
@@ -291,3 +293,34 @@ def test_login_and_callback_share_the_same_default_store(respx_mock: respx.MockR
         )
     )
     assert response.status_code == 503
+
+
+def test_callback_view_logs_outside_text_without_control_characters(
+    respx_mock: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    _mock_discovery(respx_mock)
+    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": "a\r\nforged line"}
+        )
+    )
+    client = AxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    store = MemoryOidcStateStore()
+    login_view, callback_view = oidc_login_views(
+        client, redirect_uri=REDIRECT_URI, store=store, tenant_id=TENANT_ID
+    )
+    login_response = login_view(RequestFactory().get("/oidc/login"))
+    state = parse_qs(urlsplit(login_response.headers["Location"]).query)["state"][0]
+
+    with caplog.at_level(logging.DEBUG, logger="axiam_sdk"):
+        callback_view(
+            RequestFactory().get(
+                "/oidc/callback",
+                {"state": state, "code": "c"},
+                HTTP_COOKIE=_binding_cookie(login_response),
+            )
+        )
+
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("axiam_sdk")]
+    assert any("forged line" in line for line in lines)
+    assert not any("\r" in line or "\n" in line for line in lines)
