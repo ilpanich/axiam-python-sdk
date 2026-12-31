@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -153,7 +154,11 @@ class NotificationRulesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.NotificationRuleResponse)
+        return decode(
+            "notification_rules.list",
+            lambda page: page_of(page, models.NotificationRuleResponse),
+            raw,
+        )
 
     def list_all(
         self,
@@ -178,7 +183,9 @@ class NotificationRulesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode(
+            "notification_rules.create", models.NotificationRuleResponse.model_validate, raw
+        )
 
     def get(self, id: str) -> models.NotificationRuleResponse:
         """``GET /api/v1/notification-rules/{id}``"""
@@ -186,7 +193,7 @@ class NotificationRulesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode("notification_rules.get", models.NotificationRuleResponse.model_validate, raw)
 
     def update(
         self,
@@ -202,7 +209,9 @@ class NotificationRulesApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode(
+            "notification_rules.update", models.NotificationRuleResponse.model_validate, raw
+        )
 
     def delete(self, id: str) -> None:
         """``DELETE /api/v1/notification-rules/{id}``
@@ -236,7 +245,11 @@ class AsyncNotificationRulesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.NotificationRuleResponse)
+        return decode(
+            "notification_rules.list",
+            lambda page: page_of(page, models.NotificationRuleResponse),
+            raw,
+        )
 
     async def list_all(
         self,
@@ -264,7 +277,9 @@ class AsyncNotificationRulesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode(
+            "notification_rules.create", models.NotificationRuleResponse.model_validate, raw
+        )
 
     async def get(self, id: str) -> models.NotificationRuleResponse:
         """``GET /api/v1/notification-rules/{id}``"""
@@ -272,7 +287,7 @@ class AsyncNotificationRulesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode("notification_rules.get", models.NotificationRuleResponse.model_validate, raw)
 
     async def update(
         self,
@@ -288,7 +303,9 @@ class AsyncNotificationRulesApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.NotificationRuleResponse.model_validate(raw)
+        return decode(
+            "notification_rules.update", models.NotificationRuleResponse.model_validate, raw
+        )
 
     async def delete(self, id: str) -> None:
         """``DELETE /api/v1/notification-rules/{id}``

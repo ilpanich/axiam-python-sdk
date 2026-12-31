@@ -83,7 +83,7 @@ def test_the_consumer_keeps_a_nonce_longer_than_the_window(monkeypatch: pytest.M
                 b"k" * 32,
                 lambda event: None,  # type: ignore[arg-type,return-value]
                 message_type="audit_event",
-                tenant_id="t",
+                tenant_id="11111111-1111-4111-8111-111111111111",
                 skew_seconds=300,
             )
 

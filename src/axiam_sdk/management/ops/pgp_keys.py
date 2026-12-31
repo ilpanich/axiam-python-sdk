@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -172,7 +173,7 @@ class PgpKeysApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.PgpKey)
+        return decode("pgp_keys.list", lambda page: page_of(page, models.PgpKey), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.PgpKey]:
         """Walk ``pgp_keys.list`` to exhaustion, concatenating every page.
@@ -198,7 +199,7 @@ class PgpKeysApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedPgpKey.model_validate(raw)
+        return decode("pgp_keys.generate", models.GeneratedPgpKey.model_validate, raw)
 
     def get(self, id: str) -> models.PgpKey:
         """``GET /api/v1/pgp-keys/{id}``"""
@@ -206,7 +207,7 @@ class PgpKeysApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.PgpKey.model_validate(raw)
+        return decode("pgp_keys.get", models.PgpKey.model_validate, raw)
 
     def revoke(self, id: str) -> None:
         """``POST /api/v1/pgp-keys/{id}/revoke``
@@ -229,7 +230,7 @@ class PgpKeysApi:
             self._client,
             _call_encrypt(self._client, self._scope, id, body),
         )
-        return models.EncryptedExport.model_validate(raw)
+        return decode("pgp_keys.encrypt", models.EncryptedExport.model_validate, raw)
 
     def sign_audit_batch(self, body: models.SignAuditBatchRequest) -> models.SignedAuditBatch:
         """``POST /api/v1/pgp-keys/sign-audit-batch``
@@ -241,7 +242,7 @@ class PgpKeysApi:
             self._client,
             _call_sign_audit_batch(self._client, self._scope, body),
         )
-        return models.SignedAuditBatch.model_validate(raw)
+        return decode("pgp_keys.sign_audit_batch", models.SignedAuditBatch.model_validate, raw)
 
 
 class AsyncPgpKeysApi:
@@ -264,7 +265,7 @@ class AsyncPgpKeysApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.PgpKey)
+        return decode("pgp_keys.list", lambda page: page_of(page, models.PgpKey), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.PgpKey]:
         """Walk ``pgp_keys.list`` to exhaustion, concatenating every page.
@@ -290,7 +291,7 @@ class AsyncPgpKeysApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedPgpKey.model_validate(raw)
+        return decode("pgp_keys.generate", models.GeneratedPgpKey.model_validate, raw)
 
     async def get(self, id: str) -> models.PgpKey:
         """``GET /api/v1/pgp-keys/{id}``"""
@@ -298,7 +299,7 @@ class AsyncPgpKeysApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.PgpKey.model_validate(raw)
+        return decode("pgp_keys.get", models.PgpKey.model_validate, raw)
 
     async def revoke(self, id: str) -> None:
         """``POST /api/v1/pgp-keys/{id}/revoke``
@@ -321,7 +322,7 @@ class AsyncPgpKeysApi:
             self._client,
             _call_encrypt(self._client, self._scope, id, body),
         )
-        return models.EncryptedExport.model_validate(raw)
+        return decode("pgp_keys.encrypt", models.EncryptedExport.model_validate, raw)
 
     async def sign_audit_batch(self, body: models.SignAuditBatchRequest) -> models.SignedAuditBatch:
         """``POST /api/v1/pgp-keys/sign-audit-batch``
@@ -333,4 +334,4 @@ class AsyncPgpKeysApi:
             self._client,
             _call_sign_audit_batch(self._client, self._scope, body),
         )
-        return models.SignedAuditBatch.model_validate(raw)
+        return decode("pgp_keys.sign_audit_batch", models.SignedAuditBatch.model_validate, raw)

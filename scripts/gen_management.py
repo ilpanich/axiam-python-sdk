@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the CONTRACT §27 management surface for the Python SDK.
 
-Reads ``management-registry.json`` (the 206 operations across 29 namespaces,
+Reads ``management-registry.json`` (the 216 operations across 30 namespaces,
 maintained in ``ilpanich/axiam`` and vendored here) plus ``openapi.json`` for the
 schemas those operations carry, and writes:
 
@@ -10,7 +10,7 @@ schemas those operations carry, and writes:
   namespace, in a sync and an async form;
 - ``src/axiam_sdk/management/ops/__init__.py`` — the accessors the clients mix in;
 - ``tests/test_management_surface_generated.py`` — one conformance case per
-  operation, plus the §27.9 assertion that all 206 are reached.
+  operation, plus the §27.9 assertion that all 216 are reached.
 
 Run with ``--check`` to verify the committed output is current; that is what CI
 runs, so a registry change that is not regenerated fails the build rather than
@@ -758,6 +758,17 @@ DEFAULT_FALSE_FIELDS = {"allow_sha1_signatures", "manages_accounts", "single_use
 #: up to 1.7.1.
 DEFAULT_EMPTY_LIST_FIELDS = {"allowed_client_ids"}
 
+#: Optional arrays that read as empty when the member is absent (CONTRACT §27.18
+#: (c), contract 1.76): a server older than it sends none.
+ABSENT_IS_EMPTY_FIELDS = {"address_history"}
+
+#: Personal data that stays out of ``repr`` and ``str`` (CONTRACT §27.18 (c)):
+#: the addresses of a lock report. The values themselves are kept.
+NOT_IN_REPR = {
+    ("AccountLockReport", name)
+    for name in ("address_history", "current_email", "new_email", "old_email")
+} | {("AddressChange", name) for name in ("new_email", "old_email")}
+
 
 def field_lines(
     name: str,
@@ -766,6 +777,7 @@ def field_lines(
     required: bool,
     secret: bool,
     explicit_null: bool = False,
+    hidden: bool = False,
 ) -> list[str]:
     """One model field: its annotation, default and attribute docstring."""
     annotation = "SecretStr" if secret else py_type(schema)
@@ -773,7 +785,9 @@ def field_lines(
     alias = f'Field(alias="{name}")' if ident != name else None
     default_true = required and name in DEFAULT_TRUE_FIELDS
     default_false = required and name in DEFAULT_FALSE_FIELDS
-    default_empty = required and name in DEFAULT_EMPTY_LIST_FIELDS
+    default_empty = (required and name in DEFAULT_EMPTY_LIST_FIELDS) or (
+        name in ABSENT_IS_EMPTY_FIELDS
+    )
 
     if default_true:
         default = f' = Field(default=True, alias="{name}")' if alias else " = True"
@@ -793,7 +807,17 @@ def field_lines(
         annotation = f"{annotation} | None"
         default = f' = Field(default=None, alias="{name}")' if alias else " = None"
 
+    if hidden:
+        if default.startswith(" = Field("):
+            default = default[:-1] + ", repr=False)"
+        elif default:
+            default = f" = Field({default[3:]}, repr=False)"
+        else:
+            default = " = Field(repr=False)"
+
     text = schema.get("description") or f"``{name}``."
+    if hidden:
+        text += "\n\nPersonal data: left out of ``repr`` and ``str``."
     if default_true:
         text += (
             "\n\n**Defaults to ``True`` when absent from the wire**, even though the "
@@ -908,6 +932,7 @@ def emit_model_class(
                 required=pname in required,
                 secret=pname in secrets,
                 explicit_null=(class_name, pname) in EXPLICIT_NULL_FIELDS,
+                hidden=(class_name, pname) in NOT_IN_REPR,
             )
         )
         lines.append("")
@@ -1270,22 +1295,49 @@ def is_union(name: str) -> bool:
     return bool(discriminated(SCHEMAS.get(name, {})))
 
 
-def response_expr(op: dict[str, Any], raw: str) -> tuple[str, str]:
-    """The declared return type and the expression producing it from ``raw``."""
+#: What the docstring of a raw-body operation says beyond the server's own text.
+RAW_BODY_NOTES = {
+    "privacy.download_export": (
+        "Returns the export as the bytes received: personal data. **The link works once** and "
+        "the call is never retried: store the bytes, and request a new export if the answer was "
+        "lost. The client's ``timeout`` bounds the whole request, the transfer included: a large "
+        "export can need a longer one."
+    ),
+    "tenants.export_audit": (
+        "Returns the audit trail (NDJSON) as the bytes received: personal data. The whole trail "
+        "is held in memory; for a very large one, request the route directly and stream it. The "
+        "client's ``timeout`` bounds the whole request, the transfer included: a large export can "
+        "need a longer one."
+    ),
+}
+
+
+#: A ``GET`` that spends a single-use token in its URL (§16.2), and what its docstring adds.
+SECRET_URL_NOTES = {
+    "privacy.cancel_delete": "**The link works once** and the call is never retried.",
+}
+
+
+def response_expr(op: dict[str, Any], raw: str, operation: str) -> tuple[str, str]:
+    """The declared return type and the expression producing it from ``raw``.
+
+    Every expression goes through ``decode``: an answer it cannot read raises a
+    ``NetworkError`` naming ``operation``, never pydantic's error, which quotes input.
+    """
     kind, schema = op["response"]["kind"], op["response"]["schema"]
     if kind == "none":
         return "None", ""
+    if kind == "bytes":
+        return "bytes", f"bytes({raw})"
+    if kind not in ("object", "array", "page"):
+        raise NotImplementedError(f"{operation}: unknown response kind {kind!r}")
     model = f"models.{pascal(schema)}"
+    ret = model
     if is_union(schema):
         # A discriminated union is an `Annotated` alias, not a class: it has no
         # `.model_validate`, so pydantic validates it through a TypeAdapter,
         # built once at import in models.py rather than per call.
-        adapter = f"models.{pascal(schema)}Adapter"
-        if kind == "array":
-            return (
-                f"builtins.list[{model}]",
-                f"[{adapter}.validate_python(item) for item in {raw} or []]",
-            )
+        read = f"models.{pascal(schema)}Adapter.validate_python"
         if kind == "page":
             raise NotImplementedError(
                 f"{op['summary']}: a paginated response whose item schema is a discriminated "
@@ -1293,15 +1345,15 @@ def response_expr(op: dict[str, Any], raw: str) -> tuple[str, str]:
                 f"_page.py and teach response_expr about it rather than shipping a call "
                 f"to a helper that is not there."
             )
-        return model, f"{adapter}.validate_python({raw})"
+    else:
+        read = f"{model}.model_validate"
     if kind == "array":
-        return (
-            f"builtins.list[{model}]",
-            f"[{model}.model_validate(item) for item in {raw} or []]",
-        )
-    if kind == "page":
-        return f"Page[{model}]", f"page_of({raw}, {model})"
-    return model, f"{model}.model_validate({raw})"
+        ret = f"builtins.list[{model}]"
+        read = f"lambda items: [{read}(item) for item in items or []]"
+    elif kind == "page":
+        ret = f"Page[{model}]"
+        read = f"lambda page: page_of(page, {model})"
+    return ret, f'decode("{operation}", {read}, {raw})'
 
 
 def operation_signature(
@@ -1361,7 +1413,9 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
             )
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
         else:
-            prelude.append(f'    {safe(name)} = quote({safe(name)}, safe="")')
+            prelude.append(
+                f'    {safe(name)} = path_segment({safe(name)}, "{name}", "{canonical}")'
+            )
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
 
     required_q, optional_q = split_query(op)
@@ -1401,6 +1455,12 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         lines.append(f"    _checks.{PRECHECKS[canonical]}(body)")
     lines.append("    return ManagementCall(")
     lines.append(f'        operation="{canonical}",')
+    if op["response"]["kind"] == "bytes":
+        lines.append("        raw=True,")
+    if canonical in SECRET_URL_NOTES:
+        lines.append("        secret_url=True,")
+    if op["authenticated"] is False:
+        lines.append("        anonymous=True,")
     lines.append(f'        method="{op["method"]}",')
     lines.append(f'        path_template="{op["path"]}",')
     lines.append(f'        path=f"{route}",' if "{" in route else f'        path="{route}",')
@@ -1447,6 +1507,12 @@ def operation_doc(op: dict[str, Any], canonical: str = "") -> str:
             "\n\nNot retried on failure (§27.4 rule 8): every write on this surface is "
             "issued exactly once, including the ones that look idempotent."
         )
+    if canonical in RAW_BODY_NOTES:
+        text += "\n\n" + RAW_BODY_NOTES[canonical]
+    if canonical in SECRET_URL_NOTES:
+        text += "\n\n" + SECRET_URL_NOTES[canonical]
+    if op["authenticated"] is False:
+        text += "\n\nThis call needs no session."
     return text
 
 
@@ -1528,7 +1594,7 @@ def emit_handle(namespace: str, nsdef: dict[str, Any], *, is_async: bool) -> lis
     for opname, op in ops.items():
         args = operation_signature(namespace, opname, op)
         method = safe(opname)
-        ret, expr = response_expr(op, "raw")
+        ret, expr = response_expr(op, "raw", f"{namespace}.{opname}")
         forward = ", ".join(n for n, _, _ in args)
         call = f"_call_{method}(self._client, self._scope{', ' + forward if forward else ''})"
 
@@ -1616,7 +1682,11 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         if n in rendered
     ]
     page_types = [n for n in ("PageRequest", "Page") if n in rendered]
-    scope_names = [n for n in ("require_uuid", "resolve_org", "resolve_tenant") if n in rendered]
+    scope_names = [
+        n
+        for n in ("path_segment", "require_uuid", "resolve_org", "resolve_tenant")
+        if n in rendered
+    ]
     needs_secret = "SecretStr" in rendered
     needs_step_up = "step_up_body(" in rendered
 
@@ -1637,13 +1707,13 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         stdlib.append("from typing import TYPE_CHECKING, " + ", ".join(typing_names))
     else:
         stdlib.append("from typing import TYPE_CHECKING")
-    if "quote(" in rendered:
-        stdlib.append("from urllib.parse import quote")
     # isort puts every `import x` above every `from x import y`, so the two
     # groups are sorted separately rather than as one list of strings.
     imports.extend(sorted(plain))
     imports.extend(sorted(stdlib))
     imports.append("")
+    if "decode(" in rendered:
+        imports.append("from axiam_sdk._decode import decode")
     if "_checks." in rendered and "models." in rendered:
         imports.append("from axiam_sdk.management import _checks, models")
     elif "models." in rendered:
@@ -1693,7 +1763,7 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
 INDEX_DOC = '''"""One handle per §27 namespace, and the accessors that reach them.
 
 §27.2 makes this namespacing normative rather than stylistic: nineteen namespaces
-have a ``list`` and nineteen a ``get``, so flattening 206 operations onto the
+have a ``list`` and nineteen a ``get``, so flattening 216 operations onto the
 client would need a disambiguating prefix invented once per operation -- and
 would bury the eight §1 methods most callers actually want under twenty times
 as many they do not.
@@ -1873,6 +1943,8 @@ def example_response(op: dict[str, Any]) -> str:
     kind, schema = op["response"]["kind"], op["response"]["schema"]
     if kind == "none":
         return "None"
+    if kind == "bytes":
+        return repr({"exported": True})
     # `repr`, not `json.dumps`: this literal is pasted into a Python test module,
     # where JSON's `true`/`null` are NameErrors.
     one = example_json(SCHEMAS.get(schema, {}))
@@ -2083,7 +2155,7 @@ def emit_test() -> str:
     out.append("def test_generated_surface_covers_the_registry() -> None:")
     out.extend(
         docstring(
-            "§27.9: a partial regeneration must fail here, not ship 195 of 206.\n\nAsserting "
+            "§27.9: a partial regeneration must fail here, not ship 195 of 216.\n\nAsserting "
             "the whole set rather than the count catches a regeneration that dropped one "
             "operation and gained another.",
             "    ",

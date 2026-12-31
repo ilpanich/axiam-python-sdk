@@ -174,3 +174,28 @@ def encode_redirect_location(destination: str) -> str:
                 char = "\ufffd"
             out.extend(f"%{byte:02X}" for byte in char.encode("utf-8"))
     return "".join(out)
+
+
+#: The error codes of RFC 6749 §4.1.2.1 and §5.2: the only words of a failed sign-in that the
+#: login glue repeats to the browser.
+_OAUTH_ERROR_CODES = frozenset(
+    {
+        "access_denied",
+        "invalid_client",
+        "invalid_grant",
+        "invalid_request",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "unsupported_response_type",
+    }
+)
+
+
+def public_failure(code: object) -> str:
+    """``code`` if it is an RFC 6749 error code, else a fixed text."""
+    if isinstance(code, str) and code in _OAUTH_ERROR_CODES:
+        return code
+    return "the sign-in failed"

@@ -15,6 +15,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -178,7 +179,9 @@ class ScimTargetsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ScimTargetResponse)
+        return decode(
+            "scim_targets.list", lambda page: page_of(page, models.ScimTargetResponse), raw
+        )
 
     def list_all(
         self,
@@ -210,7 +213,7 @@ class ScimTargetsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.create", models.ScimTargetResponse.model_validate, raw)
 
     def get(self, id: str) -> models.ScimTargetResponse:
         """``GET /api/v1/scim-targets/{id}``"""
@@ -218,7 +221,7 @@ class ScimTargetsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.get", models.ScimTargetResponse.model_validate, raw)
 
     def update(self, id: str, body: models.ScimTargetInput) -> models.ScimTargetResponse:
         """``PUT /api/v1/scim-targets/{id}``
@@ -248,7 +251,7 @@ class ScimTargetsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.update", models.ScimTargetResponse.model_validate, raw)
 
     def delete(self, id: str) -> None:
         """``DELETE /api/v1/scim-targets/{id}``
@@ -281,7 +284,7 @@ class ScimTargetsApi:
             self._client,
             _call_reconcile(self._client, self._scope, id),
         )
-        return models.ScimReconcileAccepted.model_validate(raw)
+        return decode("scim_targets.reconcile", models.ScimReconcileAccepted.model_validate, raw)
 
 
 class AsyncScimTargetsApi:
@@ -307,7 +310,9 @@ class AsyncScimTargetsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ScimTargetResponse)
+        return decode(
+            "scim_targets.list", lambda page: page_of(page, models.ScimTargetResponse), raw
+        )
 
     async def list_all(
         self,
@@ -339,7 +344,7 @@ class AsyncScimTargetsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.create", models.ScimTargetResponse.model_validate, raw)
 
     async def get(self, id: str) -> models.ScimTargetResponse:
         """``GET /api/v1/scim-targets/{id}``"""
@@ -347,7 +352,7 @@ class AsyncScimTargetsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.get", models.ScimTargetResponse.model_validate, raw)
 
     async def update(self, id: str, body: models.ScimTargetInput) -> models.ScimTargetResponse:
         """``PUT /api/v1/scim-targets/{id}``
@@ -377,7 +382,7 @@ class AsyncScimTargetsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.ScimTargetResponse.model_validate(raw)
+        return decode("scim_targets.update", models.ScimTargetResponse.model_validate, raw)
 
     async def delete(self, id: str) -> None:
         """``DELETE /api/v1/scim-targets/{id}``
@@ -410,4 +415,4 @@ class AsyncScimTargetsApi:
             self._client,
             _call_reconcile(self._client, self._scope, id),
         )
-        return models.ScimReconcileAccepted.model_validate(raw)
+        return decode("scim_targets.reconcile", models.ScimReconcileAccepted.model_validate, raw)

@@ -27,10 +27,8 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.75** (see the changelog for what it adds: a logout succeeds only on
-`204`, the webhook header rules, `client_ip` on a token exchange,
-`oauth2_clients.revoke_registration_token` and managed provider links). The released **1.4.0**
-conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
+This SDK conforms to **contract 1.76** ([what it adds](#contract-176--axiam-190)). The released
+**1.4.0** conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
 local-verification set, and §1.1.1/§10.3's gRPC token operations), and — new in contract 1.65 —
@@ -65,6 +63,60 @@ behaviour, and this SDK's follow-up (F-59-03) implements the ones its review nam
 failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ciba_poll` is
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
+
+### Contract 1.76 — AXIAM 1.9.0
+
+§34.20's normative clauses that name this SDK are implemented. §27 is now 216 operations in 30
+namespaces, 13 of them `replace` writes. **The `email_templates` namespace and
+`privacy.get_oidc_consent_client` need AXIAM 1.9.0 or later**; everything else keeps working
+against an older server.
+
+- **Email templates.** `client.email_templates`: `list_`, `get_`, `set_` and `delete_` for
+  `_org` and `_tenant`. `set_*` replaces all three texts. An unknown `kind` or `source` decodes.
+- **Exports return their content.** `privacy.download_export` and `tenants.export_audit` return
+  `bytes`, the body as received. Both hold personal data. The personal download link works once
+  and the call is never retried: store the bytes, and request a new export if the answer was
+  lost. The audit trail is held in memory. The client's `timeout` bounds the whole request, the
+  transfer included (connect plus read): a large export can need a longer one.
+  `httpx`'s own logger writes full request URLs at `INFO`, the single-use tokens of
+  `download_export`, `cancel_delete` and `password_reset_context` included: keep it quiet with
+  `logging.getLogger("httpx").setLevel(logging.WARNING)`.
+
+  ```python
+  exported = client.privacy.download_export(token)
+  Path("my-data.json").write_bytes(exported)
+  trail = client.tenants.export_audit(tenant_id)  # NDJSON
+  Path("audit.ndjson").write_bytes(trail)
+  ```
+
+- **No session needed.** `platform.health`, `platform.ready` and `privacy.cancel_delete` work on
+  a client that never signed in: someone whose account is marked for deletion cannot sign in.
+- **Consent screen.** `privacy.get_oidc_consent_client(client_id, redirect_uri=None)`.
+- **Optional members.** `ServiceAccountResponse.tokens_valid_after`,
+  `AccountLockReport.address_history` (empty when absent; no address of a report appears in
+  `repr` or `str`), `link_deletion_grace_days` on the directory models
+  (`set_directory_config` carries it), and `algorithm` on `MfaMethodResponse`,
+  `ComplianceReportEntry` and `WebauthnCredential`.
+- **Rotating your own secret.** `service_accounts.rotate_secret` of the account whose token the
+  client holds (`authenticate_device`) drops that token: sign in again.
+- **Cancelling `AsyncAxiamClient`'s `manifest.apply`.** A role rebind still ends with the old or
+  the new binding in place; `CancelledError` follows once that is settled, within the request
+  deadline. A pair that ends without the binding is logged as one error. **Closing the client,
+  signing out or signing in as somebody else ends the pair too: await `apply` first.**
+  After a rebind whose assign and restore both failed, run `plan` and look before running `apply`
+  again.
+- **Two runs on one client.** `manifest.plan` and `apply` of one client (sync or async, and every
+  handle that shares its session) wait for each other; the wait of an `async` run can be
+  cancelled. Another client or process is not waited for.
+- **Undecodable answers** raise `NetworkError`, naming the operation and members and never a
+  value.
+- **Path parameters** are one percent-encoded segment each; `""`, `"."` and `".."` are refused.
+- **Guards** log a refused token and a failed JWKS fetch on the `axiam_sdk` loggers, without the
+  token. A guard that finds its verifier misconfigured at a request answers `500`
+  `internal_error`; the login callback's `401` says an RFC 6749 `error` code or
+  `the sign-in failed`, the rest goes to the log.
+- **Organizations.** A deployment operator's `organizations.list` now returns every
+  organization: match on id or slug, never take the first item.
 
 ### Contract 1.74 — security audit 2026-12-16 remediation (§34.18, §38)
 
@@ -381,7 +433,7 @@ plan's C-3 task. Shipped:
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 207 administrative operations across 29 namespaces,
+§27 is the management API — 216 administrative operations across 30 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -628,6 +680,11 @@ ever invoked — an unverified message never reaches your code. The consumer is
 and a body with any other signed layout (the other event type included) is refused
 as `malformed` before the HMAC is computed; an application consuming both types
 runs two consumers.
+
+A correctly signed message whose `tenant_id` is not the `tenant_id` you configured, compared as
+UUIDs, is discarded as `malformed` (contract 1.76): the handler never runs and its nonce is not
+spent. Every holder of the tenant's subkey can sign, so the signature alone does not show which
+tenant a message is for. `consume` refuses a `tenant_id` that is not a UUID.
 
 An empty `signing_key` is refused (`ValueError`) before the broker is touched. When a handler error
 requeues a delivery, the consumer first releases its nonce with `nonce_store.forget(nonce)`, so the
@@ -2372,6 +2429,10 @@ if verified.sid is not None:
     end_session(verified.sid)  # that session ONLY
 ```
 
+Without a valid `id_token_hint` for the browser's current session, AXIAM (1.9.0) asks
+the person "Do you want to sign out?". They may stay signed in, so your
+`post_logout_redirect_uri` is not certain to be called.
+
 The verifier is where the security weight sits — the input arrives unsolicited
 and instructs you to terminate a session. It checks the signature (same JWKS
 path, same `kid`-required discipline as §12.4), `iss`, `aud`, that `events`
@@ -2388,7 +2449,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-207 administrative operations across 29 namespaces, reached as
+216 administrative operations across 30 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2420,7 +2481,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 207 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 216 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |

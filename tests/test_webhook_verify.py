@@ -278,6 +278,43 @@ def test_malformed_timestamp_header_rejected() -> None:
         verify_webhook("whsec_abc", header, body, now=now, timestamp_header="not-a-number")
 
 
+# CONTRACT.md §13.1: both timestamps are decimal ASCII. int() would also take a
+# sign, digit separators, other whitespace and digits of other scripts.
+_ARABIC_INDIC = str.maketrans("0123456789", "".join(chr(0x660 + i) for i in range(10)))
+_LENIENT_INTS = {
+    "sign": lambda t: f"+{t}",
+    "separator": lambda t: f"{t[0]}_{t[1:]}",
+    "line feed": lambda t: f"{t}\n",
+    "no-break space": lambda t: f"\u00a0{t}",
+    "arabic-indic digits": lambda t: t.translate(_ARABIC_INDIC),
+}
+
+
+@pytest.mark.parametrize("form", _LENIENT_INTS)
+def test_a_timestamp_header_that_is_not_ascii_digits_is_rejected(form: str) -> None:
+    now = datetime.now(UTC)
+    timestamp = int(now.timestamp())
+    body = b"{}"
+    header = _header("whsec_abc", timestamp, body)
+    value = _LENIENT_INTS[form](str(timestamp))
+    assert int(value) == timestamp, "int() reads it as the same number"
+
+    with pytest.raises(WebhookVerifyError, match="malformed X-Axiam-Timestamp header"):
+        verify_webhook("whsec_abc", header, body, now=now, timestamp_header=value)
+
+
+@pytest.mark.parametrize("form", _LENIENT_INTS)
+def test_a_t_that_is_not_ascii_digits_is_rejected(form: str) -> None:
+    now = datetime.now(UTC)
+    timestamp = int(now.timestamp())
+    body = b"{}"
+    t, rest = _header("whsec_abc", timestamp, body).split(",", 1)
+    value = _LENIENT_INTS[form](t.removeprefix("t="))
+
+    with pytest.raises(WebhookVerifyError):
+        verify_webhook("whsec_abc", f"t={value},{rest}", body, now=now)
+
+
 def test_unsigned_header_values_are_not_returned_after_v1() -> None:
     now = datetime.now(UTC)
     timestamp = int(now.timestamp())

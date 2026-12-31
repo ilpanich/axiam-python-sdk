@@ -10,16 +10,23 @@ those are the two things that exist in a sync and an async form.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from pydantic import SecretStr
 
-from axiam_sdk._errors import NetworkError
-from axiam_sdk._send_mark import one_session
+from axiam_sdk._errors import AuthError, AuthzError, NetworkError
+from axiam_sdk._run_gate import RunGate
+from axiam_sdk._send_mark import one_session, operation_epoch
 from axiam_sdk.management import models
-from axiam_sdk.management._errors import ConflictError, NotFoundError, local_refusal
+from axiam_sdk.management._errors import (
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+    local_refusal,
+)
 from axiam_sdk.management._page import PageRequest
 from axiam_sdk.management.manifest._plan import (
     AppliedStep,
@@ -48,6 +55,7 @@ from axiam_sdk.management.manifest._spec import (
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._async_client import AsyncAxiamClient
     from axiam_sdk._client import AxiamClient
+    from axiam_sdk._session import _Session
 
 __all__ = ["AsyncManifestApi", "ManifestApi"]
 
@@ -80,6 +88,55 @@ async def _unassigned_async(unassign: Callable[..., Awaitable[None]], *args: Any
             raise
         return False
     return True
+
+
+async def _uncancelled(
+    run: Callable[[], Awaitable[Any]], limit: float
+) -> tuple[asyncio.Future[Any], asyncio.CancelledError | None]:
+    """Run a request of a rebind where cancelling the caller cannot stop it, and wait for it.
+
+    Returns the finished task and the caller's cancellation, if one arrived meanwhile. From
+    that moment the request has ``limit`` seconds left, so that a server that never answers
+    does not hold the caller."""
+    loop = asyncio.get_running_loop()
+    task = asyncio.ensure_future(run())
+    cancelled: asyncio.CancelledError | None = None
+    end: float | None = None
+    while not task.done():
+        try:
+            await asyncio.wait({task}, timeout=None if end is None else max(0, end - loop.time()))
+        except asyncio.CancelledError as err:
+            cancelled = err
+            if end is None:
+                end = loop.time() + limit
+        if end is not None and not task.done() and loop.time() >= end:
+            task.cancel()
+            end = None
+    return task, cancelled
+
+
+def _failure(task: asyncio.Future[Any]) -> BaseException | None:
+    """What a finished task raised, or a ``CancelledError`` if it was given up."""
+    return asyncio.CancelledError() if task.cancelled() else task.exception()
+
+
+async def _restore_uncancelled(
+    restore: Callable[[], Awaitable[None]], limit: float
+) -> tuple[BaseException | None, asyncio.CancelledError | None]:
+    """Run the restore of a rebind where cancelling the caller cannot stop it, for at most
+    ``limit`` seconds. Returns its error, and the cancellation that arrived meanwhile."""
+    task, cancelled = await _uncancelled(lambda: asyncio.wait_for(restore(), limit), limit)
+    return _failure(task), cancelled
+
+
+def _refused(err: BaseException | None) -> bool:
+    """Whether an unassign's error says for certain that the binding was not removed: AXIAM or
+    the SDK refused it. A ``404`` that is not AXIAM's, a timeout, a ``408`` or a ``5xx`` says
+    nothing."""
+    if isinstance(err, (AuthError, AuthzError, ValidationError, ConflictError)):
+        return True
+    status = getattr(err, "_status", 0)
+    return 400 <= status < 500 and status != 408
 
 
 def _note_nothing_held(err: Exception) -> None:
@@ -1184,6 +1241,13 @@ def _create_resource_request(p: dict[str, Any], parent: str | None) -> models.Cr
     return models.CreateResourceRequest(**kwargs)
 
 
+def _turn(session: _Session) -> RunGate:
+    """The gate to wait at. The operation is bound to the session it was called under before
+    the wait, so a sign-in meanwhile refuses it (§9 rule 10)."""
+    operation_epoch(session, session.credential_epoch)
+    return session.run_gate
+
+
 class ManifestApi:
     """The declarative-management handle, reached as ``client.manifest``."""
 
@@ -1199,12 +1263,14 @@ class ManifestApi:
         with the value as the read returns it (a profile's *effective*, clamped one).
         """
         with one_session():
-            validate(manifest)
-            snapshot = self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            steps = _compute(manifest, snapshot, Resolved())
-            _needs_password(manifest, steps)
-            return ManagementPlan(tuple(action for action, _ in steps))
+            gate = _turn(self._client._session)
+            with gate.thread():
+                validate(manifest)
+                snapshot = self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                steps = _compute(manifest, snapshot, Resolved())
+                _needs_password(manifest, steps)
+                return ManagementPlan(tuple(action for action, _ in steps))
 
     def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure.
@@ -1213,13 +1279,15 @@ class ManifestApi:
         applying twice converges (§27.6 rule 6).
         """
         with one_session():
-            validate(manifest)
-            snapshot = self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            resolved = Resolved()
-            steps = _compute(manifest, snapshot, resolved)
-            _needs_password(manifest, steps)
-            return self._execute(steps, resolved)
+            gate = _turn(self._client._session)
+            with gate.thread():
+                validate(manifest)
+                snapshot = self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                resolved = Resolved()
+                steps = _compute(manifest, snapshot, resolved)
+                _needs_password(manifest, steps)
+                return self._execute(steps, resolved)
 
     def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""
@@ -1623,23 +1691,27 @@ class AsyncManifestApi:
     async def plan(self, manifest: ManagementManifest) -> ManagementPlan:
         """What reconciling ``manifest`` would do. **Issues no writes.**"""
         with one_session():
-            validate(manifest)
-            snapshot = await self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            steps = _compute(manifest, snapshot, Resolved())
-            _needs_password(manifest, steps)
-            return ManagementPlan(tuple(action for action, _ in steps))
+            gate = _turn(self._client._session)
+            async with gate.task():
+                validate(manifest)
+                snapshot = await self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                steps = _compute(manifest, snapshot, Resolved())
+                _needs_password(manifest, steps)
+                return ManagementPlan(tuple(action for action, _ in steps))
 
     async def apply(self, manifest: ManagementManifest) -> ApplyReport:
         """Reconcile ``manifest``, stopping at the first failure."""
         with one_session():
-            validate(manifest)
-            snapshot = await self._read(manifest)
-            _no_ambiguous_service_accounts(manifest, snapshot)
-            resolved = Resolved()
-            steps = _compute(manifest, snapshot, resolved)
-            _needs_password(manifest, steps)
-            return await self._execute(steps, resolved)
+            gate = _turn(self._client._session)
+            async with gate.task():
+                validate(manifest)
+                snapshot = await self._read(manifest)
+                _no_ambiguous_service_accounts(manifest, snapshot)
+                resolved = Resolved()
+                steps = _compute(manifest, snapshot, resolved)
+                _needs_password(manifest, steps)
+                return await self._execute(steps, resolved)
 
     async def _read(self, manifest: ManagementManifest) -> Snapshot:
         """Read the tenant state a plan is computed against."""
@@ -1884,141 +1956,106 @@ class AsyncManifestApi:
         return None
 
     async def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
-        """Async twin of :meth:`ManifestApi._rebind_role`."""
+        """Async twin of :meth:`ManifestApi._rebind_role`.
+
+        Cancelling the caller does not leave the subject without the role (CONTRACT
+        §27.6.1, contract 1.76). The unassign is waited for, and the previous binding is
+        restored unless the answer says that nothing was removed; a cancelled assign is
+        followed by the restore. ``CancelledError`` is raised afterwards. Such a caller
+        gets no report, so a pair that ends without the binding is logged.
+
+        Closing the client, signing out or signing in as somebody else ends the pair: what
+        is left of it is refused locally. Await ``apply`` before doing one of these."""
         c = self._client
-        subject_kind = p["subject_kind"]
         role_id = r.roles[p["role"]]
         new_resource_id = _resource_step_id(r, p["resource"])
-        new_inherit_wire = _inherit_wire(p["inherit"])
         previous_resource_id = p["previous_resource_id"]
-        previous_inherit_wire = _inherit_wire(p["previous_inherit"])
         tenant_scope = p["tenant_scope"]
 
-        assign_err: Exception | None = None
-        restore_err: Exception | None = None
-        restored = False
-        if subject_kind == "group":
-            group_id = r.groups[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_group, role_id, group_id, previous_resource_id
-            )
-            try:
-                await c.roles.assign_to_group(
-                    role_id,
-                    models.AssignRoleToGroupRequest(
-                        **_assign_kwargs(
-                            "group_id", group_id, new_resource_id, new_inherit_wire, tenant_scope
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_group(
-                        role_id,
-                        models.AssignRoleToGroupRequest(
-                            **_assign_kwargs(
-                                "group_id",
-                                group_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
-        elif subject_kind == "user":
-            user_id = r.users[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_user, role_id, user_id, previous_resource_id
-            )
-            try:
-                await c.roles.assign_to_user(
-                    role_id,
-                    models.AssignRoleToUserRequest(
-                        **_assign_kwargs(
-                            "user_id", user_id, new_resource_id, new_inherit_wire, tenant_scope
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_user(
-                        role_id,
-                        models.AssignRoleToUserRequest(
-                            **_assign_kwargs(
-                                "user_id",
-                                user_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
+        # One shape for the three subject kinds; each request type matches its own call.
+        unassign: Any
+        assign_call: Any
+        request: Any
+        if p["subject_kind"] == "group":
+            subject_id, id_field = r.groups[p["subject"]], "group_id"
+            unassign, assign_call = c.roles.unassign_from_group, c.roles.assign_to_group
+            request = models.AssignRoleToGroupRequest
+        elif p["subject_kind"] == "user":
+            subject_id, id_field = r.users[p["subject"]], "user_id"
+            unassign, assign_call = c.roles.unassign_from_user, c.roles.assign_to_user
+            request = models.AssignRoleToUserRequest
         else:
-            service_account_id = r.service_accounts[p["subject"]]
-            held = await _unassigned_async(
-                c.roles.unassign_from_service_account,
+            subject_id, id_field = r.service_accounts[p["subject"]], "service_account_id"
+            unassign = c.roles.unassign_from_service_account
+            assign_call = c.roles.assign_to_service_account
+            request = models.AssignRoleToServiceAccountRequest
+
+        async def assign(resource_id: str | None, inherit: bool) -> None:
+            """Assign the role on one scope, with the carried ``tenant_scope``."""
+            kwargs = _assign_kwargs(
+                id_field, subject_id, resource_id, _inherit_wire(inherit), tenant_scope
+            )
+            await assign_call(role_id, request(**kwargs))
+
+        async def restore() -> None:
+            """Assign the previous binding again."""
+            await assign(previous_resource_id, p["previous_inherit"])
+
+        limit = c._session.deadline
+
+        def lost() -> None:
+            """Log a pair that ended without the binding; ids only."""
+            c._logger.error(
+                "axiam_sdk: apply was cancelled and a role rebind ended without the binding, "
+                "or not knowing: role=%s %s=%s resource=%s",
                 role_id,
-                service_account_id,
+                id_field,
+                subject_id,
                 previous_resource_id,
             )
-            try:
-                await c.roles.assign_to_service_account(
-                    role_id,
-                    models.AssignRoleToServiceAccountRequest(
-                        **_assign_kwargs(
-                            "service_account_id",
-                            service_account_id,
-                            new_resource_id,
-                            new_inherit_wire,
-                            tenant_scope,
-                        )
-                    ),
-                )
-            except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                if not held:  # this run removed nothing: nothing to restore
-                    _note_nothing_held(err)
-                    raise
-                assign_err = err
-                try:
-                    await c.roles.assign_to_service_account(
-                        role_id,
-                        models.AssignRoleToServiceAccountRequest(
-                            **_assign_kwargs(
-                                "service_account_id",
-                                service_account_id,
-                                previous_resource_id,
-                                previous_inherit_wire,
-                                tenant_scope,
-                            )
-                        ),
-                    )
-                    restored = True
-                except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
-                    restored = False
-                    restore_err = err
 
-        if assign_err is not None:
+        async def put_back(removed: bool) -> None:
+            """Restore for a cancelled caller. After a known removal a ``409`` says the binding
+            is there. With the unassign's outcome unknown it says only that it was there at
+            that moment: the removal may still follow."""
+            err, _ = await _restore_uncancelled(restore, limit)
+            if err is not None and not (removed and isinstance(err, ConflictError)):
+                lost()
+
+        removal, cancelled = await _uncancelled(
+            lambda: _unassigned_async(unassign, role_id, subject_id, previous_resource_id), limit
+        )
+        if cancelled is not None:
+            err = _failure(removal)
+            if err is None and not removal.result():
+                lost()  # AXIAM's 404: it was gone already, and nothing is restored
+            elif not _refused(err):
+                await put_back(removed=err is None)
+            raise cancelled
+        held = removal.result()
+        try:
+            await assign(new_resource_id, p["inherit"])
+        except asyncio.CancelledError:
+            if held:
+                await put_back(removed=True)
+            else:
+                lost()
+            raise
+        except Exception as err:  # noqa: BLE001 — reported below, not swallowed.
+            if not held:  # this run removed nothing: nothing to restore
+                _note_nothing_held(err)
+                raise
+            restore_err, cancelled = await _restore_uncancelled(restore, limit)
+            if cancelled is not None:
+                if restore_err is not None and not isinstance(restore_err, ConflictError):
+                    lost()
+                raise cancelled from err
+            restored = restore_err is None
             restored_word = (
                 "restored" if restored else "NOT restored — the subject now holds no such role"
             )
             raise _RebindFailed(
-                f"rebinding role failed: {assign_err}; the previous binding was {restored_word}",
+                f"rebinding role failed: {err}; the previous binding was {restored_word}",
                 restore_succeeded=restored,
                 restore_error=None if restored else str(restore_err),
-            ) from assign_err
+            ) from err

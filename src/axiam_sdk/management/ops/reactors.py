@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -172,7 +173,7 @@ class ReactorsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ReactorResponse)
+        return decode("reactors.list", lambda page: page_of(page, models.ReactorResponse), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.ReactorResponse]:
         """Walk ``reactors.list`` to exhaustion, concatenating every page.
@@ -193,7 +194,7 @@ class ReactorsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.create", models.ReactorResponse.model_validate, raw)
 
     def get(self, id: str) -> models.ReactorResponse:
         """``GET /api/v1/reactors/{id}``"""
@@ -201,7 +202,7 @@ class ReactorsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.get", models.ReactorResponse.model_validate, raw)
 
     def update(self, id: str, body: models.UpdateReactorRequest) -> models.ReactorResponse:
         """``PUT /api/v1/reactors/{id}``
@@ -213,7 +214,7 @@ class ReactorsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.update", models.ReactorResponse.model_validate, raw)
 
     def delete(self, id: str) -> None:
         """``DELETE /api/v1/reactors/{id}``
@@ -232,7 +233,13 @@ class ReactorsApi:
             self._client,
             _call_list_events(self._client, self._scope),
         )
-        return [models.ReactorEventDescriptor.model_validate(item) for item in raw or []]
+        return decode(
+            "reactors.list_events",
+            lambda items: [
+                models.ReactorEventDescriptor.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
 
 class AsyncReactorsApi:
@@ -256,7 +263,7 @@ class AsyncReactorsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ReactorResponse)
+        return decode("reactors.list", lambda page: page_of(page, models.ReactorResponse), raw)
 
     async def list_all(
         self,
@@ -280,7 +287,7 @@ class AsyncReactorsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.create", models.ReactorResponse.model_validate, raw)
 
     async def get(self, id: str) -> models.ReactorResponse:
         """``GET /api/v1/reactors/{id}``"""
@@ -288,7 +295,7 @@ class AsyncReactorsApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.get", models.ReactorResponse.model_validate, raw)
 
     async def update(self, id: str, body: models.UpdateReactorRequest) -> models.ReactorResponse:
         """``PUT /api/v1/reactors/{id}``
@@ -300,7 +307,7 @@ class AsyncReactorsApi:
             self._client,
             _call_update(self._client, self._scope, id, body),
         )
-        return models.ReactorResponse.model_validate(raw)
+        return decode("reactors.update", models.ReactorResponse.model_validate, raw)
 
     async def delete(self, id: str) -> None:
         """``DELETE /api/v1/reactors/{id}``
@@ -319,4 +326,10 @@ class AsyncReactorsApi:
             self._client,
             _call_list_events(self._client, self._scope),
         )
-        return [models.ReactorEventDescriptor.model_validate(item) for item in raw or []]
+        return decode(
+            "reactors.list_events",
+            lambda items: [
+                models.ReactorEventDescriptor.model_validate(item) for item in items or []
+            ],
+            raw,
+        )

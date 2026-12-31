@@ -46,11 +46,12 @@ guard, so a request carrying ``current_password`` is sent exactly once.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 from pydantic import BaseModel, SecretStr
 
+from axiam_sdk._decode import reads_answer
 from axiam_sdk._errors import AuthzError, error_from_http_status
+from axiam_sdk._paths import path_segment
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import httpx
@@ -274,12 +275,14 @@ class _FederationLinksMixin:
         """The offer, with the proof's member when there is one."""
         return {"offer": _expose(offer), **(proof._body() if proof else {})}
 
+    @reads_answer("start_provider_link")
     def _parse_step_up(self, response: Any) -> ProviderLinkStepUp:
         """Parse a step-up completion."""
         if response.status_code != 200:
             raise self._link_failure(response, "complete_provider_link_step_up")
         return ProviderLinkStepUp.model_validate(response.json())
 
+    @reads_answer("start_provider_link")
     def _parse_link_offer(self, response: Any) -> ProviderLinkOffer:
         """Parse a ``LinkOfferResponse``."""
         if response.status_code != 200:
@@ -321,7 +324,7 @@ class _FederationLinksMixin:
     @classmethod
     def _link_path(cls, link_id: str) -> str:
         """``/api/v1/users/me/federation-links/{link_id}``."""
-        return f"{cls._FL_LIST}/{quote(link_id, safe='')}"
+        return f"{cls._FL_LIST}/{path_segment(link_id, 'link_id', 'unlink_my_federation')}"
 
     @staticmethod
     def _link_failure(response: Any, operation: str) -> Exception:
@@ -342,12 +345,14 @@ class _FederationLinksMixin:
             response.status_code, f"{operation} failed", response=response
         )
 
+    @reads_answer("list_my_provider_links")
     def _parse_my_links(self, response: Any) -> MyProviderLinks:
         """Parse a ``MyFederationLinksResponse``."""
         if response.status_code != 200:
             raise self._link_failure(response, "list_my_provider_links")
         return MyProviderLinks.model_validate(response.json())
 
+    @reads_answer("start_provider_link")
     def _parse_link_start(
         self, response: Any, operation: str = "start_provider_link"
     ) -> ProviderLinkStart:
@@ -356,6 +361,7 @@ class _FederationLinksMixin:
             raise self._link_failure(response, operation)
         return ProviderLinkStart.model_validate(response.json())
 
+    @reads_answer("complete_provider_link")
     def _parse_link_result(self, response: Any, operation: str) -> FederationLinkResult:
         """Parse a ``FederationLinkResultResponse``."""
         if response.status_code != 200:

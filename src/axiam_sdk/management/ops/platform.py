@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -38,6 +39,7 @@ def _call_health(
     """
     return ManagementCall(
         operation="platform.health",
+        anonymous=True,
         method="GET",
         path_template="/health",
         path="/health",
@@ -55,6 +57,7 @@ def _call_ready(
     """
     return ManagementCall(
         operation="platform.ready",
+        anonymous=True,
         method="GET",
         path_template="/ready",
         path="/ready",
@@ -111,20 +114,26 @@ class PlatformApi:
         self._scope = scope or NamespaceScope()
 
     def health(self) -> models.HealthResponse:
-        """``GET /health``"""
+        """``GET /health``
+
+        This call needs no session.
+        """
         raw = send_management(
             self._client,
             _call_health(self._client, self._scope),
         )
-        return models.HealthResponse.model_validate(raw)
+        return decode("platform.health", models.HealthResponse.model_validate, raw)
 
     def ready(self) -> models.ReadyResponse:
-        """``GET /ready``"""
+        """``GET /ready``
+
+        This call needs no session.
+        """
         raw = send_management(
             self._client,
             _call_ready(self._client, self._scope),
         )
-        return models.ReadyResponse.model_validate(raw)
+        return decode("platform.ready", models.ReadyResponse.model_validate, raw)
 
     def mds_status(self) -> models.MdsStatusResponse:
         """``GET /api/v1/mds/status``"""
@@ -132,7 +141,7 @@ class PlatformApi:
             self._client,
             _call_mds_status(self._client, self._scope),
         )
-        return models.MdsStatusResponse.model_validate(raw)
+        return decode("platform.mds_status", models.MdsStatusResponse.model_validate, raw)
 
     def mds_refresh(self) -> models.MdsRefreshOutcome:
         """``POST /api/v1/mds/refresh``
@@ -144,7 +153,7 @@ class PlatformApi:
             self._client,
             _call_mds_refresh(self._client, self._scope),
         )
-        return models.MdsRefreshOutcomeAdapter.validate_python(raw)
+        return decode("platform.mds_refresh", models.MdsRefreshOutcomeAdapter.validate_python, raw)
 
 
 class AsyncPlatformApi:
@@ -163,20 +172,26 @@ class AsyncPlatformApi:
         self._scope = scope or NamespaceScope()
 
     async def health(self) -> models.HealthResponse:
-        """``GET /health``"""
+        """``GET /health``
+
+        This call needs no session.
+        """
         raw = await send_management_async(
             self._client,
             _call_health(self._client, self._scope),
         )
-        return models.HealthResponse.model_validate(raw)
+        return decode("platform.health", models.HealthResponse.model_validate, raw)
 
     async def ready(self) -> models.ReadyResponse:
-        """``GET /ready``"""
+        """``GET /ready``
+
+        This call needs no session.
+        """
         raw = await send_management_async(
             self._client,
             _call_ready(self._client, self._scope),
         )
-        return models.ReadyResponse.model_validate(raw)
+        return decode("platform.ready", models.ReadyResponse.model_validate, raw)
 
     async def mds_status(self) -> models.MdsStatusResponse:
         """``GET /api/v1/mds/status``"""
@@ -184,7 +199,7 @@ class AsyncPlatformApi:
             self._client,
             _call_mds_status(self._client, self._scope),
         )
-        return models.MdsStatusResponse.model_validate(raw)
+        return decode("platform.mds_status", models.MdsStatusResponse.model_validate, raw)
 
     async def mds_refresh(self) -> models.MdsRefreshOutcome:
         """``POST /api/v1/mds/refresh``
@@ -196,4 +211,4 @@ class AsyncPlatformApi:
             self._client,
             _call_mds_refresh(self._client, self._scope),
         )
-        return models.MdsRefreshOutcomeAdapter.validate_python(raw)
+        return decode("platform.mds_refresh", models.MdsRefreshOutcomeAdapter.validate_python, raw)

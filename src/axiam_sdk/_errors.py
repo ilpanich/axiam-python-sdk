@@ -163,6 +163,8 @@ class NetworkError(Exception):
         #: when it carried one (set by :func:`error_from_http_status`); the §16
         #: runner honours it as a floor (§16.1). ``None`` otherwise.
         self.retry_after_ms: float | None = None
+        #: The HTTP status of the answer; ``0`` when there was none.
+        self._status = 0
 
 
 # X-3: response headers use an ALLOWLIST, not a denylist. Only these known-safe,
@@ -317,6 +319,8 @@ def error_from_http_status(
     if response is not None:
         cause = RuntimeError(_sanitize_response(response))
     network_error = NetworkError(message, cause=cause)
+    network_error._status = status
+    network_error._status = status
     if response is not None and (status in (408, 429) or status >= 500):
         # §16.1: ``Retry-After`` is honoured as a floor by every §16 retry (C164-37).
         network_error.retry_after_ms = retry_after_ms_of(response)

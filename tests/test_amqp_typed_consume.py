@@ -23,7 +23,10 @@ REFERENCE: dict[str, Any] = json.loads(
 )
 SUBKEY = bytes.fromhex(REFERENCE["hkdf"]["derived_subkey_hex"])
 ISSUED = datetime(2026, 7, 10, 12, 0, 0, tzinfo=UTC)
-CONFIGURED_TENANT = "0c0ffee0-0000-4000-8000-0000000000aa"
+# The tenant the signed bodies name: a consumer accepts no other (contract 1.76).
+CONFIGURED_TENANT = "11111111-1111-1111-1111-111111111111"
+# A consumer of another tenant, for the refusals that come before the body's tenant is read.
+OTHER_TENANT = "0c0ffee0-0000-4000-8000-0000000000aa"
 OTHER = {"authz_request": "audit_event", "audit_event": "authz_request"}
 KINDS = ["authz_request", "audit_event"]
 BOM = b"\xef\xbb\xbf"
@@ -85,7 +88,7 @@ def _sign(canonical: str) -> bytes:
 
 
 async def _deliver(
-    body: bytes, kind: str, store: NonceStore | None = None
+    body: bytes, kind: str, store: NonceStore | None = None, tenant: str = CONFIGURED_TENANT
 ) -> tuple[_Message, list[dict[str, Any]], _ListHandler]:
     handled: list[dict[str, Any]] = []
 
@@ -99,7 +102,7 @@ async def _deliver(
         SUBKEY,
         handler,
         logger,
-        tenant_id=CONFIGURED_TENANT,
+        tenant_id=tenant,
         message_type=kind,  # type: ignore[arg-type]
         nonce_store=store if store is not None else NonceStore(ttl_seconds=600),
         now=ISSUED,
@@ -194,13 +197,13 @@ async def test_the_event_carries_exchange_routing_key_and_the_configured_tenant(
         "unsigned": REFERENCE["audit_event"]["canonical_signed_json"].encode(),
         "signature": _flip_signature_digit(wire),
     }[name]
-    message, handled, log = await _deliver(body, "audit_event")
+    message, handled, log = await _deliver(body, "audit_event", tenant=OTHER_TENANT)
     assert handled == [] and message.nacked is False
     (event,) = _events(log)
     assert event.reason == reason  # type: ignore[attr-defined]
     assert event.exchange == "axiam.ex"  # type: ignore[attr-defined]
     assert event.routing_key == "rk.test"  # type: ignore[attr-defined]
-    assert event.tenant_id == CONFIGURED_TENANT  # type: ignore[attr-defined]
+    assert event.tenant_id == OTHER_TENANT  # type: ignore[attr-defined]
     assert event.timestamp.endswith("Z")  # type: ignore[attr-defined]
     flat = _flat(event)
     nonce = REFERENCE["audit_event"]["message"]["nonce"]

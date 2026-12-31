@@ -43,6 +43,7 @@ from pydantic import SecretStr
 from axiam_sdk import _send_mark
 from axiam_sdk._errors import AuthError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
+from axiam_sdk._run_gate import RunGate
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
 from axiam_sdk.token.refresh_guard import RefreshGuard
@@ -431,6 +432,8 @@ class _Session:
         # CONTRACT.md §9 rules 8 and 10: every request belongs to the session it was sent
         # under. The epoch moves at each session change: a sign-in adopted, a logout, a close.
         self._epoch_lock = threading.RLock()
+        #: ``manifest.plan`` and ``apply`` of this session take turns (§27.6.1).
+        self.run_gate = RunGate()
         self.credential_epoch = 0
         self.changed_at = 0
         #: How often the session was ended (logout, close): a sign-in begun before is refused.
@@ -733,6 +736,17 @@ class _Session:
             self.principal_tenant_id = None
             self._inflight = None
 
+    def drop_bearer_credential(self, token: SecretStr) -> bool:
+        """Drop ``token``, ended at the server, if it is still the one held. A session change,
+        not an end: a sign-in already in flight still counts (§9 rule 10)."""
+        with self._epoch_lock:
+            if self.bearer_token is not token:
+                return False
+            self._bump()
+            self.bearer_token = None
+            self.principal_tenant_id = None
+            return True
+
     def clear_bearer_credential(self) -> None:
         """Forget the adopted device credential, if any."""
         self.bearer_token = None
@@ -1004,7 +1018,9 @@ class _Session:
             response = self.sync_client.send(request)
         else:
             response = self.exchange_sync(self.sync_client, request)
-        self._received(ticket, epoch, response)
+        # An anonymous call's answer is not this session's: no cookie, no CSRF token.
+        if not request.extensions.get(_send_mark.DETACHED_EXTENSION):
+            self._received(ticket, epoch, response)
         return response
 
     async def _send_async(self, request: httpx.Request) -> httpx.Response:
@@ -1021,7 +1037,9 @@ class _Session:
             response = await self.async_client.send(request)
         else:
             response = await self.exchange_async(self.async_client, request)
-        self._received(ticket, epoch, response)
+        # An anonymous call's answer is not this session's: no cookie, no CSRF token.
+        if not request.extensions.get(_send_mark.DETACHED_EXTENSION):
+            self._received(ticket, epoch, response)
         return response
 
     def _credential_free_request(

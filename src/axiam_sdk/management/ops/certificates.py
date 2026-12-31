@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -153,7 +154,7 @@ class CertificatesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Certificate)
+        return decode("certificates.list", lambda page: page_of(page, models.Certificate), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Certificate]:
         """Walk ``certificates.list`` to exhaustion, concatenating every page.
@@ -179,7 +180,7 @@ class CertificatesApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedCertificate.model_validate(raw)
+        return decode("certificates.generate", models.GeneratedCertificate.model_validate, raw)
 
     def sign_csr(self, body: models.SignCertificateCsrRequest) -> models.Certificate:
         """``POST /api/v1/certificates/sign-csr``
@@ -191,7 +192,7 @@ class CertificatesApi:
             self._client,
             _call_sign_csr(self._client, self._scope, body),
         )
-        return models.Certificate.model_validate(raw)
+        return decode("certificates.sign_csr", models.Certificate.model_validate, raw)
 
     def get(self, id: str) -> models.Certificate:
         """``GET /api/v1/certificates/{id}``"""
@@ -199,7 +200,7 @@ class CertificatesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.Certificate.model_validate(raw)
+        return decode("certificates.get", models.Certificate.model_validate, raw)
 
     def revoke(self, id: str) -> None:
         """``POST /api/v1/certificates/{id}/revoke``
@@ -234,7 +235,7 @@ class AsyncCertificatesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Certificate)
+        return decode("certificates.list", lambda page: page_of(page, models.Certificate), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Certificate]:
         """Walk ``certificates.list`` to exhaustion, concatenating every page.
@@ -260,7 +261,7 @@ class AsyncCertificatesApi:
             self._client,
             _call_generate(self._client, self._scope, body),
         )
-        return models.GeneratedCertificate.model_validate(raw)
+        return decode("certificates.generate", models.GeneratedCertificate.model_validate, raw)
 
     async def sign_csr(self, body: models.SignCertificateCsrRequest) -> models.Certificate:
         """``POST /api/v1/certificates/sign-csr``
@@ -272,7 +273,7 @@ class AsyncCertificatesApi:
             self._client,
             _call_sign_csr(self._client, self._scope, body),
         )
-        return models.Certificate.model_validate(raw)
+        return decode("certificates.sign_csr", models.Certificate.model_validate, raw)
 
     async def get(self, id: str) -> models.Certificate:
         """``GET /api/v1/certificates/{id}``"""
@@ -280,7 +281,7 @@ class AsyncCertificatesApi:
             self._client,
             _call_get(self._client, self._scope, id),
         )
-        return models.Certificate.model_validate(raw)
+        return decode("certificates.get", models.Certificate.model_validate, raw)
 
     async def revoke(self, id: str) -> None:
         """``POST /api/v1/certificates/{id}/revoke``

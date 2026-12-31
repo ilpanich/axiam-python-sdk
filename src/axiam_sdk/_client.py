@@ -48,6 +48,7 @@ from axiam_sdk._ciba import (
     poll_step,
 )
 from axiam_sdk._decision_memo import DecisionMemo, memo_key
+from axiam_sdk._decode import decode, reads_answer
 from axiam_sdk._errors import (
     AuthError,
     AuthzError,
@@ -646,6 +647,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         )
         return {"challenge_token": token_value, "totp_code": code}
 
+    @reads_answer("login")
     def _handle_login_response(self, response: httpx.Response) -> LoginResult:
         """Parse a ``login``/``verify_mfa`` HTTP response into a typed
         :class:`~axiam_sdk._models.LoginResult`.
@@ -717,6 +719,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         )
 
     @staticmethod
+    @reads_answer("login")
     def _mfa_setup_required(response: httpx.Response) -> LoginResult | None:
         """The ``403 mfa_setup_required`` branch of ``login`` (§25.2 rule 1).
 
@@ -1093,6 +1096,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
     @_principal_tenant_id.setter
     def _principal_tenant_id(self, value: str | None) -> None:
+        """Record it on the shared session."""
         self._session.principal_tenant_id = value
 
     @property
@@ -1137,6 +1141,22 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         if req_host and req_host != self._session._base_host:
             return
         request.headers[ACTING_TENANT_HEADER] = self._acting_tenant
+
+    def _drop_token_of(self, account_id: str) -> None:
+        """Drop the held token if its ``sub`` is the service account ``account_id``. The claim
+        is read unverified: it only decides what this client stops sending."""
+        token = self._session.bearer_token
+        if token is None:
+            return
+        try:
+            subject = _decode_unverified_claims(token.get_secret_value()).get("sub")
+        except Exception:  # noqa: BLE001 -- not a JWT: nothing says it is the account's
+            return
+        if not isinstance(subject, str) or subject.lower() != account_id.lower():
+            return
+        if self._session.drop_bearer_credential(token):
+            self._decision_memo.clear()
+            self._principal_scope = None
 
     def _apply_bearer_credential(self, request: httpx.Request) -> None:
         """``Authorization: Bearer <token>`` when this session has adopted a
@@ -1311,6 +1331,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
                 return message
         return "authenticate_device failed"
 
+    @reads_answer("authenticate_device")
     def _handle_device_auth_response(self, response: httpx.Response) -> DeviceToken:
         """Parse ``POST /api/v1/auth/device``'s response into a typed
         :class:`~axiam_sdk._models.DeviceToken` and adopt it as this
@@ -1604,7 +1625,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "login/start")
-        started = OpaqueLoginStart.from_wire(response.json())
+        started = decode("login_opaque", lambda r: OpaqueLoginStart.from_wire(r.json()), response)
 
         try:
             ke3 = self._opaque_finish_login(exchange, started, password)
@@ -1704,7 +1725,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         response = self._rest_send_sync(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "register/start")
-        started = response.json()
+        started = decode("opaque_enrollment", lambda r: r.json(), response)
 
         return {
             "opaque_session": started["opaque_session"],
@@ -1859,7 +1880,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         body = self._access_check_body(action, resource_id, scope, subject_id)
         epoch = self._session.credential_epoch
         wire = self._authz_post_sync(CHECK_PATH, body, operation="check_access")
-        result = AccessResult(**wire)
+        result = decode("check_access", lambda w: AccessResult(**w), wire)
 
         # Only a decision the server actually returned is memoized: reaching
         # here means success, so §17.1 rule 7's ban on caching a failure is
@@ -1880,7 +1901,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         body = {"checks": [c.model_dump(exclude_none=True) for c in checks]}
         wire = self._authz_post_sync(BATCH_CHECK_PATH, body, operation="batch_check")
-        return BatchCheckResult(**wire).results
+        return decode("batch_check", lambda w: BatchCheckResult(**w).results, wire)
 
     def _authz_post_sync(
         self, path: str, body: dict[str, Any], *, operation: str
@@ -1933,7 +1954,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
                     response.status_code, "authz check failed", response=response
                 )
             span.outcome = "success"
-            result: dict[str, Any] = response.json()
+            result: dict[str, Any] = decode(operation, httpx.Response.json, response)
             return result
 
     def _send_account_sync(self, request: httpx.Request) -> httpx.Response:
@@ -2294,7 +2315,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             raise error_from_oauth2_response(
                 response.status_code, response, "device authorization request failed"
             )
-        return self._build_device_authorization(response.json())
+        return decode(
+            "device_authorize", lambda r: self._build_device_authorization(r.json()), response
+        )
 
     def device_poll(
         self,
@@ -2922,7 +2945,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """``GET /uma2/rreg/resource_set/{id}`` — read a resource set (§20.1)."""
         request = self._session.sync_client.build_request(
             "GET",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             headers=self._uma_protection_headers(pat),
         )
         response = self._rest_send_sync(request)
@@ -2941,7 +2964,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """
         request = self._session.sync_client.build_request(
             "PUT",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             json=self._uma_resource_payload(resource),
             headers=self._uma_protection_headers(pat),
         )
@@ -2953,7 +2976,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """``DELETE /uma2/rreg/resource_set/{id}`` — deregister (§20.1)."""
         request = self._session.sync_client.build_request(
             "DELETE",
-            self._uma_protection_url(f"/uma2/rreg/resource_set/{resource_id}"),
+            self._uma_resource_url(resource_id),
             headers=self._uma_protection_headers(pat),
         )
         response = self._rest_send_sync(request)
@@ -3894,7 +3917,14 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "GET", self._AC_RESET_CONTEXT, params={"token": _expose_token(token)}
         )
-        return self._reset_context(self._rest_send_sync(request))
+        try:
+            response = self._rest_send_sync(request)
+        except httpx.HTTPError:
+            response = None
+        # Raised outside the ``except`` block: the transport's error holds the URL, token included.
+        if response is None:
+            raise NetworkError("password_reset_context: the request failed")
+        return self._reset_context(response)
 
     def confirm_password_reset(
         self,

@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -22,6 +22,7 @@ from axiam_sdk.management._request import (
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
+    path_segment,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -58,9 +59,10 @@ def _call_download_export(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    token = quote(token, safe="")
+    token = path_segment(token, "token", "privacy.download_export")
     return ManagementCall(
         operation="privacy.download_export",
+        raw=True,
         method="GET",
         path_template="/api/v1/account/export/{token}",
         path=f"/api/v1/account/export/{token}",
@@ -98,6 +100,8 @@ def _call_cancel_delete(
     """
     return ManagementCall(
         operation="privacy.cancel_delete",
+        secret_url=True,
+        anonymous=True,
         method="GET",
         path_template="/api/v1/auth/account/delete/cancel",
         path="/api/v1/auth/account/delete/cancel",
@@ -119,6 +123,26 @@ def _call_list_consents(
         method="GET",
         path_template="/api/v1/account/consents",
         path="/api/v1/account/consents",
+    )
+
+
+def _call_get_oidc_consent_client(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    client_id: str,
+    redirect_uri: str | None = None,
+) -> ManagementCall:
+    """Build the ``privacy.get_oidc_consent_client`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    return ManagementCall(
+        operation="privacy.get_oidc_consent_client",
+        method="GET",
+        path_template="/api/v1/account/consents/oidc-client",
+        path="/api/v1/account/consents/oidc-client",
+        query={"client_id": client_id, "redirect_uri": redirect_uri},
     )
 
 
@@ -151,7 +175,7 @@ def _call_withdraw_scope_consent(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    client_id = quote(client_id, safe="")
+    client_id = path_segment(client_id, "client_id", "privacy.withdraw_scope_consent")
     return ManagementCall(
         operation="privacy.withdraw_scope_consent",
         method="DELETE",
@@ -186,12 +210,20 @@ class PrivacyApi:
             _call_request_export(self._client, self._scope, body),
         )
 
-    def download_export(self, token: str) -> None:
-        """``GET /api/v1/account/export/{token}``"""
-        send_management(
+    def download_export(self, token: str) -> bytes:
+        """``GET /api/v1/account/export/{token}``
+
+        Returns the export as the bytes received: personal data. **The link
+        works once** and the call is never retried: store the bytes, and
+        request a new export if the answer was lost. The client's
+        ``timeout`` bounds the whole request, the transfer included: a large
+        export can need a longer one.
+        """
+        raw = send_management(
             self._client,
             _call_download_export(self._client, self._scope, token),
         )
+        return bytes(raw)
 
     def request_delete(self, body: Any) -> None:
         """``POST /api/v1/account/delete``
@@ -205,7 +237,12 @@ class PrivacyApi:
         )
 
     def cancel_delete(self, token: str) -> None:
-        """``GET /api/v1/auth/account/delete/cancel``"""
+        """``GET /api/v1/auth/account/delete/cancel``
+
+        **The link works once** and the call is never retried.
+
+        This call needs no session.
+        """
         send_management(
             self._client,
             _call_cancel_delete(self._client, self._scope, token),
@@ -217,7 +254,25 @@ class PrivacyApi:
             self._client,
             _call_list_consents(self._client, self._scope),
         )
-        return [models.ConsentView.model_validate(item) for item in raw or []]
+        return decode(
+            "privacy.list_consents",
+            lambda items: [models.ConsentView.model_validate(item) for item in items or []],
+            raw,
+        )
+
+    def get_oidc_consent_client(
+        self,
+        client_id: str,
+        redirect_uri: str | None = None,
+    ) -> models.ConsentClientInfo:
+        """``GET /api/v1/account/consents/oidc-client``"""
+        raw = send_management(
+            self._client,
+            _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
+        )
+        return decode(
+            "privacy.get_oidc_consent_client", models.ConsentClientInfo.model_validate, raw
+        )
 
     def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``
@@ -268,12 +323,20 @@ class AsyncPrivacyApi:
             _call_request_export(self._client, self._scope, body),
         )
 
-    async def download_export(self, token: str) -> None:
-        """``GET /api/v1/account/export/{token}``"""
-        await send_management_async(
+    async def download_export(self, token: str) -> bytes:
+        """``GET /api/v1/account/export/{token}``
+
+        Returns the export as the bytes received: personal data. **The link
+        works once** and the call is never retried: store the bytes, and
+        request a new export if the answer was lost. The client's
+        ``timeout`` bounds the whole request, the transfer included: a large
+        export can need a longer one.
+        """
+        raw = await send_management_async(
             self._client,
             _call_download_export(self._client, self._scope, token),
         )
+        return bytes(raw)
 
     async def request_delete(self, body: Any) -> None:
         """``POST /api/v1/account/delete``
@@ -287,7 +350,12 @@ class AsyncPrivacyApi:
         )
 
     async def cancel_delete(self, token: str) -> None:
-        """``GET /api/v1/auth/account/delete/cancel``"""
+        """``GET /api/v1/auth/account/delete/cancel``
+
+        **The link works once** and the call is never retried.
+
+        This call needs no session.
+        """
         await send_management_async(
             self._client,
             _call_cancel_delete(self._client, self._scope, token),
@@ -299,7 +367,25 @@ class AsyncPrivacyApi:
             self._client,
             _call_list_consents(self._client, self._scope),
         )
-        return [models.ConsentView.model_validate(item) for item in raw or []]
+        return decode(
+            "privacy.list_consents",
+            lambda items: [models.ConsentView.model_validate(item) for item in items or []],
+            raw,
+        )
+
+    async def get_oidc_consent_client(
+        self,
+        client_id: str,
+        redirect_uri: str | None = None,
+    ) -> models.ConsentClientInfo:
+        """``GET /api/v1/account/consents/oidc-client``"""
+        raw = await send_management_async(
+            self._client,
+            _call_get_oidc_consent_client(self._client, self._scope, client_id, redirect_uri),
+        )
+        return decode(
+            "privacy.get_oidc_consent_client", models.ConsentClientInfo.model_validate, raw
+        )
 
     async def grant_scope_consent(self, body: models.GrantScopeConsent) -> None:
         """``POST /api/v1/account/consents/oidc-scopes``

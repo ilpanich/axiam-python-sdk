@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -237,7 +238,9 @@ class ServiceAccountsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ServiceAccountResponse)
+        return decode(
+            "service_accounts.list", lambda page: page_of(page, models.ServiceAccountResponse), raw
+        )
 
     def list_all(
         self,
@@ -270,7 +273,9 @@ class ServiceAccountsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ServiceAccountCreatedResponse.model_validate(raw)
+        return decode(
+            "service_accounts.create", models.ServiceAccountCreatedResponse.model_validate, raw
+        )
 
     def get(self, sa_id: str) -> models.ServiceAccountResponse:
         """``GET /api/v1/service-accounts/{sa_id}``"""
@@ -278,7 +283,7 @@ class ServiceAccountsApi:
             self._client,
             _call_get(self._client, self._scope, sa_id),
         )
-        return models.ServiceAccountResponse.model_validate(raw)
+        return decode("service_accounts.get", models.ServiceAccountResponse.model_validate, raw)
 
     def update(
         self,
@@ -294,7 +299,7 @@ class ServiceAccountsApi:
             self._client,
             _call_update(self._client, self._scope, sa_id, body),
         )
-        return models.ServiceAccountResponse.model_validate(raw)
+        return decode("service_accounts.update", models.ServiceAccountResponse.model_validate, raw)
 
     def delete(self, sa_id: str) -> None:
         """``DELETE /api/v1/service-accounts/{sa_id}``
@@ -322,7 +327,9 @@ class ServiceAccountsApi:
             self._client,
             _call_rotate_secret(self._client, self._scope, sa_id),
         )
-        return models.RotateSecretResponse.model_validate(raw)
+        return decode(
+            "service_accounts.rotate_secret", models.RotateSecretResponse.model_validate, raw
+        )
 
     def bind_certificate(self, sa_id: str, body: models.BindCertificate) -> None:
         """``POST /api/v1/service-accounts/{sa_id}/bind-certificate``
@@ -341,7 +348,11 @@ class ServiceAccountsApi:
             self._client,
             _call_list_roles(self._client, self._scope, service_account_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "service_accounts.list_roles",
+            lambda items: [models.RoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def list_groups(self, service_account_id: str) -> builtins.list[models.Group]:
         """``GET /api/v1/service-accounts/{service_account_id}/groups``"""
@@ -349,7 +360,11 @@ class ServiceAccountsApi:
             self._client,
             _call_list_groups(self._client, self._scope, service_account_id),
         )
-        return [models.Group.model_validate(item) for item in raw or []]
+        return decode(
+            "service_accounts.list_groups",
+            lambda items: [models.Group.model_validate(item) for item in items or []],
+            raw,
+        )
 
 
 class AsyncServiceAccountsApi:
@@ -373,7 +388,9 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.ServiceAccountResponse)
+        return decode(
+            "service_accounts.list", lambda page: page_of(page, models.ServiceAccountResponse), raw
+        )
 
     async def list_all(
         self,
@@ -406,7 +423,9 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.ServiceAccountCreatedResponse.model_validate(raw)
+        return decode(
+            "service_accounts.create", models.ServiceAccountCreatedResponse.model_validate, raw
+        )
 
     async def get(self, sa_id: str) -> models.ServiceAccountResponse:
         """``GET /api/v1/service-accounts/{sa_id}``"""
@@ -414,7 +433,7 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_get(self._client, self._scope, sa_id),
         )
-        return models.ServiceAccountResponse.model_validate(raw)
+        return decode("service_accounts.get", models.ServiceAccountResponse.model_validate, raw)
 
     async def update(
         self,
@@ -430,7 +449,7 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_update(self._client, self._scope, sa_id, body),
         )
-        return models.ServiceAccountResponse.model_validate(raw)
+        return decode("service_accounts.update", models.ServiceAccountResponse.model_validate, raw)
 
     async def delete(self, sa_id: str) -> None:
         """``DELETE /api/v1/service-accounts/{sa_id}``
@@ -458,7 +477,9 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_rotate_secret(self._client, self._scope, sa_id),
         )
-        return models.RotateSecretResponse.model_validate(raw)
+        return decode(
+            "service_accounts.rotate_secret", models.RotateSecretResponse.model_validate, raw
+        )
 
     async def bind_certificate(self, sa_id: str, body: models.BindCertificate) -> None:
         """``POST /api/v1/service-accounts/{sa_id}/bind-certificate``
@@ -477,7 +498,11 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_list_roles(self._client, self._scope, service_account_id),
         )
-        return [models.RoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "service_accounts.list_roles",
+            lambda items: [models.RoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def list_groups(self, service_account_id: str) -> builtins.list[models.Group]:
         """``GET /api/v1/service-accounts/{service_account_id}/groups``"""
@@ -485,4 +510,8 @@ class AsyncServiceAccountsApi:
             self._client,
             _call_list_groups(self._client, self._scope, service_account_id),
         )
-        return [models.Group.model_validate(item) for item in raw or []]
+        return decode(
+            "service_accounts.list_groups",
+            lambda items: [models.Group.model_validate(item) for item in items or []],
+            raw,
+        )

@@ -9,9 +9,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Re-vendored `openapi.json` and `management-registry.json`. The spec gains the browser-only
-  `POST /oauth2/authorize/logout`, AXIAM's own sign-out confirmation, which no SDK operation calls.
-  The SDK's API and `CONTRACT.md` (1.75) are unchanged.
+- **This SDK conforms to contract 1.76.** The new operations need AXIAM 1.9.0 or later.
+- Re-vendored `CONTRACT.md` (1.76), `openapi.json`, `management-registry.json` and `proto/`
+  (`reactor.proto` changes only in comments) and regenerated the management layer: 216 operations
+  in 30 namespaces. New, needing AXIAM 1.9.0: the `email_templates` namespace (eight operations)
+  and `privacy.get_oidc_consent_client`. New optional members:
+  `ServiceAccountResponse.tokens_valid_after`, `AccountLockReport.address_history`,
+  `link_deletion_grace_days` on the directory models, and `algorithm` on `MfaMethodResponse` and
+  `ComplianceReportEntry`. The spec also gains the browser-only `POST /oauth2/authorize/logout`,
+  which no SDK operation calls.
+- `AccountLockReport`'s addresses, and those of `AddressChange`, are no longer in `repr` or `str`.
+- A refused token (FastAPI and Django guards, `info`) and a failed JWKS fetch (`warning`) are
+  logged, with the error type only.
+
+### Fixed
+
+- `management.set_directory_config` carries `link_deletion_grace_days`, so a read-modify-write no
+  longer resets it.
+- `device_authorize` and the OPAQUE start steps raise `NetworkError` for an answer that is no
+  JSON. Before, the `JSONDecodeError` came through, and its `doc` held the body.
+- A transport failure of `password_reset_context` or `privacy.cancel_delete` is a `NetworkError`.
+  Before, the `httpx` error came through, with the single-use token in its request URL.
+  `cancel_delete` is no longer retried.
+- `platform.health`, `platform.ready` and `privacy.cancel_delete` no longer raise `AuthError`
+  without a session, so an account marked for deletion can be kept (CONTRACT §27.4 rule 1).
+- **Upgrade note:** `aio_pika_dialer` refuses a broker URL with no readable host or port
+  (`InsecureReactorUrlError`), instead of leaving the default to the library.
+- A string path parameter of `""`, `"."` or `".."` is refused before any request: such a value
+  could reach another route. A UMA resource set id is now percent-encoded.
+- `service_accounts.rotate_secret` of the account whose token the client holds drops that token.
+- `verify_webhook` accepts only ASCII digits in `timestamp_header` (the `X-Axiam-Timestamp`
+  value), as it already did in the signature header's `t=`. A sign, an underscore, a line feed or
+  digits of another script are refused.
+- **The AMQP event consumer refuses a body of another tenant** (CONTRACT §8, contract 1.76). A
+  correctly signed message whose `tenant_id` is not the configured one, compared as UUIDs, is
+  nacked without requeue as `malformed`; the handler does not run and the nonce is not recorded.
+  **Upgrade note:** `consume()` now raises `ValueError` for a `tenant_id` that is not a UUID (a
+  tenant slug, for example) before it reads the queue.
+
+- `AsyncManifestApi.apply` cancelled during a role rebind (`task.cancel()`, a timeout) no longer
+  leaves the subject without the role (CONTRACT §27.6.1). The restore of the previous assignment
+  runs whether or not the caller is cancelled, within the client's request deadline, and
+  `CancelledError` is raised afterwards. That includes a cancellation while the unassign is in
+  flight; the SDK waits for its answer, and restores nothing when the unassign was refused. A
+  pair that ends without the binding is logged as one error. Closing the client or signing out
+  ends the pair, so await `apply` first. The synchronous `apply` has no cancellation and is
+  unchanged.
+
+### Changed: what a guard and the login callback answer (contract 1.76)
+
+- **Upgrade note:** the OIDC login callback's `401` (FastAPI, Django) says the RFC 6749 `error`
+  code, or `the sign-in failed`; no `error_description` and no exchange error. Both are logged on
+  `axiam_sdk` at `INFO`.
+- A FastAPI or Django guard whose verifier is misconfigured at a request answers `500`
+  `{"error": "internal_error", "message": "the server is misconfigured"}` and logs the detail;
+  before, it answered `401`.
+
+### Documentation
+
+- README and examples: AXIAM (1.9.0) asks the person before it signs them out without a valid `id_token_hint` for the current session.
+
+### Changed: an answer that cannot be decoded (contract 1.76)
+
+- **Upgrade note:** where a server answer did not fit its model, the SDK let pydantic's
+  `ValidationError`, `json.JSONDecodeError`, `KeyError` or `TypeError` through; pydantic's quotes
+  the input, which can be a secret or personal data. It now raises `NetworkError` with the
+  operation and member names, no value and no cause. Code that caught those types for this
+  catches `NetworkError`.
+- The SDK's pydantic models hide input in their validation errors.
+- The login callbacks of the Django and FastAPI glue log a failed exchange with control
+  characters escaped.
+
+### Fixed
+
+- **Upgrade note:** `privacy.download_export` and `tenants.export_audit` return the body as
+  `bytes` instead of `None`. Before, the export was fetched and thrown away, and the personal
+  download link was spent. `download_export` is no longer retried (CONTRACT.md §27.8).
+- A broker URL the reactor's dialer could not parse was quoted in the error chain, password
+  included; it now raises `InsecureReactorUrlError` with a fixed text.
+
+- `manifest.plan` and `apply` of one client wait for each other. Before, two runs at once (a
+  second thread, or a run the caller stopped waiting for) could read between another's unassign
+  and assign and lose the binding's `tenant_scope` (CONTRACT.md §27.6.1).
+
+- The gRPC clients' `custom_ca` takes inline PEM (`str` or `bytes`) as well as a path, like REST and
+  AMQP. Before, PEM text was opened as a file and the `OSError` repeated all of it; no error
+  repeats the value now.
+- A cancelled `manifest.apply`: when the unassign's outcome stayed unknown, a `409` to the restore
+  is no longer taken as proof that the binding stays; the pair is logged as lost (CONTRACT §27.6.1).
 
 ## [1.8.0] - 2026-12-28
 

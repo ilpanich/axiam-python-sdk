@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -153,7 +154,7 @@ class PermissionsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Permission)
+        return decode("permissions.list", lambda page: page_of(page, models.Permission), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Permission]:
         """Walk ``permissions.list`` to exhaustion, concatenating every page.
@@ -174,7 +175,7 @@ class PermissionsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.create", models.Permission.model_validate, raw)
 
     def get(self, permission_id: str) -> models.Permission:
         """``GET /api/v1/permissions/{permission_id}``"""
@@ -182,7 +183,7 @@ class PermissionsApi:
             self._client,
             _call_get(self._client, self._scope, permission_id),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.get", models.Permission.model_validate, raw)
 
     def update(self, permission_id: str, body: models.UpdatePermissionRequest) -> models.Permission:
         """``PUT /api/v1/permissions/{permission_id}``
@@ -194,7 +195,7 @@ class PermissionsApi:
             self._client,
             _call_update(self._client, self._scope, permission_id, body),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.update", models.Permission.model_validate, raw)
 
     def delete(self, permission_id: str) -> None:
         """``DELETE /api/v1/permissions/{permission_id}``
@@ -228,7 +229,7 @@ class AsyncPermissionsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Permission)
+        return decode("permissions.list", lambda page: page_of(page, models.Permission), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Permission]:
         """Walk ``permissions.list`` to exhaustion, concatenating every page.
@@ -249,7 +250,7 @@ class AsyncPermissionsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.create", models.Permission.model_validate, raw)
 
     async def get(self, permission_id: str) -> models.Permission:
         """``GET /api/v1/permissions/{permission_id}``"""
@@ -257,7 +258,7 @@ class AsyncPermissionsApi:
             self._client,
             _call_get(self._client, self._scope, permission_id),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.get", models.Permission.model_validate, raw)
 
     async def update(
         self,
@@ -273,7 +274,7 @@ class AsyncPermissionsApi:
             self._client,
             _call_update(self._client, self._scope, permission_id, body),
         )
-        return models.Permission.model_validate(raw)
+        return decode("permissions.update", models.Permission.model_validate, raw)
 
     async def delete(self, permission_id: str) -> None:
         """``DELETE /api/v1/permissions/{permission_id}``

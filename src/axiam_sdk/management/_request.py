@@ -17,7 +17,8 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
-from axiam_sdk._errors import AuthError, error_from_http_status
+from axiam_sdk._decode import decode
+from axiam_sdk._errors import AuthError, NetworkError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
 from axiam_sdk.management._errors import (
     ConflictError,
@@ -63,6 +64,16 @@ class ManagementCall:
     body: Any = None
     """The request body, already converted to its wire shape."""
 
+    raw: bool = False
+    """The answer is data for the caller (§27.8 "Raw bodies"): returned as the bytes
+    received, unparsed. Such a call is sent once, never retried by §16."""
+
+    secret_url: bool = False
+    """The URL holds a single-use token: sent once, and no error keeps the request."""
+
+    anonymous: bool = False
+    """Needs no session (§27.4 rule 1; the registry's ``authenticated: false``)."""
+
     def params(self) -> dict[str, str]:
         """The query parameters actually sent, with the unset ones dropped."""
         return {k: v for k, v in self.query.items() if v is not None}
@@ -92,8 +103,8 @@ def _carries_current_password(call: ManagementCall) -> bool:
     return isinstance(call.body, dict) and "current_password" in call.body
 
 
-def _require_session(client: Any, call: ManagementCall) -> None:
-    """Refuse a management call with no session (§27.4 rule 1).
+def _require_session(client: Any, call: ManagementCall) -> bool:
+    """Refuse a management call with no session (§27.4 rule 1), unless it needs none.
 
     Letting the request go out trades a clear local error for a 401 that then
     enters the §9 refresh guard and fails there, two indirections from the
@@ -105,6 +116,9 @@ def _require_session(client: Any, call: ManagementCall) -> None:
     ``authenticate_device()`` and never held a cookie session at all must
     not be refused client-side for lacking one.
 
+    Returns:
+        Whether to send the request without any session credential.
+
     Raises:
         AuthError: when neither an ``axiam_access`` cookie nor an adopted
             device credential is present.
@@ -112,9 +126,11 @@ def _require_session(client: Any, call: ManagementCall) -> None:
     from axiam_sdk._client import ACCESS_COOKIE
 
     if client._session.cookie_value(ACCESS_COOKIE):
-        return
+        return False
     if client._session.bearer_token is not None:
-        return
+        return False
+    if call.anonymous:
+        return True
     raise AuthError(
         f"{call.operation}: no active session — call login() before using the management API"
     )
@@ -138,7 +154,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
     """
     # §18.1 rule 4: use-after-close is an error, never a silent reconnect.
     client._ensure_open()
-    _require_session(client, call)
+    anonymous = _require_session(client, call)
 
     epoch = _operation_epoch(client)
 
@@ -149,6 +165,9 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             call.method, call.path, params=call.params(), json=call.body
         )
         request.extensions["axiam_credential_epoch"] = epoch
+        if anonymous:
+            request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
+            request.extensions[_send_mark.DETACHED_EXTENSION] = True
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = client._rest_send_sync(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device
@@ -159,14 +178,22 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
             if (
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
+                and not anonymous
                 and not _carries_current_password(call)
             ):
                 response = client._retry_after_refresh_sync(request)
             span.status = response.status_code
             _raise_for_status(call, response)
+            _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(response)
+            return response.content if call.raw else _parsed(call.operation, response)
 
+    if call.raw or call.secret_url:
+        try:
+            return attempt(1)
+        except httpx.HTTPError:
+            pass
+        raise _broken(call)
     if call.method != "GET":
         return attempt(1)
     return retry_sync(
@@ -180,7 +207,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
 async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) -> Any:
     """Async twin of :func:`send_management`, with identical semantics."""
     client._ensure_open()
-    _require_session(client, call)
+    anonymous = _require_session(client, call)
 
     epoch = _operation_epoch(client)
 
@@ -191,6 +218,9 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             call.method, call.path, params=call.params(), json=call.body
         )
         request.extensions["axiam_credential_epoch"] = epoch
+        if anonymous:
+            request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
+            request.extensions[_send_mark.DETACHED_EXTENSION] = True
         with client._telemetry.request(call.operation, call.method, call.path_template, n) as span:
             response = await client._rest_send_async(request)
             # CONTRACT.md §6.1 rule 5 / CONTRACT 1.52 N4.5: a device
@@ -201,14 +231,22 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
             if (
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
+                and not anonymous
                 and not _carries_current_password(call)
             ):
                 response = await client._retry_after_refresh_async(request)
             span.status = response.status_code
             _raise_for_status(call, response)
+            _drop_ended_token(client, call)
             span.outcome = "success"
-            return _parsed(response)
+            return response.content if call.raw else _parsed(call.operation, response)
 
+    if call.raw or call.secret_url:
+        try:
+            return await attempt(1)
+        except httpx.HTTPError:
+            pass
+        raise _broken(call)
     if call.method != "GET":
         return await attempt(1)
     return await retry_async(
@@ -219,11 +257,24 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
     )
 
 
-def _parsed(response: httpx.Response) -> Any:
+def _drop_ended_token(client: AxiamClient | AsyncAxiamClient, call: ManagementCall) -> None:
+    """CONTRACT.md §12.1 (contract 1.76): a rotation of a service account's secret ends every
+    access token of the account, so the one this client holds for it is dropped."""
+    if call.operation == "service_accounts.rotate_secret":
+        client._drop_token_of(call.path.split("/")[-2])
+
+
+def _broken(call: ManagementCall) -> NetworkError:
+    """The error of a raw-body call whose transfer failed (§27.8): no cause, which would
+    hold the request, and nothing of what arrived."""
+    return NetworkError(f"{call.operation}: the request or the transfer of the answer failed")
+
+
+def _parsed(operation: str, response: httpx.Response) -> Any:
     """The response body, or ``None`` for the 204s this surface returns."""
     if response.status_code == httpx.codes.NO_CONTENT or not response.content:
         return None
-    return response.json()
+    return decode(operation, httpx.Response.json, response)
 
 
 def _raise_for_status(call: ManagementCall, response: httpx.Response) -> None:

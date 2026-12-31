@@ -39,6 +39,7 @@ from axiam_sdk._oidc_binding import (
     binding_matches,
     encode_redirect_location,
     new_binding,
+    public_failure,
     resolve_return_to,
 )
 from axiam_sdk._oidc_state import MemoryOidcStateStore, OidcStateEntry, OidcStateStore
@@ -244,10 +245,14 @@ def oidc_login_views(
         cookie on whatever this returns."""
         error = request.GET.get("error")
         if error:
-            error_description = request.GET.get("error_description")
-            message = f"{error}: {error_description}" if error_description else error
+            # Both are query parameters anyone can write into a link: logged, not echoed.
+            _LOGGER.info(
+                "axiam_sdk: the sign-in was refused at authorization (%r %r)",
+                error,
+                request.GET.get("error_description"),
+            )
             return JsonResponse(
-                {"error": "authentication_failed", "message": message},
+                {"error": "authentication_failed", "message": public_failure(error)},
                 status=_AUTH_FAILED_STATUS,
             )
 
@@ -303,8 +308,10 @@ def oidc_login_views(
         except AuthError as exc:
             # AuthError (including OAuthProtocolError and every §12.4
             # reason code): a login that cannot be proven is a failed login.
+            _LOGGER.info("axiam_sdk: the code exchange failed (%r)", exc.message)
+            code_of = public_failure(getattr(exc, "error", None))
             return JsonResponse(
-                {"error": "authentication_failed", "message": exc.message},
+                {"error": "authentication_failed", "message": code_of},
                 status=_AUTH_FAILED_STATUS,
             )
 

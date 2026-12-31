@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -154,6 +155,7 @@ def _call_export_audit(
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.export_audit")
     return ManagementCall(
         operation="tenants.export_audit",
+        raw=True,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",
@@ -190,7 +192,7 @@ class TenantsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Tenant)
+        return decode("tenants.list", lambda page: page_of(page, models.Tenant), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Tenant]:
         """Walk ``tenants.list`` to exhaustion, concatenating every page.
@@ -211,7 +213,7 @@ class TenantsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.create", models.Tenant.model_validate, raw)
 
     def get(self, tenant_id: str) -> models.Tenant:
         """``GET /api/v1/organizations/{org_id}/tenants/{tenant_id}``"""
@@ -219,7 +221,7 @@ class TenantsApi:
             self._client,
             _call_get(self._client, self._scope, tenant_id),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.get", models.Tenant.model_validate, raw)
 
     def update(self, tenant_id: str, body: models.UpdateTenant) -> models.Tenant:
         """``PUT /api/v1/organizations/{org_id}/tenants/{tenant_id}``
@@ -231,7 +233,7 @@ class TenantsApi:
             self._client,
             _call_update(self._client, self._scope, tenant_id, body),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.update", models.Tenant.model_validate, raw)
 
     def delete(self, tenant_id: str) -> None:
         """``DELETE /api/v1/organizations/{org_id}/tenants/{tenant_id}``
@@ -244,17 +246,24 @@ class TenantsApi:
             _call_delete(self._client, self._scope, tenant_id),
         )
 
-    def export_audit(self, tenant_id: str) -> None:
+    def export_audit(self, tenant_id: str) -> bytes:
         """``POST
         /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
         is issued exactly once, including the ones that look idempotent.
+
+        Returns the audit trail (NDJSON) as the bytes received: personal
+        data. The whole trail is held in memory; for a very large one,
+        request the route directly and stream it. The client's ``timeout``
+        bounds the whole request, the transfer included: a large export can
+        need a longer one.
         """
-        send_management(
+        raw = send_management(
             self._client,
             _call_export_audit(self._client, self._scope, tenant_id),
         )
+        return bytes(raw)
 
 
 class AsyncTenantsApi:
@@ -287,7 +296,7 @@ class AsyncTenantsApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Tenant)
+        return decode("tenants.list", lambda page: page_of(page, models.Tenant), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Tenant]:
         """Walk ``tenants.list`` to exhaustion, concatenating every page.
@@ -308,7 +317,7 @@ class AsyncTenantsApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.create", models.Tenant.model_validate, raw)
 
     async def get(self, tenant_id: str) -> models.Tenant:
         """``GET /api/v1/organizations/{org_id}/tenants/{tenant_id}``"""
@@ -316,7 +325,7 @@ class AsyncTenantsApi:
             self._client,
             _call_get(self._client, self._scope, tenant_id),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.get", models.Tenant.model_validate, raw)
 
     async def update(self, tenant_id: str, body: models.UpdateTenant) -> models.Tenant:
         """``PUT /api/v1/organizations/{org_id}/tenants/{tenant_id}``
@@ -328,7 +337,7 @@ class AsyncTenantsApi:
             self._client,
             _call_update(self._client, self._scope, tenant_id, body),
         )
-        return models.Tenant.model_validate(raw)
+        return decode("tenants.update", models.Tenant.model_validate, raw)
 
     async def delete(self, tenant_id: str) -> None:
         """``DELETE /api/v1/organizations/{org_id}/tenants/{tenant_id}``
@@ -341,14 +350,21 @@ class AsyncTenantsApi:
             _call_delete(self._client, self._scope, tenant_id),
         )
 
-    async def export_audit(self, tenant_id: str) -> None:
+    async def export_audit(self, tenant_id: str) -> bytes:
         """``POST
         /api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
         is issued exactly once, including the ones that look idempotent.
+
+        Returns the audit trail (NDJSON) as the bytes received: personal
+        data. The whole trail is held in memory; for a very large one,
+        request the route directly and stream it. The client's ``timeout``
+        bounds the whole request, the transfer included: a large export can
+        need a longer one.
         """
-        await send_management_async(
+        raw = await send_management_async(
             self._client,
             _call_export_audit(self._client, self._scope, tenant_id),
         )
+        return bytes(raw)

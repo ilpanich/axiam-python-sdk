@@ -22,6 +22,8 @@ _clock = itertools.count(1)
 
 #: Request extension naming the credential epoch a request was built under.
 EPOCH_EXTENSION = "axiam_credential_epoch"
+#: Set on a request whose answer the session does not adopt.
+DETACHED_EXTENSION = "axiam_detached"
 
 
 def tick() -> int:

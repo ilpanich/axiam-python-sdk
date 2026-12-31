@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -103,7 +104,11 @@ class ScimTokensApi:
             self._client,
             _call_list(self._client, self._scope),
         )
-        return [models.ScimTokenResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "scim_tokens.list",
+            lambda items: [models.ScimTokenResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def create(self, body: models.CreateScimTokenRequest) -> models.CreateScimTokenResponse:
         """``POST /api/v1/scim-tokens``
@@ -120,7 +125,7 @@ class ScimTokensApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.CreateScimTokenResponse.model_validate(raw)
+        return decode("scim_tokens.create", models.CreateScimTokenResponse.model_validate, raw)
 
     def revoke(self, id: str) -> None:
         """``DELETE /api/v1/scim-tokens/{id}``
@@ -154,7 +159,11 @@ class AsyncScimTokensApi:
             self._client,
             _call_list(self._client, self._scope),
         )
-        return [models.ScimTokenResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "scim_tokens.list",
+            lambda items: [models.ScimTokenResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def create(self, body: models.CreateScimTokenRequest) -> models.CreateScimTokenResponse:
         """``POST /api/v1/scim-tokens``
@@ -171,7 +180,7 @@ class AsyncScimTokensApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.CreateScimTokenResponse.model_validate(raw)
+        return decode("scim_tokens.create", models.CreateScimTokenResponse.model_validate, raw)
 
     async def revoke(self, id: str) -> None:
         """``DELETE /api/v1/scim-tokens/{id}``

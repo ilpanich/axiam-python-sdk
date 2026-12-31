@@ -66,7 +66,7 @@ _NEVER_NULL_MEMBERS = frozenset({"user_id", "expected_updated_at"})
 class ManagementModel(BaseModel):
     """Base of every generated §27 request and response model."""
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, hide_input_in_errors=True)
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {}
     """The open-enum fields of this model and the values this SDK knows,
@@ -196,7 +196,7 @@ class OpenUnionUnknown(ManagementModel):
     render it like any other model (CONTRACT §34.2 P12.2).
     """
 
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+    model_config = ConfigDict(populate_by_name=True, extra="ignore", hide_input_in_errors=True)
 
 
 def _expose(value: Any) -> Any:

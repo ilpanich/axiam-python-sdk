@@ -7,9 +7,11 @@ ID-token signer, and drives the router end to end through a real FastAPI
 
 from __future__ import annotations
 
+import logging
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -198,7 +200,17 @@ def test_callback_idp_error_is_401(respx_mock: respx.MockRouter) -> None:
     )
 
     assert response.status_code == 401
-    assert response.json()["detail"]["message"] == "access_denied: user cancelled"
+    assert response.json()["detail"]["message"] == "access_denied"
+
+
+def test_callback_repeats_no_text_of_the_link(respx_mock: respx.MockRouter) -> None:
+    _mock_discovery(respx_mock)
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    app = _build_app(client, MemoryOidcStateStore())
+
+    response = app.get("/callback", params={"error": "call_0800", "error_description": "now"})
+
+    assert response.json()["detail"]["message"] == "the sign-in failed"
 
 
 def test_callback_unknown_state_is_401(respx_mock: respx.MockRouter) -> None:
@@ -269,4 +281,32 @@ def test_callback_oauth_protocol_error_is_401(respx_mock: respx.MockRouter) -> N
     )
 
     assert response.status_code == 401
-    assert response.json()["detail"]["message"] == "invalid_grant: code replayed"
+    assert response.json()["detail"]["message"] == "invalid_grant"
+
+
+def test_callback_logs_outside_text_without_control_characters(
+    respx_mock: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    _mock_discovery(respx_mock)
+    respx_mock.post(f"{BASE_URL}/oauth2/token").mock(
+        return_value=httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": "a\r\nforged line"}
+        )
+    )
+    client = AsyncAxiamClient(base_url=BASE_URL, tenant_slug="acme", client_id=CLIENT_ID)
+    app = _build_app(
+        client, MemoryOidcStateStore(), tenant_id="66666666-6666-6666-6666-666666666666"
+    )
+    login_response = app.get("/login")
+    state = parse_qs(urlsplit(login_response.headers["location"]).query)["state"][0]
+
+    with caplog.at_level(logging.DEBUG, logger="axiam_sdk"):
+        app.get(
+            "/callback",
+            params={"state": state, "code": "c"},
+            headers=_binding_cookie(login_response),
+        )
+
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("axiam_sdk")]
+    assert any("forged line" in line for line in lines)
+    assert not any("\r" in line or "\n" in line for line in lines)

@@ -84,8 +84,8 @@ def _calls(route: respx.Route) -> list[httpx.Request]:
 # --------------------------------------------------------------------------
 
 
-def test_the_registry_declares_207_operations() -> None:
-    assert len(expected_surface()) == 207
+def test_the_registry_declares_216_operations() -> None:
+    assert len(expected_surface()) == 216
 
 
 # --------------------------------------------------------------------------

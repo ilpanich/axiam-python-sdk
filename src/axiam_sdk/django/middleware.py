@@ -52,6 +52,7 @@ applied to the Spring integration.
 from __future__ import annotations
 
 import hmac
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -64,6 +65,9 @@ from axiam_sdk._claims import roles_from_claims, rpt_permissions_from_claims, sc
 from axiam_sdk._jwks import DEFAULT_CLOCK_SKEW_SECONDS, JwksVerifier
 from axiam_sdk._mcp import McpGuardChallenges, challenge_for_401, is_metadata_document_request
 from axiam_sdk._models import RptPermission
+from axiam_sdk.management._errors import ValidationError
+
+_LOGGER = logging.getLogger("axiam_sdk")
 
 #: Standardized 401 JSON error body shape (CONTRACT.md §10), no raw token
 #: value ever included — mirrors nethttp.go's errorBody{Error, Message}.
@@ -429,7 +433,21 @@ class AxiamAuthMiddleware:
             claims = self._verifier.verify_access_token(
                 token, expected_tenant_id=self._configured_tenant
             )
-        except Exception:
+        except ValidationError as exc:
+            # A verifier reconfigured after Django loaded the middleware: the server's fault,
+            # not the caller's. The detail is for the operator.
+            _LOGGER.error("axiam_sdk: the guard is misconfigured (%s)", exc)
+            return JsonResponse(
+                {"error": "internal_error", "message": "the server is misconfigured"},
+                status=500,
+            )
+        except Exception as exc:
+            # For the operator: the type and reason code only, never the token or a message.
+            _LOGGER.info(
+                "axiam_sdk: a token was refused (%s %s)",
+                type(exc).__name__,
+                getattr(exc, "reason", None) or "",
+            )
             # §28.4: a credential was presented and rejected. Expired, wrong
             # tenant, wrong audience, bad signature — all `invalid_token`,
             # indistinguishably.

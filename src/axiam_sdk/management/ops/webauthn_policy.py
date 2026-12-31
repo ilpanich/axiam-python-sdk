@@ -13,6 +13,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -113,7 +114,7 @@ class WebauthnPolicyApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.PolicyResponse.model_validate(raw)
+        return decode("webauthn_policy.get", models.PolicyResponse.model_validate, raw)
 
     def set(self, body: models.WebauthnAttestationPolicy) -> models.WebauthnAttestationPolicy:
         """``PUT /api/v1/tenants/{tenant_id}/webauthn/attestation-policy``
@@ -132,7 +133,7 @@ class WebauthnPolicyApi:
             self._client,
             _call_set(self._client, self._scope, body),
         )
-        return models.WebauthnAttestationPolicy.model_validate(raw)
+        return decode("webauthn_policy.set", models.WebauthnAttestationPolicy.model_validate, raw)
 
     def compliance_report(self) -> builtins.list[models.ComplianceReportEntry]:
         """``GET /api/v1/tenants/{tenant_id}/webauthn/compliance-report``"""
@@ -140,7 +141,13 @@ class WebauthnPolicyApi:
             self._client,
             _call_compliance_report(self._client, self._scope),
         )
-        return [models.ComplianceReportEntry.model_validate(item) for item in raw or []]
+        return decode(
+            "webauthn_policy.compliance_report",
+            lambda items: [
+                models.ComplianceReportEntry.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
 
 class AsyncWebauthnPolicyApi:
@@ -171,7 +178,7 @@ class AsyncWebauthnPolicyApi:
             self._client,
             _call_get(self._client, self._scope),
         )
-        return models.PolicyResponse.model_validate(raw)
+        return decode("webauthn_policy.get", models.PolicyResponse.model_validate, raw)
 
     async def set(self, body: models.WebauthnAttestationPolicy) -> models.WebauthnAttestationPolicy:
         """``PUT /api/v1/tenants/{tenant_id}/webauthn/attestation-policy``
@@ -190,7 +197,7 @@ class AsyncWebauthnPolicyApi:
             self._client,
             _call_set(self._client, self._scope, body),
         )
-        return models.WebauthnAttestationPolicy.model_validate(raw)
+        return decode("webauthn_policy.set", models.WebauthnAttestationPolicy.model_validate, raw)
 
     async def compliance_report(self) -> builtins.list[models.ComplianceReportEntry]:
         """``GET /api/v1/tenants/{tenant_id}/webauthn/compliance-report``"""
@@ -198,4 +205,10 @@ class AsyncWebauthnPolicyApi:
             self._client,
             _call_compliance_report(self._client, self._scope),
         )
-        return [models.ComplianceReportEntry.model_validate(item) for item in raw or []]
+        return decode(
+            "webauthn_policy.compliance_report",
+            lambda items: [
+                models.ComplianceReportEntry.model_validate(item) for item in items or []
+            ],
+            raw,
+        )

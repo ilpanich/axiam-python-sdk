@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -31,6 +31,7 @@ from axiam_sdk.management._request import (
 )
 from axiam_sdk.management._scope import (
     NamespaceScope,
+    path_segment,
     require_uuid,
 )
 
@@ -170,7 +171,7 @@ def _call_delete_mfa_method(
     decided in exactly one place.
     """
     user_id = require_uuid(user_id, "user_id", "users.delete_mfa_method")
-    method_id = quote(method_id, safe="")
+    method_id = path_segment(method_id, "method_id", "users.delete_mfa_method")
     return ManagementCall(
         operation="users.delete_mfa_method",
         method="DELETE",
@@ -360,7 +361,7 @@ class UsersApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.UserResponse)
+        return decode("users.list", lambda page: page_of(page, models.UserResponse), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.UserResponse]:
         """Walk ``users.list`` to exhaustion, concatenating every page.
@@ -381,7 +382,7 @@ class UsersApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.create", models.UserResponse.model_validate, raw)
 
     def get(self, user_id: str) -> models.UserResponse:
         """``GET /api/v1/users/{user_id}``"""
@@ -389,7 +390,7 @@ class UsersApi:
             self._client,
             _call_get(self._client, self._scope, user_id),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.get", models.UserResponse.model_validate, raw)
 
     def update(self, user_id: str, body: models.UpdateUserRequest) -> models.UserResponse:
         """``PUT /api/v1/users/{user_id}``
@@ -401,7 +402,7 @@ class UsersApi:
             self._client,
             _call_update(self._client, self._scope, user_id, body),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.update", models.UserResponse.model_validate, raw)
 
     def delete(self, user_id: str) -> None:
         """``DELETE /api/v1/users/{user_id}``
@@ -420,7 +421,11 @@ class UsersApi:
             self._client,
             _call_list_mfa_methods(self._client, self._scope, user_id),
         )
-        return [models.MfaMethodResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_mfa_methods",
+            lambda items: [models.MfaMethodResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def delete_mfa_method(
         self,
@@ -461,7 +466,7 @@ class UsersApi:
             self._client,
             _call_unlock(self._client, self._scope, user_id),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.unlock", models.UserResponse.model_validate, raw)
 
     def list_roles(self, user_id: str) -> builtins.list[models.UserRoleAssignment]:
         """``GET /api/v1/users/{user_id}/roles``"""
@@ -469,7 +474,11 @@ class UsersApi:
             self._client,
             _call_list_roles(self._client, self._scope, user_id),
         )
-        return [models.UserRoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_roles",
+            lambda items: [models.UserRoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def list_sessions(self, user_id: str) -> builtins.list[models.SessionResponse]:
         """``GET /api/v1/users/{user_id}/sessions``"""
@@ -477,7 +486,11 @@ class UsersApi:
             self._client,
             _call_list_sessions(self._client, self._scope, user_id),
         )
-        return [models.SessionResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_sessions",
+            lambda items: [models.SessionResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def list_lock_reports(
         self,
@@ -489,7 +502,9 @@ class UsersApi:
             self._client,
             _call_list_lock_reports(self._client, self._scope, status, page),
         )
-        return page_of(raw, models.AccountLockReport)
+        return decode(
+            "users.list_lock_reports", lambda page: page_of(page, models.AccountLockReport), raw
+        )
 
     def list_lock_reports_all(
         self,
@@ -511,7 +526,7 @@ class UsersApi:
             self._client,
             _call_get_lock_report(self._client, self._scope, report_id),
         )
-        return models.AccountLockReport.model_validate(raw)
+        return decode("users.get_lock_report", models.AccountLockReport.model_validate, raw)
 
     def resolve_lock_report(
         self,
@@ -527,7 +542,7 @@ class UsersApi:
             self._client,
             _call_resolve_lock_report(self._client, self._scope, report_id, body),
         )
-        return models.UnlockResponse.model_validate(raw)
+        return decode("users.resolve_lock_report", models.UnlockResponse.model_validate, raw)
 
     def invite_provider_link(
         self,
@@ -543,7 +558,11 @@ class UsersApi:
             self._client,
             _call_invite_provider_link(self._client, self._scope, user_id, body),
         )
-        return models.FederationLinkInvitationResponse.model_validate(raw)
+        return decode(
+            "users.invite_provider_link",
+            models.FederationLinkInvitationResponse.model_validate,
+            raw,
+        )
 
 
 class AsyncUsersApi:
@@ -567,7 +586,7 @@ class AsyncUsersApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.UserResponse)
+        return decode("users.list", lambda page: page_of(page, models.UserResponse), raw)
 
     async def list_all(
         self,
@@ -591,7 +610,7 @@ class AsyncUsersApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.create", models.UserResponse.model_validate, raw)
 
     async def get(self, user_id: str) -> models.UserResponse:
         """``GET /api/v1/users/{user_id}``"""
@@ -599,7 +618,7 @@ class AsyncUsersApi:
             self._client,
             _call_get(self._client, self._scope, user_id),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.get", models.UserResponse.model_validate, raw)
 
     async def update(self, user_id: str, body: models.UpdateUserRequest) -> models.UserResponse:
         """``PUT /api/v1/users/{user_id}``
@@ -611,7 +630,7 @@ class AsyncUsersApi:
             self._client,
             _call_update(self._client, self._scope, user_id, body),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.update", models.UserResponse.model_validate, raw)
 
     async def delete(self, user_id: str) -> None:
         """``DELETE /api/v1/users/{user_id}``
@@ -630,7 +649,11 @@ class AsyncUsersApi:
             self._client,
             _call_list_mfa_methods(self._client, self._scope, user_id),
         )
-        return [models.MfaMethodResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_mfa_methods",
+            lambda items: [models.MfaMethodResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def delete_mfa_method(
         self,
@@ -675,7 +698,7 @@ class AsyncUsersApi:
             self._client,
             _call_unlock(self._client, self._scope, user_id),
         )
-        return models.UserResponse.model_validate(raw)
+        return decode("users.unlock", models.UserResponse.model_validate, raw)
 
     async def list_roles(self, user_id: str) -> builtins.list[models.UserRoleAssignment]:
         """``GET /api/v1/users/{user_id}/roles``"""
@@ -683,7 +706,11 @@ class AsyncUsersApi:
             self._client,
             _call_list_roles(self._client, self._scope, user_id),
         )
-        return [models.UserRoleAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_roles",
+            lambda items: [models.UserRoleAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def list_sessions(self, user_id: str) -> builtins.list[models.SessionResponse]:
         """``GET /api/v1/users/{user_id}/sessions``"""
@@ -691,7 +718,11 @@ class AsyncUsersApi:
             self._client,
             _call_list_sessions(self._client, self._scope, user_id),
         )
-        return [models.SessionResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "users.list_sessions",
+            lambda items: [models.SessionResponse.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def list_lock_reports(
         self,
@@ -703,7 +734,9 @@ class AsyncUsersApi:
             self._client,
             _call_list_lock_reports(self._client, self._scope, status, page),
         )
-        return page_of(raw, models.AccountLockReport)
+        return decode(
+            "users.list_lock_reports", lambda page: page_of(page, models.AccountLockReport), raw
+        )
 
     async def list_lock_reports_all(
         self,
@@ -725,7 +758,7 @@ class AsyncUsersApi:
             self._client,
             _call_get_lock_report(self._client, self._scope, report_id),
         )
-        return models.AccountLockReport.model_validate(raw)
+        return decode("users.get_lock_report", models.AccountLockReport.model_validate, raw)
 
     async def resolve_lock_report(
         self,
@@ -741,7 +774,7 @@ class AsyncUsersApi:
             self._client,
             _call_resolve_lock_report(self._client, self._scope, report_id, body),
         )
-        return models.UnlockResponse.model_validate(raw)
+        return decode("users.resolve_lock_report", models.UnlockResponse.model_validate, raw)
 
     async def invite_provider_link(
         self,
@@ -757,4 +790,8 @@ class AsyncUsersApi:
             self._client,
             _call_invite_provider_link(self._client, self._scope, user_id, body),
         )
-        return models.FederationLinkInvitationResponse.model_validate(raw)
+        return decode(
+            "users.invite_provider_link",
+            models.FederationLinkInvitationResponse.model_validate,
+            raw,
+        )

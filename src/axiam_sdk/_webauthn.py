@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, SecretStr
 
+from axiam_sdk._decode import reads_answer
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._session import _Session
 
@@ -79,6 +81,9 @@ class WebauthnCredential(BaseModel):
     credential_type: str
     created_at: str
     last_used_at: str | None = None
+    algorithm: str | None = None
+    """The signature algorithm by name (``ES256``, ``EdDSA``, ...; an open set, contract
+    1.76). ``None`` while unrecorded, and from a server older than AXIAM 1.9.0."""
 
     model_config = {"frozen": True}
 
@@ -396,6 +401,7 @@ class _WebauthnMixin:
                 "signed in (CONTRACT.md §24.1)."
             )
 
+    @reads_answer("webauthn_challenge")
     def _webauthn_challenge(self, response: Any, operation: str) -> WebauthnChallenge:
         """Parse a ``start`` response, carrying the options through untouched."""
         from axiam_sdk._errors import error_from_http_status
@@ -410,6 +416,7 @@ class _WebauthnMixin:
             state_token=SecretStr(wire["state_token"]),
         )
 
+    @reads_answer("webauthn_register_finish")
     def _webauthn_credential(self, response: Any) -> WebauthnCredential:
         """Parse the ``201`` from ``register/finish``.
 
@@ -434,8 +441,10 @@ class _WebauthnMixin:
             credential_type=wire["credential_type"],
             created_at=wire["created_at"],
             last_used_at=wire.get("last_used_at"),
+            algorithm=wire.get("algorithm"),
         )
 
+    @reads_answer("webauthn_authenticate")
     def _webauthn_login_result(self, response: Any, operation: str) -> WebauthnLoginResult:
         """Parse either ``authenticate/finish`` response.
 

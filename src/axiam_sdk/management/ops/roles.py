@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import _checks, models
 from axiam_sdk.management._page import (
     Page,
@@ -408,7 +409,7 @@ class RolesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Role)
+        return decode("roles.list", lambda page: page_of(page, models.Role), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Role]:
         """Walk ``roles.list`` to exhaustion, concatenating every page.
@@ -429,7 +430,7 @@ class RolesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.create", models.Role.model_validate, raw)
 
     def get(self, role_id: str) -> models.Role:
         """``GET /api/v1/roles/{role_id}``"""
@@ -437,7 +438,7 @@ class RolesApi:
             self._client,
             _call_get(self._client, self._scope, role_id),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.get", models.Role.model_validate, raw)
 
     def update(self, role_id: str, body: models.UpdateRole) -> models.Role:
         """``PUT /api/v1/roles/{role_id}``
@@ -449,7 +450,7 @@ class RolesApi:
             self._client,
             _call_update(self._client, self._scope, role_id, body),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.update", models.Role.model_validate, raw)
 
     def delete(self, role_id: str) -> None:
         """``DELETE /api/v1/roles/{role_id}``
@@ -468,7 +469,11 @@ class RolesApi:
             self._client,
             _call_list_users(self._client, self._scope, role_id),
         )
-        return [models.RoleUserAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_users",
+            lambda items: [models.RoleUserAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def assign_to_user(self, role_id: str, body: models.AssignRoleToUserRequest) -> None:
         """``POST /api/v1/roles/{role_id}/users``
@@ -503,7 +508,11 @@ class RolesApi:
             self._client,
             _call_list_groups(self._client, self._scope, role_id),
         )
-        return [models.RoleGroupAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_groups",
+            lambda items: [models.RoleGroupAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def assign_to_group(self, role_id: str, body: models.AssignRoleToGroupRequest) -> None:
         """``POST /api/v1/roles/{role_id}/groups``
@@ -538,7 +547,13 @@ class RolesApi:
             self._client,
             _call_list_permissions(self._client, self._scope, role_id),
         )
-        return [models.ResolvedPermissionGrant.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_permissions",
+            lambda items: [
+                models.ResolvedPermissionGrant.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     def grant_permission(self, role_id: str, body: models.GrantPermissionRequest) -> None:
         """``POST /api/v1/roles/{role_id}/permissions``
@@ -571,7 +586,13 @@ class RolesApi:
             self._client,
             _call_list_service_accounts(self._client, self._scope, role_id),
         )
-        return [models.RoleServiceAccountAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_service_accounts",
+            lambda items: [
+                models.RoleServiceAccountAssignment.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     def assign_to_service_account(
         self,
@@ -628,7 +649,7 @@ class AsyncRolesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Role)
+        return decode("roles.list", lambda page: page_of(page, models.Role), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Role]:
         """Walk ``roles.list`` to exhaustion, concatenating every page.
@@ -649,7 +670,7 @@ class AsyncRolesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.create", models.Role.model_validate, raw)
 
     async def get(self, role_id: str) -> models.Role:
         """``GET /api/v1/roles/{role_id}``"""
@@ -657,7 +678,7 @@ class AsyncRolesApi:
             self._client,
             _call_get(self._client, self._scope, role_id),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.get", models.Role.model_validate, raw)
 
     async def update(self, role_id: str, body: models.UpdateRole) -> models.Role:
         """``PUT /api/v1/roles/{role_id}``
@@ -669,7 +690,7 @@ class AsyncRolesApi:
             self._client,
             _call_update(self._client, self._scope, role_id, body),
         )
-        return models.Role.model_validate(raw)
+        return decode("roles.update", models.Role.model_validate, raw)
 
     async def delete(self, role_id: str) -> None:
         """``DELETE /api/v1/roles/{role_id}``
@@ -688,7 +709,11 @@ class AsyncRolesApi:
             self._client,
             _call_list_users(self._client, self._scope, role_id),
         )
-        return [models.RoleUserAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_users",
+            lambda items: [models.RoleUserAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def assign_to_user(self, role_id: str, body: models.AssignRoleToUserRequest) -> None:
         """``POST /api/v1/roles/{role_id}/users``
@@ -723,7 +748,11 @@ class AsyncRolesApi:
             self._client,
             _call_list_groups(self._client, self._scope, role_id),
         )
-        return [models.RoleGroupAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_groups",
+            lambda items: [models.RoleGroupAssignment.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def assign_to_group(self, role_id: str, body: models.AssignRoleToGroupRequest) -> None:
         """``POST /api/v1/roles/{role_id}/groups``
@@ -758,7 +787,13 @@ class AsyncRolesApi:
             self._client,
             _call_list_permissions(self._client, self._scope, role_id),
         )
-        return [models.ResolvedPermissionGrant.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_permissions",
+            lambda items: [
+                models.ResolvedPermissionGrant.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     async def grant_permission(self, role_id: str, body: models.GrantPermissionRequest) -> None:
         """``POST /api/v1/roles/{role_id}/permissions``
@@ -791,7 +826,13 @@ class AsyncRolesApi:
             self._client,
             _call_list_service_accounts(self._client, self._scope, role_id),
         )
-        return [models.RoleServiceAccountAssignment.model_validate(item) for item in raw or []]
+        return decode(
+            "roles.list_service_accounts",
+            lambda items: [
+                models.RoleServiceAccountAssignment.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     async def assign_to_service_account(
         self,

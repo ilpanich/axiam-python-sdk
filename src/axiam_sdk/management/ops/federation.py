@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -232,7 +233,11 @@ class FederationApi:
             self._client,
             _call_list_configs(self._client, self._scope, page),
         )
-        return page_of(raw, models.FederationConfigResponse)
+        return decode(
+            "federation.list_configs",
+            lambda page: page_of(page, models.FederationConfigResponse),
+            raw,
+        )
 
     def list_configs_all(
         self,
@@ -260,7 +265,9 @@ class FederationApi:
             self._client,
             _call_create_config(self._client, self._scope, body),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode(
+            "federation.create_config", models.FederationConfigResponse.model_validate, raw
+        )
 
     def get_config(self, id: str) -> models.FederationConfigResponse:
         """``GET /api/v1/federation-configs/{id}``"""
@@ -268,7 +275,7 @@ class FederationApi:
             self._client,
             _call_get_config(self._client, self._scope, id),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode("federation.get_config", models.FederationConfigResponse.model_validate, raw)
 
     def update_config(
         self,
@@ -296,7 +303,9 @@ class FederationApi:
             self._client,
             _call_update_config(self._client, self._scope, id, body),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode(
+            "federation.update_config", models.FederationConfigResponse.model_validate, raw
+        )
 
     def delete_config(self, id: str) -> None:
         """``DELETE /api/v1/federation-configs/{id}``
@@ -315,7 +324,13 @@ class FederationApi:
             self._client,
             _call_list_user_links(self._client, self._scope, user_id),
         )
-        return [models.FederationLinkResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "federation.list_user_links",
+            lambda items: [
+                models.FederationLinkResponse.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     def delete_link(self, id: str) -> None:
         """``DELETE /api/v1/federation-links/{id}``
@@ -338,7 +353,7 @@ class FederationApi:
             self._client,
             _call_oidc_authorize(self._client, self._scope, body),
         )
-        return models.OidcAuthorizeResponse.model_validate(raw)
+        return decode("federation.oidc_authorize", models.OidcAuthorizeResponse.model_validate, raw)
 
     def oidc_callback(self, body: models.OidcCallbackRequest) -> models.OidcCallbackResponse:
         """``POST /api/v1/federation/oidc/callback``
@@ -350,7 +365,7 @@ class FederationApi:
             self._client,
             _call_oidc_callback(self._client, self._scope, body),
         )
-        return models.OidcCallbackResponse.model_validate(raw)
+        return decode("federation.oidc_callback", models.OidcCallbackResponse.model_validate, raw)
 
 
 class AsyncFederationApi:
@@ -376,7 +391,11 @@ class AsyncFederationApi:
             self._client,
             _call_list_configs(self._client, self._scope, page),
         )
-        return page_of(raw, models.FederationConfigResponse)
+        return decode(
+            "federation.list_configs",
+            lambda page: page_of(page, models.FederationConfigResponse),
+            raw,
+        )
 
     async def list_configs_all(
         self,
@@ -404,7 +423,9 @@ class AsyncFederationApi:
             self._client,
             _call_create_config(self._client, self._scope, body),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode(
+            "federation.create_config", models.FederationConfigResponse.model_validate, raw
+        )
 
     async def get_config(self, id: str) -> models.FederationConfigResponse:
         """``GET /api/v1/federation-configs/{id}``"""
@@ -412,7 +433,7 @@ class AsyncFederationApi:
             self._client,
             _call_get_config(self._client, self._scope, id),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode("federation.get_config", models.FederationConfigResponse.model_validate, raw)
 
     async def update_config(
         self,
@@ -440,7 +461,9 @@ class AsyncFederationApi:
             self._client,
             _call_update_config(self._client, self._scope, id, body),
         )
-        return models.FederationConfigResponse.model_validate(raw)
+        return decode(
+            "federation.update_config", models.FederationConfigResponse.model_validate, raw
+        )
 
     async def delete_config(self, id: str) -> None:
         """``DELETE /api/v1/federation-configs/{id}``
@@ -459,7 +482,13 @@ class AsyncFederationApi:
             self._client,
             _call_list_user_links(self._client, self._scope, user_id),
         )
-        return [models.FederationLinkResponse.model_validate(item) for item in raw or []]
+        return decode(
+            "federation.list_user_links",
+            lambda items: [
+                models.FederationLinkResponse.model_validate(item) for item in items or []
+            ],
+            raw,
+        )
 
     async def delete_link(self, id: str) -> None:
         """``DELETE /api/v1/federation-links/{id}``
@@ -485,7 +514,7 @@ class AsyncFederationApi:
             self._client,
             _call_oidc_authorize(self._client, self._scope, body),
         )
-        return models.OidcAuthorizeResponse.model_validate(raw)
+        return decode("federation.oidc_authorize", models.OidcAuthorizeResponse.model_validate, raw)
 
     async def oidc_callback(self, body: models.OidcCallbackRequest) -> models.OidcCallbackResponse:
         """``POST /api/v1/federation/oidc/callback``
@@ -497,4 +526,4 @@ class AsyncFederationApi:
             self._client,
             _call_oidc_callback(self._client, self._scope, body),
         )
-        return models.OidcCallbackResponse.model_validate(raw)
+        return decode("federation.oidc_callback", models.OidcCallbackResponse.model_validate, raw)

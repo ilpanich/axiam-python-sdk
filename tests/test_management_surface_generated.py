@@ -401,7 +401,7 @@ def test_tenants_export_audit() -> None:
             "POST",
             f"/api/v1/organizations/{ORG_ID}/tenants/{EXAMPLE_ID}/audit-export",
             200,
-            None,
+            {"exported": True},
         )
         client.tenants.export_audit(EXAMPLE_ID)
 
@@ -415,7 +415,7 @@ async def test_tenants_export_audit_async() -> None:
             "POST",
             f"/api/v1/organizations/{ORG_ID}/tenants/{EXAMPLE_ID}/audit-export",
             200,
-            None,
+            {"exported": True},
         )
         await client.tenants.export_audit(EXAMPLE_ID)
 
@@ -6084,6 +6084,348 @@ async def test_email_config_test_tenant_async() -> None:
         await client.email_config.test_tenant()
 
 
+def test_email_templates_list_org() -> None:
+    """``email_templates.list_org`` -- GET
+    /api/v1/organizations/{org_id}/email-templates.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/organizations/{ORG_ID}/email-templates",
+            200,
+            [
+                {
+                    "html_body": "example",
+                    "kind": "activation",
+                    "placeholders": [],
+                    "required_placeholders": [],
+                    "source": "tenant",
+                    "subject": "example",
+                    "text_body": "example",
+                }
+            ],
+        )
+        client.email_templates.list_org()
+
+
+@pytest.mark.asyncio
+async def test_email_templates_list_org_async() -> None:
+    """``email_templates.list_org`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/organizations/{ORG_ID}/email-templates",
+            200,
+            [
+                {
+                    "html_body": "example",
+                    "kind": "activation",
+                    "placeholders": [],
+                    "required_placeholders": [],
+                    "source": "tenant",
+                    "subject": "example",
+                    "text_body": "example",
+                }
+            ],
+        )
+        await client.email_templates.list_org()
+
+
+def test_email_templates_get_org() -> None:
+    """``email_templates.get_org`` -- GET
+    /api/v1/organizations/{org_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/organizations/{ORG_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        client.email_templates.get_org("example")
+
+
+@pytest.mark.asyncio
+async def test_email_templates_get_org_async() -> None:
+    """``email_templates.get_org`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/organizations/{ORG_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        await client.email_templates.get_org("example")
+
+
+def test_email_templates_set_org() -> None:
+    """``email_templates.set_org`` -- PUT
+    /api/v1/organizations/{org_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "PUT",
+            f"/api/v1/organizations/{ORG_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        client.email_templates.set_org(
+            "example",
+            models.SetEmailTemplateRequest(
+                html_body="example", subject="example", text_body="example"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_email_templates_set_org_async() -> None:
+    """``email_templates.set_org`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "PUT",
+            f"/api/v1/organizations/{ORG_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        await client.email_templates.set_org(
+            "example",
+            models.SetEmailTemplateRequest(
+                html_body="example", subject="example", text_body="example"
+            ),
+        )
+
+
+def test_email_templates_delete_org() -> None:
+    """``email_templates.delete_org`` -- DELETE
+    /api/v1/organizations/{org_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/organizations/{ORG_ID}/email-templates/example", 204, None
+        )
+        client.email_templates.delete_org("example")
+
+
+@pytest.mark.asyncio
+async def test_email_templates_delete_org_async() -> None:
+    """``email_templates.delete_org`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/organizations/{ORG_ID}/email-templates/example", 204, None
+        )
+        await client.email_templates.delete_org("example")
+
+
+def test_email_templates_list_tenant() -> None:
+    """``email_templates.list_tenant`` -- GET
+    /api/v1/tenants/{tenant_id}/email-templates.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates",
+            200,
+            [
+                {
+                    "html_body": "example",
+                    "kind": "activation",
+                    "placeholders": [],
+                    "required_placeholders": [],
+                    "source": "tenant",
+                    "subject": "example",
+                    "text_body": "example",
+                }
+            ],
+        )
+        client.email_templates.list_tenant(EXAMPLE_ID)
+
+
+@pytest.mark.asyncio
+async def test_email_templates_list_tenant_async() -> None:
+    """``email_templates.list_tenant`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates",
+            200,
+            [
+                {
+                    "html_body": "example",
+                    "kind": "activation",
+                    "placeholders": [],
+                    "required_placeholders": [],
+                    "source": "tenant",
+                    "subject": "example",
+                    "text_body": "example",
+                }
+            ],
+        )
+        await client.email_templates.list_tenant(EXAMPLE_ID)
+
+
+def test_email_templates_get_tenant() -> None:
+    """``email_templates.get_tenant`` -- GET
+    /api/v1/tenants/{tenant_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        client.email_templates.get_tenant(EXAMPLE_ID, "example")
+
+
+@pytest.mark.asyncio
+async def test_email_templates_get_tenant_async() -> None:
+    """``email_templates.get_tenant`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        await client.email_templates.get_tenant(EXAMPLE_ID, "example")
+
+
+def test_email_templates_set_tenant() -> None:
+    """``email_templates.set_tenant`` -- PUT
+    /api/v1/tenants/{tenant_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "PUT",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        client.email_templates.set_tenant(
+            EXAMPLE_ID,
+            "example",
+            models.SetEmailTemplateRequest(
+                html_body="example", subject="example", text_body="example"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_email_templates_set_tenant_async() -> None:
+    """``email_templates.set_tenant`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "PUT",
+            f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example",
+            200,
+            {
+                "html_body": "example",
+                "kind": "activation",
+                "placeholders": [],
+                "required_placeholders": [],
+                "source": "tenant",
+                "subject": "example",
+                "text_body": "example",
+            },
+        )
+        await client.email_templates.set_tenant(
+            EXAMPLE_ID,
+            "example",
+            models.SetEmailTemplateRequest(
+                html_body="example", subject="example", text_body="example"
+            ),
+        )
+
+
+def test_email_templates_delete_tenant() -> None:
+    """``email_templates.delete_tenant`` -- DELETE
+    /api/v1/tenants/{tenant_id}/email-templates/{kind}.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example", 204, None
+        )
+        client.email_templates.delete_tenant(EXAMPLE_ID, "example")
+
+
+@pytest.mark.asyncio
+async def test_email_templates_delete_tenant_async() -> None:
+    """``email_templates.delete_tenant`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router, "DELETE", f"/api/v1/tenants/{EXAMPLE_ID}/email-templates/example", 204, None
+        )
+        await client.email_templates.delete_tenant(EXAMPLE_ID, "example")
+
+
 def test_directory_get() -> None:
     """``directory.get`` -- GET /api/v1/tenants/{tenant_id}/directory."""
     with with_client() as (router, client):
@@ -9443,7 +9785,7 @@ async def test_privacy_request_export_async() -> None:
 def test_privacy_download_export() -> None:
     """``privacy.download_export`` -- GET /api/v1/account/export/{token}."""
     with with_client() as (router, client):
-        mount_json(router, "GET", "/api/v1/account/export/example", 200, None)
+        mount_json(router, "GET", "/api/v1/account/export/example", 200, {"exported": True})
         client.privacy.download_export("example")
 
 
@@ -9451,7 +9793,7 @@ def test_privacy_download_export() -> None:
 async def test_privacy_download_export_async() -> None:
     """``privacy.download_export`` through the async handle."""
     async with with_async_client() as (router, client):
-        mount_json(router, "GET", "/api/v1/account/export/example", 200, None)
+        mount_json(router, "GET", "/api/v1/account/export/example", 200, {"exported": True})
         await client.privacy.download_export("example")
 
 
@@ -9524,6 +9866,35 @@ async def test_privacy_list_consents_async() -> None:
             ],
         )
         await client.privacy.list_consents()
+
+
+def test_privacy_get_oidc_consent_client() -> None:
+    """``privacy.get_oidc_consent_client`` -- GET
+    /api/v1/account/consents/oidc-client.
+    """
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/account/consents/oidc-client",
+            200,
+            {"client_id": "example", "name": "example", "redirect_origins": [], "verified": True},
+        )
+        client.privacy.get_oidc_consent_client("example", None)
+
+
+@pytest.mark.asyncio
+async def test_privacy_get_oidc_consent_client_async() -> None:
+    """``privacy.get_oidc_consent_client`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/account/consents/oidc-client",
+            200,
+            {"client_id": "example", "name": "example", "redirect_origins": [], "verified": True},
+        )
+        await client.privacy.get_oidc_consent_client("example", None)
 
 
 def test_privacy_grant_scope_consent() -> None:
@@ -9666,6 +10037,14 @@ EXERCISED = [
     "email_config.set_tenant",
     "email_config.test_org",
     "email_config.test_tenant",
+    "email_templates.delete_org",
+    "email_templates.delete_tenant",
+    "email_templates.get_org",
+    "email_templates.get_tenant",
+    "email_templates.list_org",
+    "email_templates.list_tenant",
+    "email_templates.set_org",
+    "email_templates.set_tenant",
     "federation.create_config",
     "federation.delete_config",
     "federation.delete_link",
@@ -9732,6 +10111,7 @@ EXERCISED = [
     "platform.ready",
     "privacy.cancel_delete",
     "privacy.download_export",
+    "privacy.get_oidc_consent_client",
     "privacy.grant_scope_consent",
     "privacy.list_consents",
     "privacy.request_delete",
@@ -9847,10 +10227,10 @@ EXERCISED = [
 
 
 def test_generated_surface_covers_the_registry() -> None:
-    """§27.9: a partial regeneration must fail here, not ship 195 of 206.
+    """§27.9: a partial regeneration must fail here, not ship 195 of 216.
 
     Asserting the whole set rather than the count catches a regeneration
     that dropped one operation and gained another.
     """
     assert EXERCISED == expected_surface()
-    assert len(EXERCISED) == 207
+    assert len(EXERCISED) == 216

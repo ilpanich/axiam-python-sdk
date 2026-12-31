@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -214,7 +215,7 @@ class EmailConfigApi:
             self._client,
             _call_get_org(self._client, self._scope),
         )
-        return models.EmailConfig.model_validate(raw)
+        return decode("email_config.get_org", models.EmailConfig.model_validate, raw)
 
     def set_org(self, body: models.SetOrgEmailConfig) -> models.EmailConfig:
         """``PUT /api/v1/organizations/{org_id}/email-config``
@@ -233,7 +234,7 @@ class EmailConfigApi:
             self._client,
             _call_set_org(self._client, self._scope, body),
         )
-        return models.EmailConfig.model_validate(raw)
+        return decode("email_config.set_org", models.EmailConfig.model_validate, raw)
 
     def delete_org(self) -> None:
         """``DELETE /api/v1/organizations/{org_id}/email-config``
@@ -256,7 +257,7 @@ class EmailConfigApi:
             self._client,
             _call_test_org(self._client, self._scope),
         )
-        return models.EmailTestResult.model_validate(raw)
+        return decode("email_config.test_org", models.EmailTestResult.model_validate, raw)
 
     def get_tenant(self) -> models.EmailConfigOverride:
         """``GET /api/v1/tenants/{tenant_id}/email-config``"""
@@ -264,7 +265,7 @@ class EmailConfigApi:
             self._client,
             _call_get_tenant(self._client, self._scope),
         )
-        return models.EmailConfigOverride.model_validate(raw)
+        return decode("email_config.get_tenant", models.EmailConfigOverride.model_validate, raw)
 
     def set_tenant(self, body: models.EmailConfigOverride) -> models.EmailConfigOverride:
         """``PUT /api/v1/tenants/{tenant_id}/email-config``
@@ -276,7 +277,7 @@ class EmailConfigApi:
             self._client,
             _call_set_tenant(self._client, self._scope, body),
         )
-        return models.EmailConfigOverride.model_validate(raw)
+        return decode("email_config.set_tenant", models.EmailConfigOverride.model_validate, raw)
 
     def delete_tenant(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/email-config``
@@ -299,7 +300,7 @@ class EmailConfigApi:
             self._client,
             _call_test_tenant(self._client, self._scope),
         )
-        return models.EmailTestResult.model_validate(raw)
+        return decode("email_config.test_tenant", models.EmailTestResult.model_validate, raw)
 
 
 class AsyncEmailConfigApi:
@@ -339,7 +340,7 @@ class AsyncEmailConfigApi:
             self._client,
             _call_get_org(self._client, self._scope),
         )
-        return models.EmailConfig.model_validate(raw)
+        return decode("email_config.get_org", models.EmailConfig.model_validate, raw)
 
     async def set_org(self, body: models.SetOrgEmailConfig) -> models.EmailConfig:
         """``PUT /api/v1/organizations/{org_id}/email-config``
@@ -358,7 +359,7 @@ class AsyncEmailConfigApi:
             self._client,
             _call_set_org(self._client, self._scope, body),
         )
-        return models.EmailConfig.model_validate(raw)
+        return decode("email_config.set_org", models.EmailConfig.model_validate, raw)
 
     async def delete_org(self) -> None:
         """``DELETE /api/v1/organizations/{org_id}/email-config``
@@ -381,7 +382,7 @@ class AsyncEmailConfigApi:
             self._client,
             _call_test_org(self._client, self._scope),
         )
-        return models.EmailTestResult.model_validate(raw)
+        return decode("email_config.test_org", models.EmailTestResult.model_validate, raw)
 
     async def get_tenant(self) -> models.EmailConfigOverride:
         """``GET /api/v1/tenants/{tenant_id}/email-config``"""
@@ -389,7 +390,7 @@ class AsyncEmailConfigApi:
             self._client,
             _call_get_tenant(self._client, self._scope),
         )
-        return models.EmailConfigOverride.model_validate(raw)
+        return decode("email_config.get_tenant", models.EmailConfigOverride.model_validate, raw)
 
     async def set_tenant(self, body: models.EmailConfigOverride) -> models.EmailConfigOverride:
         """``PUT /api/v1/tenants/{tenant_id}/email-config``
@@ -401,7 +402,7 @@ class AsyncEmailConfigApi:
             self._client,
             _call_set_tenant(self._client, self._scope, body),
         )
-        return models.EmailConfigOverride.model_validate(raw)
+        return decode("email_config.set_tenant", models.EmailConfigOverride.model_validate, raw)
 
     async def delete_tenant(self) -> None:
         """``DELETE /api/v1/tenants/{tenant_id}/email-config``
@@ -424,4 +425,4 @@ class AsyncEmailConfigApi:
             self._client,
             _call_test_tenant(self._client, self._scope),
         )
-        return models.EmailTestResult.model_validate(raw)
+        return decode("email_config.test_tenant", models.EmailTestResult.model_validate, raw)

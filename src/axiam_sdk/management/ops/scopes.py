@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._request import (
     ManagementCall,
@@ -153,7 +154,11 @@ class ScopesApi:
             self._client,
             _call_list(self._client, self._scope, resource_id),
         )
-        return [models.Scope.model_validate(item) for item in raw or []]
+        return decode(
+            "scopes.list",
+            lambda items: [models.Scope.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def create(self, resource_id: str, body: models.CreateScopeRequest) -> models.Scope:
         """``POST /api/v1/resources/{resource_id}/scopes``
@@ -165,7 +170,7 @@ class ScopesApi:
             self._client,
             _call_create(self._client, self._scope, resource_id, body),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.create", models.Scope.model_validate, raw)
 
     def get(self, resource_id: str, scope_id: str) -> models.Scope:
         """``GET /api/v1/resources/{resource_id}/scopes/{scope_id}``"""
@@ -173,7 +178,7 @@ class ScopesApi:
             self._client,
             _call_get(self._client, self._scope, resource_id, scope_id),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.get", models.Scope.model_validate, raw)
 
     def update(
         self,
@@ -190,7 +195,7 @@ class ScopesApi:
             self._client,
             _call_update(self._client, self._scope, resource_id, scope_id, body),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.update", models.Scope.model_validate, raw)
 
     def delete(self, resource_id: str, scope_id: str) -> None:
         """``DELETE /api/v1/resources/{resource_id}/scopes/{scope_id}``
@@ -224,7 +229,11 @@ class AsyncScopesApi:
             self._client,
             _call_list(self._client, self._scope, resource_id),
         )
-        return [models.Scope.model_validate(item) for item in raw or []]
+        return decode(
+            "scopes.list",
+            lambda items: [models.Scope.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def create(self, resource_id: str, body: models.CreateScopeRequest) -> models.Scope:
         """``POST /api/v1/resources/{resource_id}/scopes``
@@ -236,7 +245,7 @@ class AsyncScopesApi:
             self._client,
             _call_create(self._client, self._scope, resource_id, body),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.create", models.Scope.model_validate, raw)
 
     async def get(self, resource_id: str, scope_id: str) -> models.Scope:
         """``GET /api/v1/resources/{resource_id}/scopes/{scope_id}``"""
@@ -244,7 +253,7 @@ class AsyncScopesApi:
             self._client,
             _call_get(self._client, self._scope, resource_id, scope_id),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.get", models.Scope.model_validate, raw)
 
     async def update(
         self,
@@ -261,7 +270,7 @@ class AsyncScopesApi:
             self._client,
             _call_update(self._client, self._scope, resource_id, scope_id, body),
         )
-        return models.Scope.model_validate(raw)
+        return decode("scopes.update", models.Scope.model_validate, raw)
 
     async def delete(self, resource_id: str, scope_id: str) -> None:
         """``DELETE /api/v1/resources/{resource_id}/scopes/{scope_id}``

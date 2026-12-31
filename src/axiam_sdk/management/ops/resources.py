@@ -12,6 +12,7 @@ from __future__ import annotations
 import builtins
 from typing import TYPE_CHECKING
 
+from axiam_sdk._decode import decode
 from axiam_sdk.management import models
 from axiam_sdk.management._page import (
     Page,
@@ -191,7 +192,7 @@ class ResourcesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Resource)
+        return decode("resources.list", lambda page: page_of(page, models.Resource), raw)
 
     def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Resource]:
         """Walk ``resources.list`` to exhaustion, concatenating every page.
@@ -212,7 +213,7 @@ class ResourcesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.create", models.Resource.model_validate, raw)
 
     def get(self, resource_id: str) -> models.Resource:
         """``GET /api/v1/resources/{resource_id}``"""
@@ -220,7 +221,7 @@ class ResourcesApi:
             self._client,
             _call_get(self._client, self._scope, resource_id),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.get", models.Resource.model_validate, raw)
 
     def update(self, resource_id: str, body: models.UpdateResourceRequest) -> models.Resource:
         """``PUT /api/v1/resources/{resource_id}``
@@ -232,7 +233,7 @@ class ResourcesApi:
             self._client,
             _call_update(self._client, self._scope, resource_id, body),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.update", models.Resource.model_validate, raw)
 
     def delete(self, resource_id: str) -> None:
         """``DELETE /api/v1/resources/{resource_id}``
@@ -251,7 +252,11 @@ class ResourcesApi:
             self._client,
             _call_list_children(self._client, self._scope, resource_id),
         )
-        return [models.Resource.model_validate(item) for item in raw or []]
+        return decode(
+            "resources.list_children",
+            lambda items: [models.Resource.model_validate(item) for item in items or []],
+            raw,
+        )
 
     def list_ancestors(self, resource_id: str) -> builtins.list[models.Resource]:
         """``GET /api/v1/resources/{resource_id}/ancestors``"""
@@ -259,7 +264,11 @@ class ResourcesApi:
             self._client,
             _call_list_ancestors(self._client, self._scope, resource_id),
         )
-        return [models.Resource.model_validate(item) for item in raw or []]
+        return decode(
+            "resources.list_ancestors",
+            lambda items: [models.Resource.model_validate(item) for item in items or []],
+            raw,
+        )
 
 
 class AsyncResourcesApi:
@@ -282,7 +291,7 @@ class AsyncResourcesApi:
             self._client,
             _call_list(self._client, self._scope, page),
         )
-        return page_of(raw, models.Resource)
+        return decode("resources.list", lambda page: page_of(page, models.Resource), raw)
 
     async def list_all(self, start: PageRequest | None = None) -> builtins.list[models.Resource]:
         """Walk ``resources.list`` to exhaustion, concatenating every page.
@@ -303,7 +312,7 @@ class AsyncResourcesApi:
             self._client,
             _call_create(self._client, self._scope, body),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.create", models.Resource.model_validate, raw)
 
     async def get(self, resource_id: str) -> models.Resource:
         """``GET /api/v1/resources/{resource_id}``"""
@@ -311,7 +320,7 @@ class AsyncResourcesApi:
             self._client,
             _call_get(self._client, self._scope, resource_id),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.get", models.Resource.model_validate, raw)
 
     async def update(self, resource_id: str, body: models.UpdateResourceRequest) -> models.Resource:
         """``PUT /api/v1/resources/{resource_id}``
@@ -323,7 +332,7 @@ class AsyncResourcesApi:
             self._client,
             _call_update(self._client, self._scope, resource_id, body),
         )
-        return models.Resource.model_validate(raw)
+        return decode("resources.update", models.Resource.model_validate, raw)
 
     async def delete(self, resource_id: str) -> None:
         """``DELETE /api/v1/resources/{resource_id}``
@@ -342,7 +351,11 @@ class AsyncResourcesApi:
             self._client,
             _call_list_children(self._client, self._scope, resource_id),
         )
-        return [models.Resource.model_validate(item) for item in raw or []]
+        return decode(
+            "resources.list_children",
+            lambda items: [models.Resource.model_validate(item) for item in items or []],
+            raw,
+        )
 
     async def list_ancestors(self, resource_id: str) -> builtins.list[models.Resource]:
         """``GET /api/v1/resources/{resource_id}/ancestors``"""
@@ -350,4 +363,8 @@ class AsyncResourcesApi:
             self._client,
             _call_list_ancestors(self._client, self._scope, resource_id),
         )
-        return [models.Resource.model_validate(item) for item in raw or []]
+        return decode(
+            "resources.list_ancestors",
+            lambda items: [models.Resource.model_validate(item) for item in items or []],
+            raw,
+        )

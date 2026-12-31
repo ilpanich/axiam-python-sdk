@@ -149,7 +149,12 @@ async def test_valid_hmac_and_none_handler_acks(
         handler_called_with.append(event)
 
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is True
@@ -177,7 +182,12 @@ async def test_invalid_hmac_nacks_without_requeue_and_handler_never_called(
         handler_calls += 1
 
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is False
@@ -202,7 +212,12 @@ async def test_handler_raises_errdrop_nacks_without_requeue(
         raise ErrDrop("poison message")
 
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is False
@@ -221,7 +236,12 @@ async def test_handler_raises_other_exception_nacks_with_requeue(
         raise RuntimeError("transient downstream failure")
 
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is False
@@ -250,7 +270,12 @@ async def test_validly_signed_unparseable_body_nacks_without_requeue(
         handler_calls += 1
 
     await _on_message(
-        message, VALID_SIGNING_KEY, handler, logger, tenant_id="t-1", message_type="authz_request"
+        message,
+        VALID_SIGNING_KEY,
+        handler,
+        logger,
+        tenant_id="22222222-2222-2222-2222-222222222222",
+        message_type="authz_request",
     )
 
     assert message.acked is False

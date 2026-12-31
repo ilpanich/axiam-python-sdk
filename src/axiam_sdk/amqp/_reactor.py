@@ -47,6 +47,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from axiam_sdk._pq_tls import prefer_hybrid_group
 from axiam_sdk._telemetry import (
@@ -567,6 +568,19 @@ def reactor_tls_context(ca_bundle: str | None = None) -> ssl.SSLContext:
     return context
 
 
+def _names_a_host(url: str) -> bool:
+    """Whether ``url`` has a host and a readable port. A library would connect an empty
+    host to ``localhost``, as ``guest``.
+    """
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises for a port that is no number, or past 65535
+    except ValueError:
+        # Not kept: the parser's message quotes the URL, which can hold the password.
+        return False
+    return bool(parts.hostname)
+
+
 def aio_pika_dialer(
     url: str,
     *,
@@ -593,13 +607,27 @@ def aio_pika_dialer(
             "reactor AMQP URL must use amqps:// (CONTRACT.md §8b) — HMAC does not "
             "substitute for TLS"
         )
+    if not _names_a_host(url):
+        raise InsecureReactorUrlError(
+            "reactor AMQP URL must name a readable broker host and port (CONTRACT.md §8b)"
+        )
 
     async def dial() -> ReactorTransport:
         """Open one aio-pika session against the configured broker."""
         import aio_pika
 
         context = reactor_tls_context(ca_bundle)
-        connection = await aio_pika.connect_robust(url, ssl_context=context, heartbeat=heartbeat)
+        unparsable = False
+        try:
+            connection = await aio_pika.connect_robust(
+                url, ssl_context=context, heartbeat=heartbeat
+            )
+        except ValueError:
+            unparsable = True
+        # Raised outside the ``except`` block: the parser's message quotes the URL, which
+        # can hold the broker password (§8b).
+        if unparsable:
+            raise InsecureReactorUrlError("the reactor amqps:// URL could not be parsed")
         channel = await connection.channel()
         await channel.set_qos(prefetch_count=prefetch)
         return _AioPikaTransport(connection, channel)

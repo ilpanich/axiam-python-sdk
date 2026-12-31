@@ -42,6 +42,7 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk._ciba import handle_ping
+from axiam_sdk._decode import reads_answer
 from axiam_sdk._errors import (
     AuthError,
     NetworkError,
@@ -77,6 +78,7 @@ from axiam_sdk._oidc_pkce import (
     native_nonce_pair,
     random_url_safe_token,
 )
+from axiam_sdk._paths import path_segment
 
 if TYPE_CHECKING:
     import logging
@@ -937,6 +939,7 @@ class _OidcMixin:
         """The cache key for this client's own base URL (§12.3 rule 6)."""
         return normalize_origin(self._session.base_url)
 
+    @reads_answer("oidc_discovery")
     def _parse_discovery_response(self, response: httpx.Response) -> OidcConfiguration:
         """Parse a ``GET /.well-known/openid-configuration`` response into
         a typed :class:`~axiam_sdk._models.OidcConfiguration`, raising the
@@ -1239,6 +1242,7 @@ class _OidcMixin:
             )
         return self._endpoint_url(endpoint, tenant_id)
 
+    @reads_answer("pushed_authorization_request")
     def _build_pushed_request(
         self,
         response: httpx.Response,
@@ -1357,6 +1361,7 @@ class _OidcMixin:
         url = httpx.URL(endpoint)
         return str(url.copy_merge_params({"tenant_id": resolved}))
 
+    @reads_answer("token")
     def _handle_token_response(
         self,
         response: httpx.Response,
@@ -1476,6 +1481,7 @@ class _OidcMixin:
             tenant_id,
         )
 
+    @reads_answer("introspect")
     def _handle_introspect_response(self, response: httpx.Response) -> IntrospectionResult:
         """Parse ``POST /oauth2/introspect``'s response (§12.1 note 4)."""
         if response.status_code != httpx.codes.OK:
@@ -1561,6 +1567,7 @@ class _OidcMixin:
             body["org_slug"] = resolved_org_slug
         return body
 
+    @reads_answer("sso_start")
     def _handle_sso_start_response(self, response: httpx.Response) -> SsoStartResult:
         """Parse ``POST /api/v1/auth/federation/oidc/start``'s response.
 
@@ -1576,6 +1583,7 @@ class _OidcMixin:
             )
         return SsoStartResult.model_validate(response.json())
 
+    @reads_answer("sso_complete")
     def _handle_sso_complete_response(self, response: httpx.Response) -> SsoCompleteResult:
         """Parse ``POST /api/v1/auth/federation/oidc/callback``'s response.
 
@@ -1635,6 +1643,7 @@ class _OidcMixin:
             params["tenant_slug"] = resolved_tenant_slug
         return params
 
+    @reads_answer("sso_providers")
     def _handle_sso_providers_response(self, response: httpx.Response) -> FederationProviderList:
         """Parse ``GET /api/v1/auth/federation/providers``'s response.
 
@@ -1702,6 +1711,7 @@ class _OidcMixin:
             body["org_slug"] = resolved_org_slug
         return body
 
+    @reads_answer("sso_start_oauth2")
     def _handle_sso_start_oauth2_response(self, response: httpx.Response) -> SsoStartResult:
         """Parse ``POST /api/v1/auth/federation/oauth2/start``'s response.
 
@@ -1723,6 +1733,7 @@ class _OidcMixin:
             )
         return SsoStartResult.model_validate(response.json())
 
+    @reads_answer("sso_complete")
     def _handle_federation_session_response(
         self, response: httpx.Response, operation: str
     ) -> SsoCompleteResult:
@@ -1894,6 +1905,7 @@ class _OidcMixin:
             )
         return self._endpoint_url(endpoint, tenant_id)
 
+    @reads_answer("device_authorize")
     def _build_device_authorization(self, wire: dict[str, Any]) -> DeviceAuthorization:
         """Convert a ``DeviceAuthorizationResponse`` body into the model."""
         interval = wire.get("interval")
@@ -2138,6 +2150,7 @@ class _OidcMixin:
             form["axiam_client_ip"] = client_ip
         return form
 
+    @reads_answer("exchange_token")
     def _handle_exchange_response(self, response: httpx.Response) -> ExchangedToken:
         """Parse a token-exchange response into an :class:`ExchangedToken`.
 
@@ -2167,6 +2180,11 @@ class _OidcMixin:
         FedAuthz §2.2, not discovery-provided endpoints."""
         return f"{normalize_origin(self._session.base_url)}{path}"
 
+    def _uma_resource_url(self, resource_id: str) -> str:
+        """The URL of one resource set, its id as one path segment."""
+        segment = path_segment(resource_id, "resource_id", "uma resource set")
+        return self._uma_protection_url(f"/uma2/rreg/resource_set/{segment}")
+
     def _uma_protection_headers(self, pat: SecretStr | str) -> dict[str, str]:
         """The PAT goes in ``Authorization``.
 
@@ -2193,6 +2211,7 @@ class _OidcMixin:
             payload["type"] = resource.type
         return payload
 
+    @reads_answer("uma_protection")
     def _handle_uma_protection_response(self, response: httpx.Response, fallback: str) -> object:
         """Raise on a non-2xx Protection API response, else return the JSON."""
         if response.status_code >= httpx.codes.BAD_REQUEST:
@@ -2235,6 +2254,7 @@ class _OidcMixin:
             "client_secret": self._require_client_secret("uma_exchange_ticket"),
         }
 
+    @reads_answer("uma_exchange_ticket")
     def _handle_rpt_response(self, response: httpx.Response) -> RequestingPartyToken:
         """Parse a uma-ticket grant response into a
         :class:`RequestingPartyToken`.

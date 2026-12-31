@@ -26,6 +26,7 @@ from typing import Any
 import jwt
 from jwt.exceptions import PyJWTError
 
+from axiam_sdk._decode import decode
 from axiam_sdk._errors import AuthError
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import IdTokenClaims
@@ -217,7 +218,7 @@ def check_id_token_claims(
     rounded = {**claims, "exp": math.floor(exp), "iat": math.ceil(iat)}
     if nbf is not None:
         rounded["nbf"] = math.ceil(nbf)
-    return IdTokenClaims.model_validate(rounded)
+    return decode("id_token", IdTokenClaims.model_validate, rounded)
 
 
 def validate_id_token(
