@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-31
+
+### Added
+
+- Apply the model clauses of contract 1.76
+
 ### Changed
 
 - **This SDK conforms to contract 1.76.** The new operations need AXIAM 1.9.0 or later.
@@ -21,6 +27,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AccountLockReport`'s addresses, and those of `AddressChange`, are no longer in `repr` or `str`.
 - A refused token (FastAPI and Django guards, `info`) and a failed JWKS fetch (`warning`) are
   logged, with the error type only.
+
+- Put two field descriptions back in place
+
+- Say that an export is bounded by the client's timeout
+
+- Report a failed broker dial by its type only
+
+- re-vendor CONTRACT.md
+
+- Do not print the logout URL, it holds the ID token
+
+- Say that AXIAM asks before it signs a person out
+
+- Add the docstrings interrogate asks for
+
+- Describe contract 1.76 in the README and CHANGELOG
+
+- re-vendor contract 1.76 and regenerate the management surface
+
+- Use a UUID tenant in the nonce retention test
+
+- re-vendor openapi.json and management-registry.json
+
+- Bump the ci-locks group in /ci with 4 updates
+
+- Bump the minor-patch group with 4 updates
 
 ### Fixed
 
@@ -56,6 +88,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends the pair, so await `apply` first. The synchronous `apply` has no cancellation and is
   unchanged.
 
+- **Upgrade note:** `privacy.download_export` and `tenants.export_audit` return the body as
+  `bytes` instead of `None`. Before, the export was fetched and thrown away, and the personal
+  download link was spent. `download_export` is no longer retried (CONTRACT.md §27.8).
+- A broker URL the reactor's dialer could not parse was quoted in the error chain, password
+  included; it now raises `InsecureReactorUrlError` with a fixed text.
+
+- `manifest.plan` and `apply` of one client wait for each other. Before, two runs at once (a
+  second thread, or a run the caller stopped waiting for) could read between another's unassign
+  and assign and lose the binding's `tenant_scope` (CONTRACT.md §27.6.1).
+
+- The gRPC clients' `custom_ca` takes inline PEM (`str` or `bytes`) as well as a path, like REST and
+  AMQP. Before, PEM text was opened as a file and the `OSError` repeated all of it; no error
+  repeats the value now.
+- A cancelled `manifest.apply`: when the unassign's outcome stayed unknown, a `409` to the restore
+  is no longer taken as proof that the binding stays; the pair is logged as lost (CONTRACT §27.6.1).
+
+- Adopt nothing from the answer to an anonymous call
+
+- Send health, ready and cancel_delete without a session
+
+- Keep a single-use token in a URL out of errors; send cancel_delete once
+
+- An unreadable answer is a NetworkError; refuse a broker URL without a host
+
+- Take the run gate over from a closed loop; say how to quiet httpx
+
+- Always release the run gate, and only let its own task back in
+
+- Return the content of the two exports
+
+- Never repeat a broker URL that cannot be parsed
+
+- Raise NetworkError for an undecodable answer and repeat nothing of it
+
+- Let plan and apply of one client wait for each other
+
+- Log a failed code exchange with control characters escaped
+
+- Take custom_ca as PEM text and never repeat it in an error
+
+- A 409 proves nothing while the removal is unknown
+
+- Keep provider text out of callback answers, 500 on misconfiguration
+
+- Log a refused token and a failed key fetch
+
+- Restore after a cancellation only when the removal may have happened
+
+- Drop the held token of a service account whose secret is rotated
+
+- A string path parameter is exactly one path segment
+
+- Take only ASCII digits from the timestamp header
+
+- Refuse a signed body that names another tenant
+
+- Restore a rebind that is cancelled
+
 ### Changed: what a guard and the login callback answer (contract 1.76)
 
 - **Upgrade note:** the OIDC login callback's `401` (FastAPI, Django) says the RFC 6749 `error`
@@ -79,24 +169,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The SDK's pydantic models hide input in their validation errors.
 - The login callbacks of the Django and FastAPI glue log a failed exchange with control
   characters escaped.
-
-### Fixed
-
-- **Upgrade note:** `privacy.download_export` and `tenants.export_audit` return the body as
-  `bytes` instead of `None`. Before, the export was fetched and thrown away, and the personal
-  download link was spent. `download_export` is no longer retried (CONTRACT.md §27.8).
-- A broker URL the reactor's dialer could not parse was quoted in the error chain, password
-  included; it now raises `InsecureReactorUrlError` with a fixed text.
-
-- `manifest.plan` and `apply` of one client wait for each other. Before, two runs at once (a
-  second thread, or a run the caller stopped waiting for) could read between another's unassign
-  and assign and lose the binding's `tenant_scope` (CONTRACT.md §27.6.1).
-
-- The gRPC clients' `custom_ca` takes inline PEM (`str` or `bytes`) as well as a path, like REST and
-  AMQP. Before, PEM text was opened as a file and the `OSError` repeated all of it; no error
-  repeats the value now.
-- A cancelled `manifest.apply`: when the unassign's outcome stayed unknown, a `409` to the restore
-  is no longer taken as proof that the binding stays; the pair is logged as lost (CONTRACT §27.6.1).
 
 ## [1.8.0] - 2026-12-28
 
