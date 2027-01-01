@@ -132,7 +132,7 @@ jobs:
       # and CI, run against this repo's own vendored proto/axiam/v1.
       - name: Install grpcio-tools (matches the pinned grpcio runtime)
         run: |
-          pip install --only-binary=:all: 'grpcio-tools==1.78.0'
+          pip install --only-binary=:all: --require-hashes -r ci/requirements-codegen.txt
 
       - name: Regenerate gRPC stubs
         run: bash scripts/gen_grpc.sh
@@ -301,7 +301,7 @@ jobs:
       # a belt-and-suspenders confirm on the tagged commit.
       - name: Install grpcio-tools (matches the pinned grpcio runtime)
         run: |
-          pip install --only-binary=:all: 'grpcio-tools==1.78.0'
+          pip install --only-binary=:all: --require-hashes -r ci/requirements-codegen.txt
 
       - name: Regenerate gRPC stubs
         run: bash scripts/gen_grpc.sh

@@ -19,6 +19,7 @@ compile() {
 compile ci/requirements-tooling.in -o ci/requirements-tooling.txt
 compile ci/requirements-build.in -o ci/requirements-build.txt
 compile ci/requirements-audit.in -o ci/requirements-audit.txt
+compile ci/requirements-codegen.in -o ci/requirements-codegen.txt
 compile pyproject.toml --extra dev --extra fastapi --extra django -o ci/requirements-dev.txt
 compile pyproject.toml ci/requirements-docs.in --extra fastapi --extra django \
   -o ci/requirements-docs.txt

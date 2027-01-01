@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `SECURITY.md` states how to report a vulnerability and which releases are supported.
+- CI: `grpcio-tools`, which regenerates the gRPC stubs in the publish job, is installed
+  from a hash-locked set (`ci/requirements-codegen.txt`).
+
 ## [1.9.0] - 2026-12-31
 
 ### Added
