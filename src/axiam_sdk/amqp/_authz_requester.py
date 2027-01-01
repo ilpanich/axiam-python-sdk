@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from axiam_sdk.amqp._hmac import cut_trailing_signature, require_signing_key, strict_json_object
+from axiam_sdk.management._errors import ValidationError
 
 __all__ = [
     "AUTHZ_KEY_VERSION",
@@ -82,6 +83,10 @@ _SERVER_QUEUE_PREFIX = "axiam."
 
 _SIG_MEMBER = b',"hmac_signature":"'
 _SIG_TAIL = b'"}'
+#: The largest ``AuthzRequest`` the server reads (§8, contract 1.77).
+MAX_REQUEST_BYTES = 65_536
+#: What signing adds to the canonical bytes: the signature member.
+_SIGNED_EXTRA_BYTES = len(_SIG_MEMBER) + 64 + len(_SIG_TAIL) - 1
 
 #: The ``exchange`` of every delivery on the reply queue: the server answers through the default
 #: exchange (§8 consumer obligation 5).
@@ -191,6 +196,8 @@ def build_authz_request(
     Raises:
         ValueError: ``signing_key`` is empty, ``subject_id`` or ``resource_id`` is not a UUID,
             or a string is not valid Unicode (a lone surrogate), which UTF-8 cannot carry.
+        ValidationError: the body would be larger than 65536 bytes (§8); the server
+            dead-letters such a request unread.
     """
     require_signing_key(signing_key)
     members: dict[str, Any] = {
@@ -209,6 +216,9 @@ def build_authz_request(
         canonical = json.dumps(members, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError("action and scope must be valid Unicode") from exc
+    if len(canonical) + _SIGNED_EXTRA_BYTES > MAX_REQUEST_BYTES:
+        message = f"the AuthzRequest is larger than {MAX_REQUEST_BYTES} bytes"
+        raise ValidationError("authz_requester.check", 400, message, [])
     signature = _hmac_hex(signing_key, canonical).encode("ascii")
     return canonical[:-1] + _SIG_MEMBER + signature + _SIG_TAIL
 

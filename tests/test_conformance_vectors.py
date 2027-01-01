@@ -6,14 +6,20 @@ The file is vendored unchanged from ``ilpanich/axiam``; its keys are for tests o
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import contextlib
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
+from axiam_sdk.amqp import _reactor as reactor_module
 from axiam_sdk.management.manifest import (
     GrantSpec,
     ManagementManifest,
@@ -55,7 +61,6 @@ PENDING = {
     "dpop_algorithms",
     "url_policy",
     "authz_limits",
-    "reactor_events",
     "management_ids",
     "second_factor",
     "introspection",
@@ -84,6 +89,103 @@ def _cases() -> list[Any]:
 def test_vector(name: str, case: dict[str, Any]) -> None:
     assert name in RUNNERS, f"unknown conformance group {name!r}"
     RUNNERS[name](GROUPS[name], case)
+
+
+# ── reactor_events (§22.2, §22.3) ───────────────────────────────────────────
+
+
+class _Delivery:
+    """One delivery, recording how it was settled."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.reply_to = "reply"
+        self.correlation_id = "c"
+        self.acked = 0
+        self.nacked = 0
+
+    async def ack(self) -> None:
+        self.acked += 1
+
+    async def nack(self) -> None:
+        self.nacked += 1
+
+
+class _Transport:
+    """The reactor transport seam over a fixed list of deliveries."""
+
+    def __init__(self, deliveries: list[_Delivery]) -> None:
+        self.deliveries = deliveries
+        self.published: list[bytes] = []
+        self.drained = asyncio.Event()
+
+    async def consume(self, queue: str) -> AsyncIterator[_Delivery]:
+        for delivery in self.deliveries:
+            yield delivery
+        self.drained.set()
+        await asyncio.Event().wait()
+
+    async def publish_reply(self, reply_queue: str, cid: str | None, body: bytes) -> None:
+        self.published.append(body)
+
+    async def close(self) -> None:
+        pass
+
+
+def _event_bytes(case: dict[str, Any]) -> bytes:
+    return b"".join(base64.b64decode(part["b64"]) * part["repeat"] for part in case["body_parts"])
+
+
+def _serve(data: dict[str, Any], cases: list[dict[str, Any]]) -> tuple[list[_Delivery], list[Any]]:
+    """Run ``reactor_serve`` over the cases in order, with one nonce store."""
+    deliveries = [_Delivery(_event_bytes(case)) for case in cases]
+    transport = _Transport(deliveries)
+    handled: list[Any] = []
+
+    async def handler(event: ReactorEvent) -> ReactorDecision:
+        handled.append(event)
+        return allow()
+
+    async def dial() -> _Transport:
+        return transport
+
+    async def main() -> None:
+        config = ReactorConfig(
+            tenant_id=data["tenant_id"],
+            reactor_id="r",
+            signing_key=bytes.fromhex(data["subkey_hex"]),
+            # The vectors are stamped ``now``; let the window reach it from the real clock.
+            skew_seconds=300,
+        )
+        task = asyncio.create_task(reactor_serve(dial, config, handler))
+        await transport.drained.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    class _Now(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime.fromtimestamp(data["now"], tz)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reactor_module, "datetime", _Now)
+        asyncio.run(main())
+    assert len(transport.published) == len(handled)
+    return deliveries, handled
+
+
+@group("reactor_events")
+def _reactor_events(data: dict[str, Any], case: dict[str, Any]) -> None:
+    # "in order, one nonce store": the replay case needs the ones before it.
+    position = data["cases"].index(case)
+    before = [c for c in data["cases"][:position] if c["name"] == "genuine"]
+    deliveries, handled = _serve(data, [*before, case])
+    handle = case["expect"] == "handle"
+    assert case["expect"] in ("handle", "refuse"), case["expect"]
+    assert len(handled) == len(before) + int(handle)
+    last = deliveries[-1]
+    assert (last.acked, last.nacked) == ((1, 0) if handle else (0, 1))
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

@@ -929,6 +929,15 @@ interceptor in this SDK offering itself as the reactor equivalent.
   six digits. All three are pinned by server-generated vectors rather than by memory — see
   [`testdata/reactor_v2_reference_vectors.json`](./testdata/reactor_v2_reference_vectors.json)
   and [`tests/test_reactor_vectors.py`](./tests/test_reactor_vectors.py).
+- **Limits come before the signature** (contract 1.77, §22.3). A body above 1 MiB
+  (`REACTOR_MAX_EVENT_BYTES`) or nested more than 128 levels (`REACTOR_MAX_EVENT_DEPTH`) is
+  refused before it is parsed or hashed, and the MAC is checked over the **received bytes**.
+- **Every delivery is settled.** Whatever it holds, and whatever the handler raises, a delivery
+  is acked, or nacked without requeue, and the reactor serves the next. A handler that outruns
+  `timeout_ms` is cancelled and no longer waited for; what it returns later is discarded. Handlers
+  must not block the event loop.
+- **Read `grantee_kind` on `grant.pre_assign`** and answer `deny` for a value you do not know
+  (§22.5), as [`examples/reactor.py`](./examples/reactor.py) does.
 - **It declares no topology.** No queue declare, no exchange declare, no bind — the server
   owns all three, and the transport protocol this runtime is written against does not even
   offer them. A reactor that can bind is a reactor that can bind itself to

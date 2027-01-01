@@ -14,6 +14,7 @@ present precisely so the tests can prove the runtime never reaches for them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -28,6 +29,7 @@ from axiam_sdk._telemetry import TelemetryEvent
 from axiam_sdk.amqp import (
     GRANT_PRE_ASSIGN,
     LOGIN_POST_AUTH,
+    REACTOR_MAX_EVENT_BYTES,
     TOKEN_PRE_ISSUE,
     USER_PRE_CREATE,
     InsecureReactorUrlError,
@@ -1050,3 +1052,63 @@ class TestTransportSecurity:
         source = inspect.getsource(_reactor)
         for banned in ("check_hostname = False", "CERT_NONE", "_create_unverified_context"):
             assert banned not in source
+
+
+class TestSurvivesEveryDelivery:
+    """§22.3 and §22.10 rules 5 and 6 (contract 1.77)."""
+
+    async def test_more_bad_deliveries_than_the_prefetch_then_a_genuine_event(self) -> None:
+        """Every delivery is settled once and without requeue, and the next one is answered."""
+
+        async def handler(event: ReactorEvent) -> ReactorDecision:
+            """Throw, hang, refuse to be cancelled, or answer, as the payload says."""
+            kind = event.payload.get("kind")
+            if kind == "throw":
+                raise RuntimeError("boom")
+            if kind == "cancel":
+                raise asyncio.CancelledError
+            if kind == "hang":
+                await asyncio.sleep(3600)
+            if kind == "stubborn":
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.sleep(3600)
+                await asyncio.sleep(0.5)
+            if kind == "nothing":
+                return None  # type: ignore[return-value]
+            return allow()
+
+        bad = [
+            b"",
+            b"hello",
+            b"[" * 500_000,
+            b'{"payload":{"s":"\\ud800"},"hmac_signature":"' + b"0" * 64 + b'"}',
+            b'{"payload":7}',
+            b'{"payload":"\xff\xfe"}',
+            b"x" * (REACTOR_MAX_EVENT_BYTES + 1),
+        ]
+        bad += [
+            signed_event(payload={"kind": kind}, timeout_ms=50)
+            for kind in ("throw", "cancel", "hang", "stubborn", "nothing")
+        ]
+        deliveries = [FakeDelivery(body) for body in bad]
+        genuine = FakeDelivery(signed_event())
+        assert len(deliveries) > 10  # the default prefetch
+        transport = FakeTransport([*deliveries, genuine])
+        transport.hold = asyncio.Event()
+
+        async def dial() -> FakeTransport:
+            """The one transport."""
+            return transport
+
+        config = ReactorConfig(tenant_id=TENANT, reactor_id=REACTOR_ID, signing_key=SUBKEY)
+        task = asyncio.create_task(reactor_serve(dial, config, handler))
+        async with asyncio.timeout(5):
+            while not all(d.acked + d.nacked for d in [*deliveries, genuine]):
+                await asyncio.sleep(0.01)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+        assert [d.acked + d.nacked for d in [*deliveries, genuine]] == [1] * (len(bad) + 1)
+        assert genuine.acked == 1
+        assert len(transport.published) == 1

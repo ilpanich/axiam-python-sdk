@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Unsigned messages no longer stop the reactor** (contract 1.77, §22.3, §22.10). A body with a
+  lone surrogate or deep nesting raised before the MAC check and left its delivery unsettled, so
+  ten of them filled the prefetch window. Every delivery is now settled whatever it holds, a
+  handler that hangs or ignores cancellation is abandoned after `timeout_ms`, and the MAC is
+  checked over the received bytes (a genuine event holding a number such as `1e-7` now verifies).
+  **Breaking.** An event of more than 1 MiB or 128 levels is refused. `verify_event` now also takes
+  the delivery body as `bytes`; pass bytes.
+
 - **The manifest sees drift of a role grant's `effect` and scopes** (contract 1.77, §27.6.1 item
   5). Before, `plan` reported `no-change` and `apply` sent nothing when a role already held the
   permission with another effect or a wider scope set. It now plans one `update` and applies it as
