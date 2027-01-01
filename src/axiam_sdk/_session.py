@@ -46,6 +46,7 @@ from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._run_gate import RunGate
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
+from axiam_sdk._url_policy import require_https
 from axiam_sdk.token.refresh_guard import RefreshGuard
 
 if TYPE_CHECKING:
@@ -335,7 +336,7 @@ class _Session:
             ValueError: if exactly one of ``client_cert``/``client_key`` is
                 supplied, or if the supplied client identity is not valid PEM.
         """
-        self.base_url = base_url
+        self.base_url = require_https(base_url, "base_url")
         # Host of our own origin — used to gate tenant/CSRF header injection
         # so those secrets never travel to a different host (defense in depth
         # against a cross-origin request or a followed redirect).

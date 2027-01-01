@@ -32,6 +32,7 @@ from axiam_sdk._jwks import ACCEPTED_ALGORITHMS, is_usable_jwk
 from axiam_sdk._retry import retry_async, retry_sync, status_is_retryable
 from axiam_sdk._telemetry import SsfUnjudged, TelemetryDispatcher, UnjudgedCategory
 from axiam_sdk._time_claims import invalid_time_claim
+from axiam_sdk._url_policy import is_allowed_url, require_https
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._async_client import AsyncAxiamClient
@@ -106,8 +107,6 @@ _JWKS_LIFESPAN_SECONDS = 300.0
 #: The minimum interval between two forced refetches on an unknown ``kid``
 #: (§32.7 step 4: "no more often than once a minute").
 _FORCED_REFETCH_MIN_INTERVAL_SECONDS = 60.0
-
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class SetFailureReason(str, Enum):
@@ -373,19 +372,14 @@ def _json_object(part: str) -> dict[str, Any] | None:
 
 
 def _check_url(label: str, url: str) -> str:
-    """``url`` if it is ``https``, or ``http`` on a loopback host (§6).
+    """``url``, a discovered address, if a request may go to it (§6).
 
     Raises:
         NetworkError: otherwise -- never a SET verdict.
     """
-    try:
-        parsed = httpx.URL(url)
-    except (httpx.InvalidURL, TypeError):
-        raise NetworkError(f"{label} is not an absolute URL") from None
-    scheme = parsed.scheme.lower()
-    if scheme == "https" or (scheme == "http" and parsed.host.lower() in _LOOPBACK_HOSTS):
-        return url
-    raise NetworkError(f"{label} must be an https URL (http only on a loopback host)")
+    if not is_allowed_url(url):
+        raise NetworkError(f"{label} must be an https URL (http only on a loopback host)")
+    return url
 
 
 @dataclass(frozen=True)
@@ -444,6 +438,10 @@ class _ReceiverCore:
                 "jwks_uri",
                 "set exactly one of jwks_uri and discovery_url (CONTRACT.md §32.7)",
             )
+        if jwks_uri is not None:
+            require_https(jwks_uri, "jwks_uri")
+        if discovery_url is not None:
+            require_https(discovery_url, "discovery_url")
         self.base_url = base_url
         self.issuer = issuer
         self.audience = audience

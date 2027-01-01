@@ -121,10 +121,9 @@ def test_http_is_accepted_only_against_an_http_loopback_base() -> None:
         client = AxiamClient(base_url=base, tenant_slug=TENANT_SLUG)
         assert client.read_client_registration(f"{base}{REGISTRATION_PATH}", token).client_id
         client.close()
-    internal = AxiamClient(base_url="http://iam.internal:8080", tenant_slug=TENANT_SLUG)
-    with pytest.raises(ValidationError):
-        internal.read_client_registration(f"http://iam.internal:8080{REGISTRATION_PATH}", token)
-    internal.close()
+    # Any other http host is refused before a client exists (§6, contract 1.77).
+    with pytest.raises(ValueError, match="base_url"):
+        AxiamClient(base_url="http://iam.internal:8080", tenant_slug=TENANT_SLUG)
 
 
 # ── 2. Header only ───────────────────────────────────────────────────────────

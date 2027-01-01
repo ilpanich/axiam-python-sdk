@@ -803,8 +803,8 @@ def test_an_unusable_jwk_is_a_missing_key_and_http_jwks_is_refused(
     )
     assert reason(receiver(), key.sign_set(claims())) is SetFailureReason.INVALID_KEY
     for uri in ("http://jwks.example.test/k", "https://[::1/k"):
-        with pytest.raises(NetworkError):
-            receiver(jwks_uri=uri).verify_set(key.sign_set(claims()))
+        with pytest.raises(ValueError, match="jwks_uri"):
+            receiver(jwks_uri=uri)
 
 
 # ── The async receiver ───────────────────────────────────────────────────────

@@ -85,6 +85,7 @@ from axiam_sdk._revocation_feed import RevocationFeed
 from axiam_sdk._session import build_trust_context, validate_custom_ca
 from axiam_sdk._telemetry import ConfigClamped, TelemetryDispatcher, TelemetryHook
 from axiam_sdk._time_claims import starts_in_the_future, unverified_invalid_time_claim
+from axiam_sdk._url_policy import require_https
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -565,7 +566,12 @@ class JwksVerifier:
         # Always a context the SDK owns (or the caller's validated one), never urllib's default:
         # the fetch must carry the §6.3 TLS 1.3 floor even with no custom CA.
         ssl_context = build_trust_context(trust)
-        resolved_jwks_url = jwks_url if jwks_url is not None else base_url.rstrip("/") + JWKS_PATH
+        require_https(base_url, "base_url")
+        resolved_jwks_url = (
+            require_https(jwks_url, "jwks_url")
+            if jwks_url is not None
+            else base_url.rstrip("/") + JWKS_PATH
+        )
         # The fetcher is only the HTTP transport. The cache lives below, because PyJWT's cache
         # drops the held set at its TTL and cannot keep it through a failed refresh, which is
         # exactly what §12.4 rule 2 (stale-if-error, bounded) requires.

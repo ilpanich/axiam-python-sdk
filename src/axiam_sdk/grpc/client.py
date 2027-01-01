@@ -29,6 +29,7 @@ from axiam_sdk._models import (
     UserInfo,
 )
 from axiam_sdk._send_mark import Mark, refreshing_for
+from axiam_sdk._url_policy import grpc_target
 from axiam_sdk.grpc._interceptor import AsyncAuthInterceptor, SyncAuthInterceptor
 from axiam_sdk.grpc._tls import build_channel_credentials
 from axiam_sdk.grpc.gen import (
@@ -243,7 +244,7 @@ class AuthzGrpcClient:
 
         credentials = build_channel_credentials(custom_ca, client_cert, client_key)
         interceptor = SyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id)
-        channel = grpc.secure_channel(target, credentials)
+        channel = grpc.secure_channel(grpc_target(target), credentials)
         self._channel = grpc.intercept_channel(channel, interceptor)
         # authorization_pb2_grpc.py / userinfo_pb2_grpc.py are generated code
         # with no .pyi stub for the service stub classes (only the message
@@ -463,7 +464,9 @@ class AsyncAuthzGrpcClient:
 
         credentials = build_channel_credentials(custom_ca, client_cert, client_key)
         interceptor = AsyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id)
-        self._channel = grpc.aio.secure_channel(target, credentials, interceptors=[interceptor])
+        self._channel = grpc.aio.secure_channel(
+            grpc_target(target), credentials, interceptors=[interceptor]
+        )
         self._stub = authorization_pb2_grpc.AuthorizationServiceStub(  # type: ignore[no-untyped-call]
             self._channel
         )

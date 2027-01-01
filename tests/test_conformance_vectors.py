@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import json
 import secrets
 import time
@@ -22,7 +23,7 @@ import jwt
 import pytest
 import respx
 
-from axiam_sdk import AxiamClient, RevocationFeed, revocation_entry_for
+from axiam_sdk import AsyncAxiamClient, AxiamClient, RevocationFeed, revocation_entry_for
 from axiam_sdk import _jwks as jwks_module
 from axiam_sdk._dpop import InMemoryJtiStore, verify_dpop_proof
 from axiam_sdk._errors import AuthError, NetworkError
@@ -30,6 +31,8 @@ from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import OidcConfiguration
 from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
 from axiam_sdk.amqp import _reactor as reactor_module
+from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
+from axiam_sdk.management._errors import ValidationError
 from axiam_sdk.management.manifest import (
     GrantSpec,
     ManagementManifest,
@@ -69,7 +72,6 @@ def outcome(expect: str) -> bool:
 
 #: Groups whose runner arrives with its fix; empty at the end of the round.
 PENDING = {
-    "url_policy",
     "authz_limits",
     "management_ids",
     "second_factor",
@@ -332,6 +334,73 @@ def _dpop_algorithms(data: dict[str, Any], case: dict[str, Any]) -> None:
     else:
         with pytest.raises(AuthError):
             verify()
+
+
+# ── url_policy (§6, https only) ─────────────────────────────────────────────
+
+
+def _address_options(url: str) -> dict[str, Callable[[], object]]:
+    """Every public option that takes an HTTP address."""
+    client = AxiamClient(base_url="https://iam.example.test", tenant_slug="acme")
+
+    def receiver(**address: str) -> SsfReceiver:
+        return SsfReceiver(client, issuer="i", audience="a", **address)
+
+    return {
+        "AxiamClient": lambda: AxiamClient(base_url=url, tenant_slug="acme"),
+        "AsyncAxiamClient": lambda: AsyncAxiamClient(base_url=url, tenant_slug="acme"),
+        "JwksVerifier.base_url": lambda: JwksVerifier(url),
+        "JwksVerifier.jwks_url": lambda: JwksVerifier("https://iam.example.test", jwks_url=url),
+        "RevocationFeed": lambda: RevocationFeed(url),
+        "SsfReceiver.jwks_uri": lambda: receiver(jwks_uri=url),
+        "SsfReceiver.discovery_url": lambda: receiver(discovery_url=url),
+    }
+
+
+def _discovered_endpoint(url: str) -> None:
+    """A token request to a discovered ``token_endpoint``; nothing goes out for a refusal."""
+    client = AxiamClient(
+        base_url="https://iam.example.test",
+        tenant_slug="acme",
+        client_id="c",
+        client_secret=secrets.token_urlsafe(16),
+    )
+    configuration = OidcConfiguration.model_validate(discovery_document(token_endpoint=url))
+    client.login_client_credentials(tenant_id=TENANT_ID, configuration=configuration)
+
+
+@group("url_policy")
+def _url_policy(data: dict[str, Any], case: dict[str, Any]) -> None:
+    url, accept = case["url"], outcome(case["expect"])
+    for name, build in _address_options(url).items():
+        if accept:
+            build()
+        else:
+            with pytest.raises((ValueError, ValidationError)):
+                build()
+                pytest.fail(f"{name} accepted {url!r}")
+    # gRPC has TLS only: a scheme-less target is a host and port, opened with TLS.
+    for client_type in (AuthzGrpcClient, AsyncAuthzGrpcClient):
+        build = functools.partial(client_type, url, token_fn=lambda: None, tenant_id=TENANT_ID)
+
+        if accept or (case.get("scheme_less") and url):
+            with contextlib.suppress(RuntimeError):  # grpc.aio may want a running loop
+                build()
+        else:
+            with pytest.raises(ValueError):
+                build()
+    with respx.mock(assert_all_called=False) as router:
+        sent = router.route().mock(
+            return_value=httpx.Response(
+                200, json={"access_token": "a", "token_type": "Bearer", "expires_in": 900}
+            )
+        )
+        if accept:
+            _discovered_endpoint(url)
+        elif url:
+            with pytest.raises(AuthError):
+                _discovered_endpoint(url)
+            assert not sent.called
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

@@ -49,6 +49,8 @@ from typing import Any
 
 import httpx
 
+from axiam_sdk._url_policy import require_https
+
 __all__ = [
     "DEFAULT_POLL_INTERVAL_SECONDS",
     "MAX_ENTRIES",
@@ -176,7 +178,8 @@ class RevocationFeed:
                 :data:`MIN_POLL_INTERVAL_SECONDS` if lower — the server caches
                 the feed for that long, so polling faster costs requests and
                 buys no freshness.
-            client: An ``httpx.Client`` to fetch through, for callers that
+            client: An ``httpx.Client`` to fetch through (you then answer for its host name
+                verification, TLS 1.3 floor and redirects; CONTRACT.md §6), for callers that
                 pin a transport, a proxy or a CA bundle. Its TLS settings are
                 then the caller's.
             custom_ca: Without ``client``: a CA to trust beside the system
@@ -192,7 +195,7 @@ class RevocationFeed:
 
         if client is not None and custom_ca:
             raise ValueError("pass either client or custom_ca to RevocationFeed, not both")
-        self._feed_url = base_url.rstrip("/") + REVOCATION_FEED_PATH
+        self._feed_url = require_https(base_url, "base_url").rstrip("/") + REVOCATION_FEED_PATH
         self._poll_interval = max(poll_interval_seconds, MIN_POLL_INTERVAL_SECONDS)
         self._client = client or httpx.Client(
             verify=build_trust_context(validate_custom_ca(custom_ca)),

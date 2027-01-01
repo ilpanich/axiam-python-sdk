@@ -2866,6 +2866,19 @@ The JWKS fetch behind local token verification honours `custom_ca` too
 Every TLS connection the SDK builds requires **TLS 1.3** (§6.3); see
 [Contract 1.73](#contract-173--tls-13-minimum-63) for the details and the gRPC exception.
 
+**`https` only (contract 1.77).** Every HTTP and gRPC address the SDK sends a request to must be
+`https`; there is no option that accepts another `http` address. The one exception is loopback:
+`localhost`, `127.0.0.0/8` and `[::1]`. A configured address is checked when the client, channel,
+verifier, receiver or feed is built (`ValueError` naming the option); a discovered one before the
+first request to it, so one refused endpoint fails only its own operations. A gRPC target may be
+`host:port` (opened with TLS) or an `https://` URL.
+
+**What a custom CA does to the system roots.** On REST, the JWKS and feed fetches and AMQP, it is
+**added** to them. On the gRPC clients, `grpcio` takes one bundle, so there the given bundle is the
+**only** trust. An `ssl.SSLContext` you pass is used exactly as built. A `httpx.Client` you pass to
+`RevocationFeed(client=...)` carries its own TLS: you then answer for host name verification and
+the TLS 1.3 floor.
+
 ### mTLS / client certificates (§6.1)
 
 For IoT devices and service accounts that authenticate by **mutual TLS**, pass

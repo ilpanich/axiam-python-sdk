@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking. `https` only** (contract 1.77, §6). A non-loopback `http` address is now refused,
+  with no opt-out: the base URL, `jwks_url`, `jwks_uri`, `discovery_url` and the revocation feed at
+  construction (`ValueError`), a gRPC `http://` target likewise, and each discovered endpoint before
+  its first request (`AuthError`, or `NetworkError` for an SSF `jwks_uri`). `http` stays accepted
+  for `localhost`, `127.0.0.0/8` and `[::1]`. A gRPC `https://` target is opened as its host and
+  port, with TLS.
+
 - **`ES384` beside `EdDSA`** (contract 1.77, §12.4). Access tokens, ID tokens, logout tokens and
   SSF SETs signed with a P-384 key now verify; each algorithm is accepted only with its own key
   type, and JWKS entries of other types are skipped. DPoP proofs may use `ES384` with a P-384 key,
