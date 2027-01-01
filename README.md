@@ -2672,6 +2672,14 @@ if secret is not None:
   `inherit` reaches the wire only as `False`; a *stated* `inherit=True` is
   accepted and planned exactly like an omitted one, and is never sent
   either.
+- **A role's grants have drift** (contract 1.77, §27.6.1 item 5). A stated `effect` or scope list
+  that differs from the held grant is one `update` of `role-grant`, applied as **revoke, then
+  grant**; between the two calls the role holds neither. A refused revoke leaves the old grant in
+  place. If the grant then fails, the step says so as data (`StepOutcome.holds_neither`), `apply`
+  stops, and the next run plans a `create`. **Losing a `deny` widens access** until it is granted
+  again. An omitted `effect` or `scopes` keeps the held value. `GrantSpec.scopes` cannot tell an
+  empty list from an omitted one, so an empty list is treated as omitted: to widen a narrowed grant
+  to the whole resource, revoke it (`roles.revoke_permission`) and apply again.
 - **`network`** (contract 1.62, §27.6.2) is reconciled as the last section — policy, then
   segments, then profiles — by natural key (segment: site + kind + name, with the wire
   spelling `access` or `quarantine`; profile: its segment; policy: a singleton). `plan`

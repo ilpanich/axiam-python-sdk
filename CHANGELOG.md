@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The manifest sees drift of a role grant's `effect` and scopes** (contract 1.77, §27.6.1 item
+  5). Before, `plan` reported `no-change` and `apply` sent nothing when a role already held the
+  permission with another effect or a wider scope set. It now plans one `update` and applies it as
+  revoke, then grant; a grant that fails after the revoke is reported in the new
+  `StepOutcome.holds_neither`. Tenants with existing drift see real writes on the next `apply`.
+
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
 - CI: `grpcio-tools`, which regenerates the gRPC stubs in the publish job, is installed
   from a hash-locked set (`ci/requirements-codegen.txt`).

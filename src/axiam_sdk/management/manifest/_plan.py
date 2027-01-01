@@ -147,6 +147,11 @@ class StepOutcome:
     seen, verbatim (the vocabulary is open). ``None`` for every other step and for a
     ``409`` that named none. Branch on it, never on :attr:`message`."""
 
+    holds_neither: bool = False
+    """``True`` on a failed ``role-grant`` update whose revoke succeeded and whose grant
+    did not (§27.6.1 item 5): the role holds neither the old nor the new grant. Losing a
+    deny **widens** access. The next ``plan`` reports a ``create``."""
+
 
 @dataclass(frozen=True)
 class AppliedStep:
