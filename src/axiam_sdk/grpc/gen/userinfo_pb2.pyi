@@ -9,15 +9,17 @@ class GetUserInfoRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class GetUserInfoResponse(_message.Message):
-    __slots__ = ("sub", "tenant_id", "org_id", "email", "preferred_username")
+    __slots__ = ("sub", "tenant_id", "org_id", "email", "preferred_username", "email_verified")
     SUB_FIELD_NUMBER: _ClassVar[int]
     TENANT_ID_FIELD_NUMBER: _ClassVar[int]
     ORG_ID_FIELD_NUMBER: _ClassVar[int]
     EMAIL_FIELD_NUMBER: _ClassVar[int]
     PREFERRED_USERNAME_FIELD_NUMBER: _ClassVar[int]
+    EMAIL_VERIFIED_FIELD_NUMBER: _ClassVar[int]
     sub: str
     tenant_id: str
     org_id: str
     email: str
     preferred_username: str
-    def __init__(self, sub: _Optional[str] = ..., tenant_id: _Optional[str] = ..., org_id: _Optional[str] = ..., email: _Optional[str] = ..., preferred_username: _Optional[str] = ...) -> None: ...
+    email_verified: bool
+    def __init__(self, sub: _Optional[str] = ..., tenant_id: _Optional[str] = ..., org_id: _Optional[str] = ..., email: _Optional[str] = ..., preferred_username: _Optional[str] = ..., email_verified: bool = ...) -> None: ...

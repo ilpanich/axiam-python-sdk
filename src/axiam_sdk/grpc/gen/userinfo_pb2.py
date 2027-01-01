@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0euserinfo.proto\x12\x08\x61xiam.v1\"\x14\n\x12GetUserInfoRequest\"\x9b\x01\n\x13GetUserInfoResponse\x12\x0b\n\x03sub\x18\x01 \x01(\t\x12\x11\n\ttenant_id\x18\x02 \x01(\t\x12\x0e\n\x06org_id\x18\x03 \x01(\t\x12\x12\n\x05\x65mail\x18\x04 \x01(\tH\x00\x88\x01\x01\x12\x1f\n\x12preferred_username\x18\x05 \x01(\tH\x01\x88\x01\x01\x42\x08\n\x06_emailB\x15\n\x13_preferred_username2]\n\x0fUserInfoService\x12J\n\x0bGetUserInfo\x12\x1c.axiam.v1.GetUserInfoRequest\x1a\x1d.axiam.v1.GetUserInfoResponseB3\xca\x02\x12\x41xiam\\Sdk\\Grpc\\Gen\xe2\x02\x1b\x41xiam\\Sdk\\Grpc\\Gen\\Metadatab\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0euserinfo.proto\x12\x08\x61xiam.v1\"\x14\n\x12GetUserInfoRequest\"\xcb\x01\n\x13GetUserInfoResponse\x12\x0b\n\x03sub\x18\x01 \x01(\t\x12\x11\n\ttenant_id\x18\x02 \x01(\t\x12\x0e\n\x06org_id\x18\x03 \x01(\t\x12\x12\n\x05\x65mail\x18\x04 \x01(\tH\x00\x88\x01\x01\x12\x1f\n\x12preferred_username\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x1b\n\x0e\x65mail_verified\x18\x06 \x01(\x08H\x02\x88\x01\x01\x42\x08\n\x06_emailB\x15\n\x13_preferred_usernameB\x11\n\x0f_email_verified2]\n\x0fUserInfoService\x12J\n\x0bGetUserInfo\x12\x1c.axiam.v1.GetUserInfoRequest\x1a\x1d.axiam.v1.GetUserInfoResponseB3\xca\x02\x12\x41xiam\\Sdk\\Grpc\\Gen\xe2\x02\x1b\x41xiam\\Sdk\\Grpc\\Gen\\Metadatab\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,7 +35,7 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GETUSERINFOREQUEST']._serialized_start=28
   _globals['_GETUSERINFOREQUEST']._serialized_end=48
   _globals['_GETUSERINFORESPONSE']._serialized_start=51
-  _globals['_GETUSERINFORESPONSE']._serialized_end=206
-  _globals['_USERINFOSERVICE']._serialized_start=208
-  _globals['_USERINFOSERVICE']._serialized_end=301
+  _globals['_GETUSERINFORESPONSE']._serialized_end=254
+  _globals['_USERINFOSERVICE']._serialized_start=256
+  _globals['_USERINFOSERVICE']._serialized_end=349
 # @@protoc_insertion_point(module_scope)

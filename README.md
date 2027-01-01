@@ -66,7 +66,7 @@ a `None` write-only secret is omitted, never sent as `null` (P12.3).
 
 ### Contract 1.76 — AXIAM 1.9.0
 
-§34.20's normative clauses that name this SDK are implemented. §27 is now 216 operations in 30
+§34.20's normative clauses that name this SDK are implemented. §27 is now 218 operations in 30
 namespaces, 13 of them `replace` writes. **The `email_templates` namespace and
 `privacy.get_oidc_consent_client` need AXIAM 1.9.0 or later**; everything else keeps working
 against an older server.
@@ -433,7 +433,7 @@ plan's C-3 task. Shipped:
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 216 administrative operations across 30 namespaces,
+§27 is the management API — 218 administrative operations across 30 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -2449,7 +2449,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-216 administrative operations across 30 namespaces, reached as
+218 administrative operations across 30 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2481,7 +2481,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 216 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 218 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |

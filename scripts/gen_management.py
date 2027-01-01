@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the CONTRACT §27 management surface for the Python SDK.
 
-Reads ``management-registry.json`` (the 216 operations across 30 namespaces,
+Reads ``management-registry.json`` (the 218 operations across 30 namespaces,
 maintained in ``ilpanich/axiam`` and vendored here) plus ``openapi.json`` for the
 schemas those operations carry, and writes:
 
@@ -10,7 +10,7 @@ schemas those operations carry, and writes:
   namespace, in a sync and an async form;
 - ``src/axiam_sdk/management/ops/__init__.py`` — the accessors the clients mix in;
 - ``tests/test_management_surface_generated.py`` — one conformance case per
-  operation, plus the §27.9 assertion that all 216 are reached.
+  operation, plus the §27.9 assertion that all 218 are reached.
 
 Run with ``--check`` to verify the committed output is current; that is what CI
 runs, so a registry change that is not regenerated fails the build rather than
@@ -769,6 +769,39 @@ NOT_IN_REPR = {
     for name in ("address_history", "current_email", "new_email", "old_email")
 } | {("AddressChange", name) for name in ("new_email", "old_email")}
 
+#: Response members that ``openapi.json`` lists as required and an older server
+#: omits: optional to a decoder, ``None`` when absent (CONTRACT §27.19).
+OPTIONAL_TO_DECODER = (
+    {
+        ("FederationConfigResponse", name)
+        for name in (
+            "enforce_idp_issuer",
+            "extra_acs_urls",
+            "shared_callback_url",
+            "shared_callback_url_available",
+        )
+    }
+    | {
+        ("FederationCallbackUrlsResponse", "provider_spa_callback_urls"),
+        ("RequestAuditHealth", "anonymous_dropped"),
+        ("AuditChainHead", "digest"),
+        ("AuditChainHead", "sequence"),
+        ("AuditChainHead", "signed_at"),
+        ("AuditFinding", "kind"),
+    }
+    | {
+        ("AuditVerification", name)
+        for name in (
+            "batches_verified",
+            "findings",
+            "rows_aged_out",
+            "rows_pending",
+            "rows_verified",
+            "signing_enabled",
+        )
+    }
+)
+
 
 def field_lines(
     name: str,
@@ -929,7 +962,7 @@ def emit_model_class(
             field_lines(
                 pname,
                 props[pname],
-                required=pname in required,
+                required=pname in required and (class_name, pname) not in OPTIONAL_TO_DECODER,
                 secret=pname in secrets,
                 explicit_null=(class_name, pname) in EXPLICIT_NULL_FIELDS,
                 hidden=(class_name, pname) in NOT_IN_REPR,
@@ -1763,7 +1796,7 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
 INDEX_DOC = '''"""One handle per §27 namespace, and the accessors that reach them.
 
 §27.2 makes this namespacing normative rather than stylistic: nineteen namespaces
-have a ``list`` and nineteen a ``get``, so flattening 216 operations onto the
+have a ``list`` and nineteen a ``get``, so flattening 218 operations onto the
 client would need a disambiguating prefix invented once per operation -- and
 would bury the eight §1 methods most callers actually want under twenty times
 as many they do not.
@@ -2155,7 +2188,7 @@ def emit_test() -> str:
     out.append("def test_generated_surface_covers_the_registry() -> None:")
     out.extend(
         docstring(
-            "§27.9: a partial regeneration must fail here, not ship 195 of 216.\n\nAsserting "
+            "§27.9: a partial regeneration must fail here, not ship 195 of 218.\n\nAsserting "
             "the whole set rather than the count catches a regeneration that dropped one "
             "operation and gained another.",
             "    ",
