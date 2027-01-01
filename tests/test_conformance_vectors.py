@@ -27,7 +27,7 @@ import respx
 from axiam_sdk import AsyncAxiamClient, AxiamClient, RevocationFeed, revocation_entry_for
 from axiam_sdk import _jwks as jwks_module
 from axiam_sdk._dpop import InMemoryJtiStore, verify_dpop_proof
-from axiam_sdk._errors import AuthError, NetworkError
+from axiam_sdk._errors import AuthError, AuthzError, NetworkError, SecondFactorRequired
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import (
     OidcConfiguration,
@@ -80,7 +80,6 @@ def outcome(expect: str) -> bool:
 PENDING = {
     "authz_limits",
     "management_ids",
-    "second_factor",
     "guard_input",
     "mailed_links",
 }
@@ -463,6 +462,42 @@ def _introspection(data: dict[str, Any], case: dict[str, Any]) -> None:
         assert dumped[member] == value, member
     for member in case["absent"]:
         assert getattr(result, member) is None, member
+
+
+# ── second_factor (§2, §5.2 rule 4, §38.1 rule 20) ─────────────────────────
+
+_ERRORS = {
+    "SecondFactorRequired": SecondFactorRequired,
+    "AuthzError": AuthzError,
+    "AuthError": AuthError,
+}
+
+
+@group("second_factor")
+def _second_factor(data: dict[str, Any], case: dict[str, Any]) -> None:
+    password, code = secrets.token_urlsafe(12), "123456"
+    operations: dict[str, Callable[[AxiamClient], object]] = {
+        "mfa_confirm": lambda c: c.mfa_confirm(totp_code=code),
+        "webauthn_register_finish": lambda c: c.webauthn_register_finish(
+            state_token="s", credential_name="k", response={"id": "x"}
+        ),
+        "users.reset_mfa": lambda c: c.users.reset_mfa(TENANT_ID, password),
+        "unlink_provider": lambda c: c.unlink_provider(link_id="l", current_password=password),
+    }
+    for name, call in operations.items():
+        with with_client() as (router, client):
+            route = router.route(url__startswith=f"{BASE_URL}/api/v1/").mock(
+                return_value=httpx.Response(case["status"], json=case["body"])
+            )
+            refresh = router.post(f"{BASE_URL}/api/v1/auth/refresh").mock(
+                return_value=httpx.Response(200, json={})
+            )
+            session = client._session.cookie_value("axiam_access")
+            with pytest.raises(_ERRORS[case["expect"]]) as raised:
+                call(client)
+            assert type(raised.value) is _ERRORS[case["expect"]], name
+            assert client._session.cookie_value("axiam_access") == session, name
+            assert route.call_count + refresh.call_count == 1, name
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

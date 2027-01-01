@@ -20,6 +20,7 @@ from axiam_sdk import _send_mark
 from axiam_sdk._decode import decode
 from axiam_sdk._errors import AuthError, NetworkError, error_from_http_status
 from axiam_sdk._retry import retry_async, retry_sync
+from axiam_sdk._second_factor import SecondFactorProof, proof_members
 from axiam_sdk.management._errors import (
     ConflictError,
     NotFoundError,
@@ -79,28 +80,32 @@ class ManagementCall:
         return {k: v for k, v in self.query.items() if v is not None}
 
 
-def step_up_body(current_password: SecretStr | str | None) -> dict[str, str] | None:
+#: The body members that make a request one that is never sent twice.
+_PROOF_MEMBERS = frozenset({"current_password", "step_up_token", "factor_proof"})
+
+
+def step_up_body(
+    current_password: SecretStr | str | None,
+    step_up_token: SecretStr | str | None = None,
+    factor_proof: SecondFactorProof | None = None,
+) -> dict[str, Any] | None:
     """The nullable ``StepUpRequest`` body of §5.2 rule 4 / §27.16 (d).
 
-    ``None`` -- no body at all, so no ``Content-Type`` either -- when no
-    password is given: the server then applies its own rule for the caller. The
-    secret is unwrapped here, at the point it is handed to the transport.
+    ``None`` -- no body at all, so no ``Content-Type`` either -- when no proof
+    is given: the server then applies its own rule for the caller. Secrets are
+    unwrapped here, at the point they are handed to the transport.
     """
-    if current_password is None:
-        return None
-    if isinstance(current_password, SecretStr):
-        return {"current_password": current_password.get_secret_value()}
-    return {"current_password": current_password}
+    return proof_members(current_password, step_up_token, factor_proof) or None
 
 
-def _carries_current_password(call: ManagementCall) -> bool:
-    """Whether the call's body carries a ``current_password`` (§5.2 rule 4).
+def _carries_proof(call: ManagementCall) -> bool:
+    """Whether the call's body carries a password or single-use proof (§5.2 rule 4).
 
     Such a request is not re-sent by the §9 guard after a ``401``: the ``401``
     may be the server refusing the password, which counts toward the account's
     lockout, and sending it a second time would double that count.
     """
-    return isinstance(call.body, dict) and "current_password" in call.body
+    return isinstance(call.body, dict) and not _PROOF_MEMBERS.isdisjoint(call.body)
 
 
 def _require_session(client: Any, call: ManagementCall) -> bool:
@@ -179,7 +184,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
                 and not anonymous
-                and not _carries_current_password(call)
+                and not _carries_proof(call)
             ):
                 response = client._retry_after_refresh_sync(request)
             span.status = response.status_code
@@ -232,7 +237,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
                 response.status_code == httpx.codes.UNAUTHORIZED
                 and client._session.bearer_token is None
                 and not anonymous
-                and not _carries_current_password(call)
+                and not _carries_proof(call)
             ):
                 response = await client._retry_after_refresh_async(request)
             span.status = response.status_code

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The second factor** (contract 1.77, §5.2 rule 4, §24.1, §38.1 rule 20). `SecondFactorRequired`,
+  a sub-type of `AuthzError`, is raised for `403` `step_up_required` / `second_factor`; the client
+  stays signed in. `SecondFactorProof.totp(code)` or `.webauthn(state_token=, response=)` is the
+  new optional `factor_proof=` of `mfa_confirm`, `webauthn_register_finish`,
+  `users.delete_mfa_method`, `users.reset_mfa`, `start_provider_link` (both forms),
+  `unlink_provider` (both forms) and `accept_provider_link_offer`; the first four also take
+  `step_up_token=`. New operation `webauthn_step_up_start`. The generated
+  `FactorProof.totp_code` and `state_token` are `SecretStr`.
+- `callback_config_id=` and `iss=` on `sso_complete`, `sso_complete_oauth2`,
+  `complete_provider_link` and `complete_provider_link_step_up` (§12.1 rule 12e).
+
 ### Security
 
 - **A token that is not valid proves nothing** (contract 1.77, §10.3 rule 5).

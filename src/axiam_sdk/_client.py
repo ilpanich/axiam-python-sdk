@@ -65,6 +65,7 @@ from axiam_sdk._federation_links import (
     ProviderLinkStart,
     ProviderLinkStepUp,
     _FederationLinksMixin,
+    callback_members,
 )
 from axiam_sdk._models import (
     AccessCheck,
@@ -114,6 +115,7 @@ from axiam_sdk._registration import (
     registration_request,
 )
 from axiam_sdk._retry import retry_sync, status_is_retryable
+from axiam_sdk._second_factor import SecondFactorProof, proof_members
 from axiam_sdk._session import _Detached, _Session
 from axiam_sdk._telemetry import TelemetryDispatcher, TelemetryHook
 from axiam_sdk._webauthn import (
@@ -3216,14 +3218,23 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         return self._handle_sso_start_response(response)
 
     @changes_credentials
-    def sso_complete(self, *, state: str, code: str) -> SsoCompleteResult:
+    def sso_complete(
+        self,
+        *,
+        state: str,
+        code: str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oidc/callback`` (CONTRACT.md
         §12.1) — step 2 of upstream SSO: consumes the single-use ``state``,
         provisions or links the user, and establishes the session via
         ``Set-Cookie`` (§4 cookie jar). §12.4 does not apply here — no ID
         token ever reaches the SDK on the federation path."""
         request = self._session.sync_client.build_request(
-            "POST", SSO_CALLBACK_PATH, json={"state": state, "code": code}
+            "POST",
+            SSO_CALLBACK_PATH,
+            json={"state": state, "code": code, **callback_members(callback_config_id, iss)},
         )
         response = self._rest_send_sync(request)
         return self._handle_sso_complete_response(response)
@@ -3305,7 +3316,14 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         return self._handle_sso_start_oauth2_response(response)
 
     @changes_credentials
-    def sso_complete_oauth2(self, *, state: str, code: str) -> SsoCompleteResult:
+    def sso_complete_oauth2(
+        self,
+        *,
+        state: str,
+        code: str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oauth2/callback`` (CONTRACT.md
         §12.1) — step 2 of a plain-OAuth2 login.
 
@@ -3320,7 +3338,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         cryptographic trust (§12.1 note 11).
         """
         request = self._session.sync_client.build_request(
-            "POST", SSO_OAUTH2_CALLBACK_PATH, json={"state": state, "code": code}
+            "POST",
+            SSO_OAUTH2_CALLBACK_PATH,
+            json={"state": state, "code": code, **callback_members(callback_config_id, iss)},
         )
         response = self._rest_send_sync(request)
         return self._handle_federation_session_response(response, "ssoCompleteOauth2")
@@ -3363,6 +3383,20 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
     # a handset ran.
     # ------------------------------------------------------------------
 
+    def webauthn_step_up_start(self) -> WebauthnChallenge:
+        """``POST /api/v1/auth/webauthn/step-up/start`` (contract 1.77, §24.1).
+
+        A challenge for a passkey or security key of the signed-in account. Run the
+        ceremony, then pass ``SecondFactorProof.webauthn(state_token=..., response=...)``
+        as ``factor_proof`` of the change. It signs nobody in and changes no session.
+        A ``401`` means no session, or no passkey or security key on the account.
+        """
+        self._ensure_open()
+        self._require_webauthn_session("webauthn_step_up_start")
+        request = self._session.sync_client.build_request("POST", self._WA_STEP_UP_START)
+        response = self._send_account_sync(request)
+        return self._webauthn_challenge(response, "webauthn_step_up_start")
+
     def webauthn_register_start(self) -> WebauthnChallenge:
         """``POST /api/v1/auth/webauthn/register/start`` (CONTRACT.md §24.1).
 
@@ -3388,6 +3422,8 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         credential_name: str,
         response: dict[str, Any] | str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> WebauthnCredential:
         """``POST /api/v1/auth/webauthn/register/finish`` (CONTRACT.md §24.1).
 
@@ -3400,7 +3436,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_finish")
         body = self._webauthn_register_finish_body(
-            state_token, credential_name, response, current_password
+            state_token, credential_name, response, current_password, step_up_token, factor_proof
         )
         request = self._session.sync_client.build_request(
             "POST", self._WA_REGISTER_FINISH, json=body
@@ -3575,7 +3611,12 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         return self._mfa_enrollment(self._send_account_sync(request), "mfa_enroll")
 
     def mfa_confirm(
-        self, *, totp_code: str, current_password: SecretStr | str | None = None
+        self,
+        *,
+        totp_code: str,
+        current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> bool:
         """``POST /api/v1/auth/mfa/confirm`` (CONTRACT.md §25.1) — activate the
         factor :meth:`mfa_enroll` offered.
@@ -3589,7 +3630,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request(
-            "POST", self._AC_MFA_CONFIRM, json=self._mfa_confirm_body(totp_code, current_password)
+            "POST",
+            self._AC_MFA_CONFIRM,
+            json=self._mfa_confirm_body(totp_code, current_password, step_up_token, factor_proof),
         )
         return self._mfa_confirmed(self._rest_send_sync(request))
 
@@ -3616,6 +3659,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         redirect_uri: str,
         current_password: SecretStr | str,
         invitation_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> ProviderLinkStart:
         """``POST /api/v1/users/me/federation-links/start`` (CONTRACT.md §38).
 
@@ -3634,12 +3678,19 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         body = self._link_start_body(
-            federation_config_id, redirect_uri, current_password, invitation_token
+            federation_config_id, redirect_uri, current_password, invitation_token, factor_proof
         )
         request = self._session.sync_client.build_request("POST", self._FL_START, json=body)
         return self._parse_link_start(self._rest_send_sync(request))
 
-    def complete_provider_link(self, *, state: str, code: SecretStr | str) -> FederationLinkResult:
+    def complete_provider_link(
+        self,
+        *,
+        state: str,
+        code: SecretStr | str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> FederationLinkResult:
         """``POST /api/v1/users/me/federation-links/complete`` (CONTRACT.md §38).
 
         ``state`` and ``code`` are what the provider returned to the
@@ -3650,11 +3701,17 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """
         self._ensure_open()
         self._require_signed_in()
-        body = self._link_complete_body(state, code)
+        body = self._link_complete_body(state, code, callback_config_id, iss)
         request = self._session.sync_client.build_request("POST", self._FL_COMPLETE, json=body)
         return self._parse_link_result(self._rest_send_sync(request), "complete_provider_link")
 
-    def unlink_provider(self, *, link_id: str, current_password: SecretStr | str) -> None:
+    def unlink_provider(
+        self,
+        *,
+        link_id: str,
+        current_password: SecretStr | str,
+        factor_proof: SecondFactorProof | None = None,
+    ) -> None:
         """``DELETE /api/v1/users/me/federation-links/{link_id}`` (CONTRACT.md §38).
 
         The password travels as a JSON body on the ``DELETE``. ``409`` means
@@ -3665,7 +3722,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         request = self._session.sync_client.build_request(
             "DELETE",
             self._link_path(link_id),
-            json=self._link_unlink_body(current_password),
+            json=self._link_unlink_body(current_password, factor_proof),
         )
         self._parse_unlinked(self._rest_send_sync(request))
 
@@ -3689,7 +3746,12 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         return self._parse_link_start(self._rest_send_sync(request), "start_provider_link_step_up")
 
     def complete_provider_link_step_up(
-        self, *, state: str, code: SecretStr | str
+        self,
+        *,
+        state: str,
+        code: SecretStr | str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
     ) -> ProviderLinkStepUp:
         """``POST /api/v1/users/me/federation-links/step-up/complete`` (contract 1.75).
 
@@ -3699,7 +3761,9 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request(
-            "POST", self._FL_STEP_UP_COMPLETE, json=self._link_complete_body(state, code)
+            "POST",
+            self._FL_STEP_UP_COMPLETE,
+            json=self._link_complete_body(state, code, callback_config_id, iss),
         )
         return self._parse_step_up(self._rest_send_sync(request))
 
@@ -3710,26 +3774,31 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         redirect_uri: str,
         proof: LinkProof,
         invitation_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> ProviderLinkStart:
         """:meth:`start_provider_link` with a :class:`LinkProof` in place of the password
         (contract 1.75). Issued exactly once."""
         self._ensure_open()
         self._require_signed_in()
         body = self._link_proof_start_body(
-            federation_config_id, redirect_uri, proof, invitation_token
+            federation_config_id, redirect_uri, proof, invitation_token, factor_proof
         )
         request = self._session.sync_client.build_request("POST", self._FL_START, json=body)
         return self._parse_link_start(
             self._rest_send_sync(request), "start_provider_link_with_proof"
         )
 
-    def unlink_provider_with_proof(self, *, link_id: str, proof: LinkProof) -> None:
+    def unlink_provider_with_proof(
+        self, *, link_id: str, proof: LinkProof, factor_proof: SecondFactorProof | None = None
+    ) -> None:
         """:meth:`unlink_provider` with a :class:`LinkProof` in place of the password
         (contract 1.75). Issued exactly once."""
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request(
-            "DELETE", self._link_path(link_id), json=proof._body()
+            "DELETE",
+            self._link_path(link_id),
+            json={**proof._body(), **proof_members(factor_proof=factor_proof)},
         )
         self._parse_unlinked(self._rest_send_sync(request), "unlink_provider_with_proof")
 
@@ -3758,7 +3827,11 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._parse_declined(self._rest_send_sync(request))
 
     def accept_provider_link_offer(
-        self, *, offer: SecretStr | str, proof: LinkProof | None = None
+        self,
+        *,
+        offer: SecretStr | str,
+        proof: LinkProof | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> FederationLinkResult:
         """``POST /api/v1/users/me/federation-links/offer/complete`` (contract 1.75).
 
@@ -3772,7 +3845,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.sync_client.build_request(
-            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof)
+            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof, factor_proof)
         )
         return self._parse_link_result(self._rest_send_sync(request), "accept_provider_link_offer")
 

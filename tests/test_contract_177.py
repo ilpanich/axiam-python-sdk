@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import secrets
+from collections.abc import Callable
 
 import grpc
 import httpx
 import pytest
+import respx
 
-from axiam_sdk import AxiamClient
+from axiam_sdk import AxiamClient, SecondFactorProof
 from axiam_sdk._dpop import InMemoryJtiStore
-from axiam_sdk._errors import NetworkError
+from axiam_sdk._errors import AuthError, NetworkError
 from axiam_sdk._mcp import is_metadata_document_request, mcp_guard_challenges
 from axiam_sdk.grpc._interceptor import DEFAULT_TIMEOUT_SECONDS, SyncAuthInterceptor
 from axiam_sdk.grpc.client import AuthzGrpcClient
 from axiam_sdk.grpc.gen import authorization_pb2
+from axiam_sdk.management import models
+from tests.management_support import BASE_URL, with_client
 
 BASE = "https://iam.example.test"
 TENANT_ID = "11111111-1111-1111-1111-111111111111"
@@ -93,3 +98,96 @@ def test_the_jti_store_never_drops_a_live_entry() -> None:
     for i in range(300):
         assert store.claim(f"expired-{i}", 0.0)
     assert not store.claim(kept, 4_000_000_000.0)
+
+
+# ── §5.2 rule 4, §38: the second factor and the callback address ─────────────
+
+
+def _sent(route: respx.Route) -> dict[str, object]:
+    body: dict[str, object] = json.loads(route.calls.last.request.content)
+    return body
+
+
+def test_each_change_sends_either_form_of_the_factor_proof_or_none() -> None:
+    code, password, token = "654321", secrets.token_urlsafe(12), secrets.token_urlsafe(12)
+    forms: list[tuple[SecondFactorProof | None, dict[str, object] | None]] = [
+        (None, None),
+        (SecondFactorProof.totp(code), {"totp_code": code}),
+        (
+            SecondFactorProof.webauthn(state_token=token, response={"id": "x"}),
+            {"state_token": token, "response": {"id": "x"}},
+        ),
+    ]
+    for proof, expected in forms:
+        with with_client() as (router, client):
+            route = router.route(url__startswith=f"{BASE_URL}/api/v1/").mock(
+                return_value=httpx.Response(401, json={})
+            )
+            operations: list[Callable[[], object]] = [
+                lambda c=client, p=proof: c.mfa_confirm(totp_code="1", factor_proof=p),
+                lambda c=client, p=proof: c.webauthn_register_finish(
+                    state_token="s", credential_name="k", response={}, factor_proof=p
+                ),
+                lambda c=client, p=proof: c.users.reset_mfa(TENANT_ID, password, factor_proof=p),
+                lambda c=client, p=proof: c.users.delete_mfa_method(
+                    TENANT_ID, "m", password, factor_proof=p
+                ),
+                lambda c=client, p=proof: c.unlink_provider(
+                    link_id="l", current_password=password, factor_proof=p
+                ),
+                lambda c=client, p=proof: c.start_provider_link(
+                    federation_config_id="f",
+                    redirect_uri="https://app.test/cb",
+                    current_password=password,
+                    factor_proof=p,
+                ),
+                lambda c=client, p=proof: c.accept_provider_link_offer(offer="o", factor_proof=p),
+            ]
+            for index, operation in enumerate(operations, 1):
+                with pytest.raises(AuthError):
+                    operation()
+                assert route.call_count == index, "a single-use proof is never sent twice"
+                assert _sent(route).get("factor_proof") == expected
+    assert code not in repr(SecondFactorProof.totp(code))
+    assert code not in repr(models.FactorProof(totp_code=code))
+
+
+def test_step_up_token_and_callback_members_are_sent_as_given() -> None:
+    token, state = secrets.token_urlsafe(12), secrets.token_urlsafe(12)
+    with with_client() as (router, client):
+        route = router.route(url__startswith=f"{BASE_URL}/api/v1/").mock(
+            return_value=httpx.Response(401, json={})
+        )
+        completions: list[Callable[..., object]] = [
+            client.sso_complete,
+            client.sso_complete_oauth2,
+            client.complete_provider_link,
+            client.complete_provider_link_step_up,
+        ]
+        for complete in completions:
+            with pytest.raises(AuthError):
+                complete(state=state, code="c")
+            assert _sent(route) == {"state": state, "code": "c"}
+            with pytest.raises(AuthError):
+                complete(state=state, code="c", callback_config_id="f", iss="https://idp.test")
+            assert _sent(route) == {
+                "state": state,
+                "code": "c",
+                "callback_config_id": "f",
+                "iss": "https://idp.test",
+            }
+        with pytest.raises(AuthError):
+            client.mfa_confirm(totp_code="1", step_up_token=token)
+        assert _sent(route) == {"totp_code": "1", "step_up_token": token}
+
+
+def test_webauthn_step_up_start_sends_no_body_and_keeps_the_session() -> None:
+    with with_client() as (router, client):
+        route = router.post(f"{BASE_URL}/api/v1/auth/webauthn/step-up/start").mock(
+            return_value=httpx.Response(200, json={"challenge": {"a": 1}, "state_token": "st"})
+        )
+        session = client._session.cookie_value("axiam_access")
+        challenge = client.webauthn_step_up_start()
+        assert challenge.state_token.get_secret_value() == "st"
+        assert route.calls.last.request.content == b""
+        assert client._session.cookie_value("axiam_access") == session

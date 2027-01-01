@@ -1413,6 +1413,8 @@ def operation_signature(
         args.append(("body", f"models.{pascal(op['request_schema'])}", ""))
     elif f"{namespace}.{opname}" in STEP_UP_OPS:
         args.append(("current_password", "SecretStr | str | None", "None"))
+        args.append(("step_up_token", "SecretStr | str | None", "None"))
+        args.append(("factor_proof", "SecondFactorProof | None", "None"))
     elif op["request_body"] == "untyped":
         args.append(("body", "Any", ""))
     fname = filter_name(namespace, opname, optional_q)
@@ -1473,7 +1475,7 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
     if op["request_body"] == "schema":
         body_expr = "body.to_wire()"
     elif canonical in STEP_UP_OPS:
-        body_expr = "step_up_body(current_password)"
+        body_expr = "step_up_body(current_password, step_up_token, factor_proof)"
     elif op["request_body"] == "untyped":
         body_expr = "body"
     else:
@@ -1783,6 +1785,8 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         imports.append("")
     imports.append("    from axiam_sdk._async_client import AsyncAxiamClient")
     imports.append("    from axiam_sdk._client import AxiamClient, _AxiamClientBase")
+    if "SecondFactorProof" in rendered:
+        imports.append("    from axiam_sdk._second_factor import SecondFactorProof")
     imports.append("")
 
     header = [BANNER.rstrip("\n"), ""]

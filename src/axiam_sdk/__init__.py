@@ -121,6 +121,7 @@ __version__ = "1.9.0"
 
 from axiam_sdk._decision_memo import DecisionMemo
 from axiam_sdk._pq_tls import PostQuantumKexAvailability
+from axiam_sdk._second_factor import SecondFactorProof
 from axiam_sdk._telemetry import (
     Refresh,
     RequestEnd,
@@ -177,6 +178,8 @@ __all__ = [
     "TokenIntrospection",
     "AuthError",
     "AuthzError",
+    "SecondFactorRequired",
+    "SecondFactorProof",
     "NetworkError",
     "OAuthProtocolError",
     "OidcConfiguration",

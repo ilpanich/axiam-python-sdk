@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, SecretStr
 
 from axiam_sdk._decode import reads_answer
+from axiam_sdk._second_factor import SecondFactorProof, proof_members
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._session import _Session
@@ -129,17 +130,19 @@ class _AccountMixin:
 
     @staticmethod
     def _mfa_confirm_body(
-        totp_code: str, current_password: SecretStr | str | None
+        totp_code: str,
+        current_password: SecretStr | str | None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> dict[str, Any]:
         """Build the ``POST /api/v1/auth/mfa/confirm`` body (§25.1, §5.2 rule 4).
 
-        ``current_password`` is omitted from the JSON when not given, never sent
-        as ``null``.
+        A proof that is not given is omitted from the JSON, never sent as ``null``.
         """
-        body: dict[str, Any] = {"totp_code": totp_code}
-        if current_password is not None:
-            body["current_password"] = _expose(current_password)
-        return body
+        return {
+            "totp_code": totp_code,
+            **proof_members(current_password, step_up_token, factor_proof),
+        }
 
     @reads_answer("mfa_enroll")
     def _mfa_enrollment(self, response: Any, operation: str) -> MfaEnrollment:

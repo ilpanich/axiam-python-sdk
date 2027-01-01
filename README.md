@@ -2038,6 +2038,30 @@ except AuthzError as err:
 - If the provider returns the browser to your own callback page, read `axiam_link_offer` beside
   `error=account_exists`, and only after comparing `state`.
 
+### A second factor for a change (contract 1.77)
+
+An account with an authenticator app, a passkey or a security key proves it for every change of its
+sign-in factors and provider links. Without the proof the call raises `SecondFactorRequired` (a
+sub-type of `AuthzError`); the client stays signed in and nothing was spent. Ask the person, then
+repeat the call with the proof **and** the first proof (password, or `step_up_token`):
+
+```python
+try:
+    client.users.reset_mfa(my_user_id, password)
+except SecondFactorRequired:
+    client.users.reset_mfa(my_user_id, password, factor_proof=SecondFactorProof.totp(code))
+```
+
+For a passkey, run the §24.6 ceremony on `client.webauthn_step_up_start()` and pass
+`SecondFactorProof.webauthn(state_token=challenge.state_token, response=answer)`.
+
+An application that serves its own callback page at the address naming the provider passes
+`callback_config_id=` (that id) and, when the return carried it, `iss=` to `sso_complete`,
+`sso_complete_oauth2` or the link completions.
+
+An account signed in through a directory keeps its password there: it sends `current_password`
+like any other, and the server checks it at the directory.
+
 ## Pushed authorization requests (§26)
 
 PAR (RFC 9126) moves the authorization request off the browser: the client POSTs

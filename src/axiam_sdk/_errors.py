@@ -138,6 +138,15 @@ class AuthzError(Exception):
         self.link_offer: SecretStr | None = None
 
 
+class SecondFactorRequired(AuthzError):
+    """A change on the caller's own account needs a proof of a second factor (contract 1.77):
+    ``403`` with ``error`` ``step_up_required`` and ``reason_code`` ``second_factor``.
+
+    The client stays signed in and nothing was spent: ask the person and repeat the operation
+    with ``factor_proof`` and the first proof (password or ``step_up_token``).
+    """
+
+
 class NetworkError(Exception):
     """Transport-level failure: connection refused, timeout, TLS error, DNS
     failure, or a server-side 5xx (CONTRACT.md §2).
@@ -311,9 +320,12 @@ def error_from_http_status(
             if isinstance(body, dict):
                 action = body.get("action")
                 resource_id = body.get("resource_id")
-        return _with_error_body(
+        error = _with_error_body(
             AuthzError(message, action=action, resource_id=resource_id), response
         )
+        if (status, error.error, error.reason_code) == (403, "step_up_required", "second_factor"):
+            error.__class__ = SecondFactorRequired
+        return error
 
     cause: BaseException | None = None
     if response is not None:

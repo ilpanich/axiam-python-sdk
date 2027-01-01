@@ -52,6 +52,7 @@ from pydantic import BaseModel, SecretStr
 from axiam_sdk._decode import reads_answer
 from axiam_sdk._errors import AuthzError, error_from_http_status
 from axiam_sdk._paths import path_segment
+from axiam_sdk._second_factor import SecondFactorProof, proof_members
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import httpx
@@ -68,6 +69,13 @@ __all__ = [
     "ProviderLinkStart",
     "ProviderLinkStepUp",
 ]
+
+
+def callback_members(callback_config_id: str | None, iss: str | None) -> dict[str, str]:
+    """The §12.1 rule 12e members the caller gave, unchanged: the provider whose callback
+    address the browser came back to, and the ``iss`` parameter of that return."""
+    given = {"callback_config_id": callback_config_id, "iss": iss}
+    return {name: value for name, value in given.items() if value is not None}
 
 
 class LinkProof:
@@ -259,21 +267,31 @@ class _FederationLinksMixin:
         redirect_uri: str,
         proof: LinkProof,
         invitation_token: SecretStr | str | None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> dict[str, Any]:
         """``StartFederationLinkRequest`` with the proof's one member."""
         body: dict[str, Any] = {
             "federation_config_id": federation_config_id,
             "redirect_uri": redirect_uri,
             **proof._body(),
+            **proof_members(factor_proof=factor_proof),
         }
         if invitation_token is not None:
             body["invitation_token"] = _expose(invitation_token)
         return body
 
     @staticmethod
-    def _link_offer_body(offer: SecretStr | str, proof: LinkProof | None = None) -> dict[str, str]:
+    def _link_offer_body(
+        offer: SecretStr | str,
+        proof: LinkProof | None = None,
+        factor_proof: SecondFactorProof | None = None,
+    ) -> dict[str, Any]:
         """The offer, with the proof's member when there is one."""
-        return {"offer": _expose(offer), **(proof._body() if proof else {})}
+        return {
+            "offer": _expose(offer),
+            **(proof._body() if proof else {}),
+            **proof_members(factor_proof=factor_proof),
+        }
 
     @reads_answer("start_provider_link")
     def _parse_step_up(self, response: Any) -> ProviderLinkStepUp:
@@ -300,26 +318,34 @@ class _FederationLinksMixin:
         redirect_uri: str,
         current_password: SecretStr | str,
         invitation_token: SecretStr | str | None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> dict[str, Any]:
         """``StartFederationLinkRequest``; ``invitation_token`` is omitted when not given."""
         body: dict[str, Any] = {
             "federation_config_id": federation_config_id,
             "redirect_uri": redirect_uri,
-            "current_password": _expose(current_password),
+            **proof_members(current_password, factor_proof=factor_proof),
         }
         if invitation_token is not None:
             body["invitation_token"] = _expose(invitation_token)
         return body
 
     @staticmethod
-    def _link_complete_body(state: str, code: SecretStr | str) -> dict[str, Any]:
+    def _link_complete_body(
+        state: str,
+        code: SecretStr | str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> dict[str, Any]:
         """``CompleteFederationLinkRequest``."""
-        return {"state": state, "code": _expose(code)}
+        return {"state": state, "code": _expose(code), **callback_members(callback_config_id, iss)}
 
     @staticmethod
-    def _link_unlink_body(current_password: SecretStr | str) -> dict[str, Any]:
+    def _link_unlink_body(
+        current_password: SecretStr | str, factor_proof: SecondFactorProof | None = None
+    ) -> dict[str, Any]:
         """``UnlinkFederationLinkRequest``, sent as the body of the ``DELETE``."""
-        return {"current_password": _expose(current_password)}
+        return proof_members(current_password, factor_proof=factor_proof)
 
     @classmethod
     def _link_path(cls, link_id: str) -> str:
