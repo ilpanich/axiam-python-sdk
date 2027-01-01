@@ -25,8 +25,6 @@ from urllib.parse import quote
 
 import httpx
 import jwt
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from jwt.algorithms import OKPAlgorithm
 from pydantic import SecretStr
 
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError, network_error_from_transport
@@ -122,7 +120,7 @@ class SetFailureReason(str, Enum):
     """``typ`` is not ``secevent+jwt`` / ``application/secevent+jwt`` (step 2)."""
 
     INVALID_KEY = "invalid_key"
-    """``alg`` not ``EdDSA``, no key for ``kid`` after one refetch, or a bad
+    """``alg`` not ``EdDSA``/``ES384``, no key for ``kid`` after one refetch, or a bad
     signature (steps 3-5)."""
 
     INVALID_ISSUER = "invalid_issuer"
@@ -394,6 +392,7 @@ def _check_url(label: str, url: str) -> str:
 class _Parsed:
     """A SET after steps 1-4's local part: what the key lookup needs."""
 
+    alg: str
     kid: str
     signing_input: bytes
     signature: bytes
@@ -498,13 +497,15 @@ class _ReceiverCore:
             "application/secevent+jwt",
         ):
             raise SetVerificationError(SetFailureReason.INVALID_TYPE, "typ is not secevent+jwt")
-        if header.get("alg") not in ACCEPTED_ALGORITHMS:
-            raise SetVerificationError(SetFailureReason.INVALID_KEY, "alg is not EdDSA")
+        alg = header.get("alg")
+        if alg not in ACCEPTED_ALGORITHMS:
+            raise SetVerificationError(SetFailureReason.INVALID_KEY, "alg is not EdDSA or ES384")
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise SetVerificationError(SetFailureReason.INVALID_KEY, "no kid")
         # `jwk` and `x5c` header members are never read (§32.9).
         return _Parsed(
+            alg=alg,
             kid=kid,
             signing_input=f"{parts[0]}.{parts[1]}".encode("ascii"),
             signature=signature,
@@ -610,9 +611,9 @@ class _ReceiverCore:
         """
         if key is None:
             raise SetVerificationError(SetFailureReason.INVALID_KEY, "no key for kid in the JWKS")
-        # Only an Ed25519 key verifies here: a JWK of another type under the
-        # right `kid` is a key this SET cannot have been signed with.
-        if not isinstance(key.key, Ed25519PublicKey) or not OKPAlgorithm().verify(
+        # The key decides the algorithm: a header naming another one than the key
+        # under its `kid` is a SET that key cannot have signed.
+        if parsed.alg != key.algorithm_name or not key.Algorithm.verify(
             parsed.signing_input, key.key, parsed.signature
         ):
             raise SetVerificationError(
@@ -917,10 +918,10 @@ class SsfReceiver:
         1. three base64url parts, a JSON header and payload [``malformed``];
         2. ``typ`` ``secevent+jwt`` or ``application/secevent+jwt``, any case
            [``invalid_type``];
-        3. ``alg`` exactly ``EdDSA`` [``invalid_key``];
+        3. ``alg`` ``EdDSA`` or ``ES384`` [``invalid_key``];
         4. the ``kid`` in the configured JWKS -- on a miss, one refetch, at
            most once a minute [``invalid_key``];
-        5. the Ed25519 signature [``invalid_key``];
+        5. the signature, with the algorithm of the key [``invalid_key``];
         6. ``iss`` equal to the configured issuer [``invalid_issuer``];
         7. ``aud`` equal to, or an array containing, the audience
            [``invalid_audience``];

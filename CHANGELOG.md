@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`ES384` beside `EdDSA`** (contract 1.77, §12.4). Access tokens, ID tokens, logout tokens and
+  SSF SETs signed with a P-384 key now verify; each algorithm is accepted only with its own key
+  type, and JWKS entries of other types are skipped. DPoP proofs may use `ES384` with a P-384 key,
+  and a DPoP `jti` longer than 256 bytes is refused (§21.7.2).
+
 - **The revocation feed is fetched in the background** (contract 1.77, §10.4). A guard no longer
   waits for a poll except the first, fetches never overlap, the held set ages out after the
   document's `ttl`, three failures in a row are logged once, `Retry-After`, `ETag` and

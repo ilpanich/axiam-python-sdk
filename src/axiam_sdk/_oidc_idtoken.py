@@ -28,12 +28,9 @@ from jwt.exceptions import PyJWTError
 
 from axiam_sdk._decode import decode
 from axiam_sdk._errors import AuthError
-from axiam_sdk._jwks import JwksVerifier
+from axiam_sdk._jwks import ACCEPTED_ALGORITHMS, JwksVerifier
 from axiam_sdk._models import IdTokenClaims
 from axiam_sdk._time_claims import invalid_time_claim
-
-#: Reject the JOSE header ``alg`` unless it is exactly this value (rule 1).
-ID_TOKEN_ALG = "EdDSA"
 
 #: Maximum (and default) permitted clock skew in seconds for ID-token time
 #: claims. CONTRACT.md §12.4 rule 5 caps this at 60s and forbids any
@@ -72,16 +69,16 @@ def constant_time_equals(a: str, b: str) -> bool:
 
 def assert_id_token_alg(alg: object) -> None:
     """§12.4 rule 1 — algorithm check, run against the JOSE **header** and
-    BEFORE any signature work, so the token can never select its own
-    verification algorithm. ``none`` is rejected by the same equality test
-    as every other non-``EdDSA`` value; it gets no special case."""
-    if alg != ID_TOKEN_ALG:
+    BEFORE any signature work: ``EdDSA`` or ``ES384``, and then only with the
+    key type it belongs to. ``none`` is rejected by the same membership test
+    as every other value; it gets no special case."""
+    if alg not in ACCEPTED_ALGORITHMS:
         got = f"{alg!r}" if isinstance(alg, str) else "no alg header"
-        raise id_token_auth_error("invalid_alg", f'expected alg "{ID_TOKEN_ALG}", got {got}')
+        raise id_token_auth_error("invalid_alg", f"expected alg EdDSA or ES384, got {got}")
 
 
 def verify_id_token_signature(verifier: JwksVerifier, token: str) -> dict[str, Any]:
-    """§12.4 rules 1-2 — verify an ID token's EdDSA signature against
+    """§12.4 rules 1-2 — verify an ID token's signature against
     ``verifier``'s JWKS, returning the decoded (but not yet claim-checked)
     payload.
 
@@ -106,7 +103,8 @@ def verify_id_token_signature(verifier: JwksVerifier, token: str) -> dict[str, A
         claims: dict[str, Any] = jwt.decode(
             token,
             signing_key.key,
-            algorithms=[ID_TOKEN_ALG],
+            # The key decides the algorithm, never the header.
+            algorithms=[signing_key.algorithm_name],
             options={
                 "verify_exp": False,
                 "verify_iat": False,

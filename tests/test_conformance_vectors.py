@@ -10,15 +10,24 @@ import asyncio
 import base64
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable
+import secrets
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+import jwt
 import pytest
+import respx
 
-from axiam_sdk import RevocationFeed, revocation_entry_for
+from axiam_sdk import AxiamClient, RevocationFeed, revocation_entry_for
+from axiam_sdk import _jwks as jwks_module
+from axiam_sdk._dpop import InMemoryJtiStore, verify_dpop_proof
+from axiam_sdk._errors import AuthError, NetworkError
+from axiam_sdk._jwks import JwksVerifier
+from axiam_sdk._models import OidcConfiguration
 from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
 from axiam_sdk.amqp import _reactor as reactor_module
 from axiam_sdk.management.manifest import (
@@ -29,6 +38,8 @@ from axiam_sdk.management.manifest import (
     RoleSpec,
     ScopeSpec,
 )
+from axiam_sdk.ssf import SsfReceiver
+from tests._oidc_testkit import discovery_document
 from tests.management_support import BASE_URL, TENANT_ID, with_client
 
 VECTORS: dict[str, Any] = json.loads(
@@ -58,8 +69,6 @@ def outcome(expect: str) -> bool:
 
 #: Groups whose runner arrives with its fix; empty at the end of the round.
 PENDING = {
-    "jws",
-    "dpop_algorithms",
     "url_policy",
     "authz_limits",
     "management_ids",
@@ -216,6 +225,113 @@ def _revocation_feed(data: dict[str, Any], case: dict[str, Any]) -> None:
         assert feed.is_revoked(sid), sid
     for sid in case["admitted"]:
         assert not feed.is_revoked(sid), sid
+
+
+# ── jws (§10.1 rule 1, §12.4, §12.7.3, §32.7) ───────────────────────────────
+
+
+@contextlib.contextmanager
+def _at(now: float) -> Iterator[None]:
+    """Freeze the wall clock at the vectors' ``now``, for PyJWT and the SDK."""
+
+    class _Now(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime.fromtimestamp(now, tz)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(jwt.api_jwt, "datetime", _Now)
+        patch.setattr(time, "time", lambda: now)
+        yield
+
+
+def _verify_token(data: dict[str, Any], case: dict[str, Any], router: respx.MockRouter) -> None:
+    """Verify ``case`` through the public entry point of its kind."""
+    kind, token, issuer = case["kind"], case["token"], data["issuer"]
+    audience = data["audience"][kind]
+    if kind == "access_token":
+        verifier = JwksVerifier(issuer, expected_issuer=issuer, expected_audience=audience)
+        verifier.verify_access_token(token, expected_tenant_id=data["tenant_id"])
+        return
+    if kind == "set":
+        receiver = SsfReceiver(
+            AxiamClient(base_url=issuer, tenant_slug="acme"),
+            issuer=issuer,
+            audience=audience,
+            jwks_uri=f"{issuer}/oauth2/jwks",
+        )
+        receiver.verify_set(token)
+        return
+    client = AxiamClient(
+        base_url=issuer,
+        tenant_slug="acme",
+        client_id=audience,
+        client_secret=secrets.token_urlsafe(16),
+    )
+    configuration = OidcConfiguration.model_validate(
+        discovery_document(
+            issuer=issuer,
+            token_endpoint=f"{issuer}/oauth2/token",
+            jwks_uri=f"{issuer}/oauth2/jwks",
+        )
+    )
+    if kind == "logout_token":
+        client.verify_logout_token(token, configuration=configuration)
+        return
+    assert kind == "id_token", f"unknown kind {kind!r}"
+    router.post(url__startswith=f"{issuer}/oauth2/token").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "a",
+                "token_type": "Bearer",
+                "expires_in": 900,
+                "id_token": token,
+            },
+        )
+    )
+    client.oidc_refresh(refresh_token="r", tenant_id=data["tenant_id"], configuration=configuration)
+
+
+@group("jws")
+def _jws(data: dict[str, Any], case: dict[str, Any]) -> None:
+    accept = outcome(case["expect"])
+    jwks = case["jwks"]
+    with _at(data["now"]), respx.mock(assert_all_called=False) as router:
+        router.get(f"{data['issuer']}/oauth2/jwks").mock(
+            return_value=httpx.Response(200, json=jwks)
+        )
+        with pytest.MonkeyPatch.context() as patch:
+            # The verifier's JWKS transport is not httpx: answer it from the case too.
+            patch.setattr(jwks_module._JwksFetcher, "fetch_data", lambda self: jwks)
+            if accept:
+                _verify_token(data, case, router)
+            else:
+                with pytest.raises((AuthError, jwt.PyJWTError, ValueError, NetworkError)):
+                    _verify_token(data, case, router)
+
+
+# ── dpop_algorithms (§21.7.2) ───────────────────────────────────────────────
+
+
+@group("dpop_algorithms")
+def _dpop_algorithms(data: dict[str, Any], case: dict[str, Any]) -> None:
+    def verify() -> str:
+        return verify_dpop_proof(
+            case["proof"],
+            http_method=data["method"],
+            http_uri=data["url"],
+            access_token=data["access_token"],
+            jti_store=InMemoryJtiStore(),
+            expected_jkt=case["jkt"],
+            now=data["now"],
+        )
+
+    if outcome(case["expect"]):
+        assert verify() == case["jkt"]
+    else:
+        with pytest.raises(AuthError):
+            verify()
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

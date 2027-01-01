@@ -994,7 +994,7 @@ the single entry point `JwksVerifier.verify_access_token(...)`:
 
 | # | Claim | What this SDK does |
 |---|-------|--------------------|
-| 1 | signature | `alg` pinned to `EdDSA` and checked **before** any JWKS lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key |
+| 1 | signature | `alg` `EdDSA` or `ES384`, checked **before** any JWKS lookup and then only with its own key type (Ed25519, P-384), so `alg: none` and HS-family confusion are rejected without ever consulting a key |
 | 2 | `exp` | **Required** and must be a JSON number — a token with no `exp` is a permanent credential and is rejected, and a numeric *string* `exp` (which PyJWT would coerce) is rejected too |
 | 3 | `nbf` | Honoured when present; absent is valid |
 | 4 | `tenant_id` | **Required** and asserted against the configured tenant; no configured tenant fails closed |
