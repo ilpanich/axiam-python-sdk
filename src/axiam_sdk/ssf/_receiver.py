@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import inspect
 import json
 import math
@@ -260,6 +261,20 @@ class SsfPollResult:
     :class:`NetworkError` for a fetch, and for a replay store a
     :class:`NetworkError` chaining the store's own exception as its
     ``__cause__`` (§34.2 P3, contract 1.60)."""
+
+
+class SsfPollCancelled(asyncio.CancelledError):  # noqa: N818 - it is a cancellation
+    """:meth:`AsyncSsfReceiver.poll` was cancelled after it had judged some SETs (§32.7).
+
+    It is the cancellation itself, and propagates as one. :attr:`result` holds what was judged:
+    every event in it has its ``jti`` recorded, so process those events (and acknowledge them)
+    or they read as ``replayed`` when offered again.
+    """
+
+    def __init__(self, result: SsfPollResult) -> None:
+        """Carry the partial ``result``."""
+        super().__init__("ssf.poll was cancelled")
+        self.result = result
 
 
 class ReplayStore(Protocol):
@@ -725,6 +740,12 @@ class _ReceiverCore:
         return pairs, reply.get("moreAvailable") is True
 
 
+def _retrieve(flight: asyncio.Task[None]) -> None:
+    """Take the failure of a fetch nobody waits for any more, so asyncio does not report it."""
+    if not flight.cancelled():
+        flight.exception()
+
+
 def _replayed() -> SetVerificationError:
     """Step 9's refusal: the store already held the ``jti``."""
     return SetVerificationError(SetFailureReason.REPLAYED, "jti already seen")
@@ -1064,7 +1085,7 @@ class AsyncSsfReceiver:
         )
         self._store: ReplayStore | AsyncReplayStore = replay_store or MemoryReplayStore()
         self._provider = access_token_provider
-        self._lock: asyncio.Lock | None = None
+        self._flight: asyncio.Task[None] | None = None
 
     def __repr__(self) -> str:
         """The configuration, never the provider or a key."""
@@ -1091,20 +1112,33 @@ class AsyncSsfReceiver:
             core.note_failed_fetch()  # a failed fetch counts, cold fill included (P6)
             raise
 
+    async def _join_fetch(self, *, forced: bool) -> None:
+        """Wait for the one key fetch in flight, starting it if none runs.
+
+        The fetch belongs to the receiver: a caller that is cancelled stops neither it nor
+        the others that wait for it (§32.7).
+        """
+        flight = self._flight
+        if flight is None or flight.done() or flight.get_loop() is not asyncio.get_running_loop():
+            flight = self._flight = asyncio.ensure_future(self._fetch_jwks(forced=forced))
+            flight.add_done_callback(_retrieve)
+        await asyncio.shield(flight)
+
+    def _fetching(self) -> bool:
+        """Whether a key fetch is in flight."""
+        return self._flight is not None and not self._flight.done()
+
     async def _key_for(self, kid: str) -> jwt.PyJWK | None:
         """The key for ``kid``: cached, or after one forced refetch at most."""
-        if self._lock is None:
-            self._lock = asyncio.Lock()
-        async with self._lock:
-            core = self._core
-            if core.needs_fetch():
-                if not core.may_force():
-                    core.refuse_fetch_within_the_minute()
-                await self._fetch_jwks(forced=False)
-            assert core.keys is not None
-            if kid not in core.keys and core.may_force():
-                await self._fetch_jwks(forced=True)
-            return core.keys.get(kid)
+        core = self._core
+        if core.needs_fetch():
+            if not self._fetching() and not core.may_force():
+                core.refuse_fetch_within_the_minute()
+            await self._join_fetch(forced=False)
+        assert core.keys is not None
+        if kid not in core.keys and (self._fetching() or core.may_force()):
+            await self._join_fetch(forced=True)
+        return core.keys.get(kid)
 
     async def _judge(self, set_token: str, expected_jti: str | None) -> SecurityEvent:
         """Steps 1-8, the key lookup between them; the store is not asked."""
@@ -1137,6 +1171,48 @@ class AsyncSsfReceiver:
                 could not answer (its exception chained as ``__cause__``).
         """
         return await self._verify(set_token, None)
+
+    async def _record_whole(self, event: SecurityEvent, result: SsfPollResult) -> SecurityEvent:
+        """Step 9, finished even if the poll is cancelled meanwhile, so that a ``jti`` the
+        store takes is always returned."""
+        record = asyncio.ensure_future(self._record(event))
+        try:
+            return await asyncio.shield(record)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                result.events.append(await record)
+            raise
+
+    async def _judge_batch(
+        self, pairs: list[tuple[str, Any]], result: SsfPollResult
+    ) -> tuple[Exception | None, UnjudgedCategory | None]:
+        """Judge a poll's SETs into ``result``; return the first non-verdict failure."""
+        failure: Exception | None = None
+        category: UnjudgedCategory | None = None
+        for index, (jti, set_token) in enumerate(pairs):
+            if not isinstance(set_token, str):
+                result.refused.append(RefusedSet(jti, SetFailureReason.MALFORMED))
+                continue
+            try:
+                event = await self._judge(set_token, jti)
+            except SetVerificationError as refusal:
+                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
+                continue
+            except Exception as fetch:  # noqa: BLE001 - no verdict (§34.2 P1, P3)
+                failure, category = failure or fetch, category or "key_fetch"
+                result.unjudged.extend(key for key, _ in pairs[index:])
+                break
+            if failure is not None:  # the store failed earlier: ask it nothing more
+                result.unjudged.append(jti)
+                continue
+            try:
+                result.events.append(await self._record_whole(event, result))
+            except SetVerificationError as refusal:
+                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
+            except NetworkError as store:
+                failure, category = store, "replay_store"
+                result.unjudged.append(jti)
+        return failure, category
 
     async def poll(
         self,
@@ -1189,29 +1265,8 @@ class AsyncSsfReceiver:
             raise outcome
         pairs, more = core.poll_reply(outcome)
         result = SsfPollResult(more_available=more)
-        failure: Exception | None = None
-        category: UnjudgedCategory | None = None
-        for index, (jti, set_token) in enumerate(pairs):
-            if not isinstance(set_token, str):
-                result.refused.append(RefusedSet(jti, SetFailureReason.MALFORMED))
-                continue
-            try:
-                event = await self._judge(set_token, jti)
-            except SetVerificationError as refusal:
-                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
-                continue
-            except Exception as fetch:  # noqa: BLE001 - no verdict (§34.2 P1, P3)
-                failure, category = failure or fetch, category or "key_fetch"
-                result.unjudged.extend(key for key, _ in pairs[index:])
-                break
-            if failure is not None:  # the store failed earlier: ask it nothing more
-                result.unjudged.append(jti)
-                continue
-            try:
-                result.events.append(await self._record(event))
-            except SetVerificationError as refusal:
-                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
-            except NetworkError as store:
-                failure, category = store, "replay_store"
-                result.unjudged.append(jti)
+        try:
+            failure, category = await self._judge_batch(pairs, result)
+        except asyncio.CancelledError as cancelled:
+            raise SsfPollCancelled(result) from cancelled
         return _finish_poll(result, failure, category, self._client._telemetry)

@@ -41,6 +41,7 @@ from axiam_sdk.ssf._receiver import (
     SetErr,
     SetFailureReason,
     SetVerificationError,
+    SsfPollCancelled,
     SsfPollResult,
     SsfReceiver,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "SetErr",
     "SetFailureReason",
     "SetVerificationError",
+    "SsfPollCancelled",
     "SsfPollResult",
     "SsfReceiver",
 ]

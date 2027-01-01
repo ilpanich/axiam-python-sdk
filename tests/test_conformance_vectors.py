@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 
+from axiam_sdk import RevocationFeed, revocation_entry_for
 from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
 from axiam_sdk.amqp import _reactor as reactor_module
 from axiam_sdk.management.manifest import (
@@ -65,7 +66,6 @@ PENDING = {
     "second_factor",
     "introspection",
     "possession",
-    "revocation_feed",
     "guard_input",
     "mailed_links",
 }
@@ -186,6 +186,36 @@ def _reactor_events(data: dict[str, Any], case: dict[str, Any]) -> None:
     assert len(handled) == len(before) + int(handle)
     last = deliveries[-1]
     assert (last.acked, last.nacked) == ((1, 0) if handle else (0, 1))
+
+
+# ── revocation_feed (§10.4 rule 3) ──────────────────────────────────────────
+
+
+@group("revocation_feed")
+def _revocation_feed(data: dict[str, Any], case: dict[str, Any]) -> None:
+    held = data["held_sid"]
+    answers = [
+        httpx.Response(
+            200,
+            json={
+                "alg": "SHA-256",
+                "ttl": 900,
+                "revoked": [revocation_entry_for(held)],
+            },
+        ),
+        httpx.Response(case["status"], content=case["body"].encode()),
+    ]
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0)))
+    feed = RevocationFeed(BASE_URL, client=client)
+    feed.refresh()
+    feed.refresh()
+    assert not answers
+    assert case["set"] in ("replaced", "kept"), case["set"]
+    assert feed.is_revoked(held) is (case["set"] == "kept")
+    for sid in case["revoked"]:
+        assert feed.is_revoked(sid), sid
+    for sid in case["admitted"]:
+        assert not feed.is_revoked(sid), sid
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

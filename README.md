@@ -1088,8 +1088,11 @@ verifier = JwksVerifier(
 ```
 
 **It is not a control, and every property follows from that.** It is off unless
-you pass one. It is never fetched on the request path once warm —
-`verify_access_token` reads a cached set. And it **never fails closed**: an
+you pass one. It is fetched **in the background** (contract 1.77): a guard that finds a poll
+due starts one fetch, never two at once, and is answered from the held set; only the guards
+that arrive before the first attempt has ended wait for it, at most 10 s. The held set ages out
+after the document's `ttl`, and three failures in a row are logged once on
+`axiam_sdk.revocation_feed`. And it **never fails closed**: an
 unreachable feed, a non-`200`, a body that does not parse, or an `alg` this
 build does not know all behave exactly as no feed at all — and specifically not
 as an empty list, which would assert that nothing has been revoked and is a
@@ -1107,7 +1110,10 @@ is treated as unusable rather than truncated — a truncated set is a guard that
 admits some revoked sessions and reports none.
 
 `RevocationFeed` is thread-safe; share one instance across the guards that
-should poll once between them rather than once each.
+should poll once between them rather than once each. It fetches over its own client, which
+trusts the system roots, plus `custom_ca=` for a private CA, with TLS 1.3 as the floor; or pass
+your own `client=`, whose TLS settings are then yours. Async guards: the one wait, on the first
+fetch, blocks the event loop; call `feed.refresh()` at startup to avoid it.
 
 ### FastAPI dependency (§10) — `axiam-sdk[fastapi]`
 
@@ -3274,6 +3280,8 @@ For the relying party that *receives* AXIAM's CAEP and RISC events
 (`AsyncSsfReceiver` is the same over `AsyncAxiamClient`):
 
 ```python
+import hmac
+
 from axiam_sdk.ssf import (
     SESSION_REVOKED,
     SetErr,
@@ -3290,7 +3298,12 @@ receiver = SsfReceiver(
     access_token_provider=lambda: fetch_ssf_manage_token(),  # for poll
 )
 
-# Push: verify, then answer 202 -- or 400 {"err": ...}.
+# Push: authenticate the transmitter FIRST, with the authorization_header you set on the
+# stream -- before reading the body costs you a key fetch. Then verify, and answer 202 --
+# or 400 {"err": ...}.
+if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), EXPECTED_HEADER):
+    answer(401, {})
+    return
 try:
     event = receiver.verify_set(body.decode())
 except SetVerificationError as refused:
@@ -3334,6 +3347,11 @@ that fails blocks another for a minute, in which a SET raises `NetworkError` wit
 fetch. The default `MemoryReplayStore` is one process's, bounded in time (the window)
 but not in count; `AsyncSsfReceiver` also takes an `AsyncReplayStore`, whose
 `check_and_record` is a coroutine.
+
+**Cancellation** (contract 1.77). In `AsyncSsfReceiver`, SETs that need the same keys join one
+fetch, and cancelling a caller neither stops it nor counts as a failed fetch. A cancelled `poll` that
+had judged SETs raises `SsfPollCancelled` (an `asyncio.CancelledError`) whose `result` holds them:
+process those events, their `jti`s are recorded.
 
 **Clock and replay store.** A SET older than the replay window (seven days by default) or dated more
 than 300 seconds ahead is refused as `invalid_request`, so a receiver needs a synchronized clock: one

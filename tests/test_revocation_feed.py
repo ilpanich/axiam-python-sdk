@@ -12,6 +12,8 @@ fetch" is proven rather than claimed.
 from __future__ import annotations
 
 import base64
+import logging
+import threading
 import time
 from typing import Any
 
@@ -242,3 +244,117 @@ def test_an_unusable_feed_behaves_as_no_feed_at_all(label: str, responder: Any) 
         _sign(key, _claims("session-revoked")), expected_tenant_id=_TENANT
     )
     assert claims["sub"] == "user-1", label
+
+
+# ---------------------------------------------------------------------------
+# In the background, in one flight (contract 1.77)
+# ---------------------------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.value = 1000.0
+
+    def __call__(self) -> float:
+        return self.value
+
+
+class _GatedTransport(httpx.BaseTransport):
+    """Answers only once ``gate`` is set, and counts the requests."""
+
+    def __init__(self, revoked: list[str]) -> None:
+        self.revoked = revoked
+        self.gate = threading.Event()
+        self.calls = 0
+        self.status = 200
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        self.gate.wait(5)
+        return httpx.Response(self.status, json=_feed_document(self.revoked))
+
+
+def _gated(revoked: list[str]) -> tuple[RevocationFeed, _GatedTransport, _Clock]:
+    transport = _GatedTransport(revoked)
+    clock = _Clock()
+    feed = RevocationFeed(_BASE_URL, client=httpx.Client(transport=transport), now=clock)
+    return feed, transport, clock
+
+
+def _guards(feed: RevocationFeed, count: int = 20) -> tuple[list[bool], list[threading.Thread]]:
+    answers: list[bool] = []
+    threads = [
+        threading.Thread(target=lambda: answers.append(feed.is_revoked("s"))) for _ in range(count)
+    ]
+    for thread in threads:
+        thread.start()
+    return answers, threads
+
+
+def test_twenty_guards_before_the_first_answer_share_one_request() -> None:
+    feed, transport, _ = _gated(["s"])
+    answers, threads = _guards(feed)
+    time.sleep(0.05)
+    assert answers == []
+    transport.gate.set()
+    for thread in threads:
+        thread.join(5)
+    assert answers == [True] * 20
+    assert transport.calls == 1
+
+
+def test_twenty_guards_on_a_stale_set_do_not_wait_and_make_one_request() -> None:
+    feed, transport, clock = _gated([])
+    transport.gate.set()
+    assert not feed.is_revoked("s")
+    transport.gate.clear()
+    transport.revoked = ["s"]
+    clock.value += 31
+
+    answers, threads = _guards(feed)
+    for thread in threads:
+        thread.join(1)
+    assert answers == [False] * 20, "answered from the held set while the fetch is out"
+
+    transport.gate.set()
+    feed.refresh()  # joins the one flight, or runs the next
+    assert feed.is_revoked("s")
+    assert transport.calls <= 3
+
+
+def test_a_silent_feed_holds_no_guard_longer_than_the_timeout() -> None:
+    feed, transport, _ = _gated(["s"])
+    feed._fetch_timeout = 0.2
+    started = time.monotonic()
+    assert not feed.is_revoked("s")
+    assert time.monotonic() - started < 2
+    transport.gate.set()
+
+
+def test_the_held_set_ages_out_after_its_ttl() -> None:
+    feed, transport, clock = _gated(["s"])
+    transport.gate.set()
+    assert feed.is_revoked("s")
+    transport.status = 503
+    clock.value += 899
+    feed.refresh()
+    assert feed.is_revoked("s")
+    clock.value += 2
+    assert not feed.is_revoked("s")
+
+
+def test_three_failures_are_reported_once_and_so_is_the_next_success(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    feed, transport, _ = _gated([])
+    transport.gate.set()
+    transport.status = 503
+    with caplog.at_level(logging.WARNING, logger="axiam_sdk.revocation_feed"):
+        for _ in range(5):
+            feed.refresh()
+        assert len(caplog.records) == 1
+        assert "HTTP 503" in caplog.text
+        transport.status = 200
+        feed.refresh()
+        feed.refresh()
+    assert len(caplog.records) == 2

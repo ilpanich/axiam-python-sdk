@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The revocation feed is fetched in the background** (contract 1.77, §10.4). A guard no longer
+  waits for a poll except the first, fetches never overlap, the held set ages out after the
+  document's `ttl`, three failures in a row are logged once, `Retry-After`, `ETag` and
+  `Cache-Control` are honoured, and a feed built without a client takes `custom_ca=` and keeps the
+  TLS 1.3 floor. `RevocationFeed.close()` is new.
+- **A cancelled SSF push or poll is no failed fetch** (contract 1.77, §32.7).
+  `AsyncSsfReceiver` runs one key fetch that survives a cancelled caller, and a cancelled `poll`
+  raises `SsfPollCancelled` carrying the events it had recorded.
+
 - **Unsigned messages no longer stop the reactor** (contract 1.77, §22.3, §22.10). A body with a
   lone surrogate or deep nesting raised before the MAC check and left its delivery unsettled, so
   ten of them filled the prefetch window. Every delivery is now settled whatever it holds, a
