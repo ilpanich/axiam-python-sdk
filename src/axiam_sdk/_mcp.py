@@ -643,7 +643,14 @@ def mcp_guard_challenges(
         no_credential=bearer_challenge(resource_metadata_url),
         invalid_token=bearer_challenge(resource_metadata_url, error="invalid_token"),
         insufficient_scope=insufficient_scope,
-        metadata_path=parsed.path or "/",
+        # Only a well-known path is served without a credential (§28.3); any other
+        # configured URL is still announced, and its path stays guarded.
+        metadata_path=(
+            parsed.path
+            if parsed.path == PROTECTED_RESOURCE_METADATA_PREFIX
+            or parsed.path.startswith(PROTECTED_RESOURCE_METADATA_PREFIX + "/")
+            else ""
+        ),
     )
 
 

@@ -119,6 +119,10 @@ class JtiStore(Protocol):
         ...
 
 
+#: How often :class:`InMemoryJtiStore` drops expired entries.
+_SWEEP_INTERVAL_SECONDS = 10.0
+
+
 class InMemoryJtiStore:
     """A :class:`JtiStore` for a single process.
 
@@ -132,6 +136,7 @@ class InMemoryJtiStore:
     def __init__(self) -> None:
         """Create an empty store."""
         self._seen: dict[str, float] = {}
+        self._next_sweep = 0.0
         self._lock = threading.Lock()
 
     def claim(self, jti: str, expires_at: float) -> bool:
@@ -142,10 +147,10 @@ class InMemoryJtiStore:
         """
         now = time.time()
         with self._lock:
-            # Prune under the same lock as the insert. Entries are only ever
-            # valid for the freshness window, so this stays small without a
-            # background sweeper.
-            if len(self._seen) > 128:
+            # Expired entries are dropped at intervals, not on every claim; a
+            # live one is never dropped.
+            if now >= self._next_sweep:
+                self._next_sweep = now + _SWEEP_INTERVAL_SECONDS
                 self._seen = {k: v for k, v in self._seen.items() if v > now}
             if self._seen.get(jti, 0.0) > now:
                 return False

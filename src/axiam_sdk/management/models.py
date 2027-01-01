@@ -2652,13 +2652,21 @@ class FactorProof(ManagementModel):
     response: dict[str, Any] | None = None
     """The authenticator's answer to that challenge."""
 
-    state_token: str | None = None
-    """The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`."""
+    state_token: SecretStr | None = None
+    """The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`.
 
-    totp_code: str | None = None
+
+    **Secret.** Redacted from every string, log and JSON rendering; call
+    ``.get_secret_value()`` to read it.
+    """
+
+    totp_code: SecretStr | None = None
     """A code of the account's authenticator app. Each works once, so the one
 
     used to sign in does not.
+
+    **Secret.** Redacted from every string, log and JSON rendering; call
+    ``.get_secret_value()`` to read it.
     """
 
 

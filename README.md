@@ -631,11 +631,13 @@ argument, and is never defaulted to the caller's own:
 
 ```python
 result = client.validate_token(some_other_access_token)
-if result.cnf is not None:
-    # Sender-constrained: `valid: True` is NOT "usable as presented" (§10.3
-    # rule 2). Prove possession before trusting it.
-    result.verify_possession(certificate_thumbprint=peer_thumbprint)
-print(result.valid, result.subject_id, result.tenant_id, result.token_type)
+if not result.valid:
+    raise PermissionError("invalid token")  # your own refusal
+# `valid: True` is NOT "usable as presented" (§10.3 rule 2): a sender-constrained
+# token needs proof of possession. This raises AuthError without it (and for an
+# invalid token); a valid unbound token passes.
+result.verify_possession(certificate_thumbprint=peer_thumbprint)
+print(result.subject_id, result.tenant_id, result.token_type)
 
 full = client.introspect_token(some_other_access_token)  # RFC 7662 set + cnf + permissions
 ```

@@ -308,7 +308,7 @@ class _Session:
 
         Args:
             base_url: The AXIAM server's base URL; also used to derive
-                ``_base_host`` for the same-origin header-injection guard in
+                the origin of the header-injection guard in
                 :meth:`_prepare_request`.
             tenant_slug: Injected as ``X-Tenant-ID`` on every same-origin
                 request (CONTRACT.md §5).
@@ -340,7 +340,8 @@ class _Session:
         # Host of our own origin — used to gate tenant/CSRF header injection
         # so those secrets never travel to a different host (defense in depth
         # against a cross-origin request or a followed redirect).
-        self._base_host = httpx.URL(base_url).host
+        own = httpx.URL(base_url)
+        self._origin = (own.scheme, own.host, own.port)
         self.tenant_slug = tenant_slug
         self._timeout = timeout or httpx.Timeout(
             connect=_DEFAULT_CONNECT_TIMEOUT,
@@ -697,6 +698,11 @@ class _Session:
         except TimeoutError:
             raise httpx.ReadTimeout("the total deadline passed", request=request) from None
 
+    def is_own_origin(self, url: httpx.URL) -> bool:
+        """Whether ``url`` is relative or on the client's own scheme, host and port: the only
+        place the session's headers go."""
+        return not url.host or (url.scheme, url.host, url.port) == self._origin
+
     def url(self, path: str) -> httpx.URL:
         """``path`` under this session's base URL."""
         return httpx.URL(self.base_url.rstrip("/") + path)
@@ -952,12 +958,10 @@ class _Session:
             # The jar merged its cookies into the request when it was built.
             request.headers.pop("Cookie", None)
             request.headers.pop("X-CSRF-Token", None)
-            req_host = request.url.host
-            if not req_host or req_host == self._base_host:
+            if self.is_own_origin(request.url):
                 request.headers["X-Tenant-ID"] = self.tenant_slug
             return
-        req_host = request.url.host
-        if req_host and req_host != self._base_host:
+        if not self.is_own_origin(request.url):
             return
         request.headers["X-Tenant-ID"] = self.tenant_slug
         if self.signing_in_now():

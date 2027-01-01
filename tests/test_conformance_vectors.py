@@ -20,6 +20,7 @@ from typing import Any
 
 import httpx
 import jwt
+import pydantic
 import pytest
 import respx
 
@@ -28,7 +29,12 @@ from axiam_sdk import _jwks as jwks_module
 from axiam_sdk._dpop import InMemoryJtiStore, verify_dpop_proof
 from axiam_sdk._errors import AuthError, NetworkError
 from axiam_sdk._jwks import JwksVerifier
-from axiam_sdk._models import OidcConfiguration
+from axiam_sdk._models import (
+    OidcConfiguration,
+    TokenCnf,
+    TokenIntrospection,
+    TokenValidation,
+)
 from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
 from axiam_sdk.amqp import _reactor as reactor_module
 from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
@@ -75,8 +81,6 @@ PENDING = {
     "authz_limits",
     "management_ids",
     "second_factor",
-    "introspection",
-    "possession",
     "guard_input",
     "mailed_links",
 }
@@ -401,6 +405,64 @@ def _url_policy(data: dict[str, Any], case: dict[str, Any]) -> None:
             with pytest.raises(AuthError):
                 _discovered_endpoint(url)
             assert not sent.called
+
+
+# ── possession (§10.3 rule 5) ───────────────────────────────────────────────
+
+
+@group("possession")
+def _possession(data: dict[str, Any], case: dict[str, Any]) -> None:
+    verdict, proofs = case["verdict"], case["proofs"]
+    accept = outcome(case["expect"])
+    if verdict is None:  # no verdict: no result object exists to ask
+        with pytest.raises(pydantic.ValidationError):
+            TokenValidation.model_validate({})
+        assert not accept
+        return
+    cnf = TokenCnf.model_validate(verdict["cnf"]) if "cnf" in verdict else None
+    results: tuple[TokenValidation | TokenIntrospection, ...] = (
+        TokenValidation(valid=verdict["valid"], cnf=cnf),
+        TokenIntrospection(active=verdict["valid"], cnf=cnf),
+    )
+    for result in results:
+        ask = functools.partial(
+            result.verify_possession,
+            certificate_thumbprint=proofs.get("x5t#S256"),
+            dpop_thumbprint=proofs.get("jkt"),
+        )
+        if accept:
+            ask()
+        else:
+            with pytest.raises(AuthError):
+                ask()
+
+
+# ── introspection (§12.1) ───────────────────────────────────────────────────
+
+
+@group("introspection")
+def _introspection(data: dict[str, Any], case: dict[str, Any]) -> None:
+    client = AxiamClient(
+        base_url="https://iam.example.test",
+        tenant_slug="acme",
+        client_id="c",
+        client_secret=secrets.token_urlsafe(16),
+    )
+    configuration = OidcConfiguration.model_validate(
+        discovery_document(introspection_endpoint="https://iam.example.test/oauth2/introspect")
+    )
+    with respx.mock() as router:
+        router.post(url__startswith="https://iam.example.test/oauth2/introspect").mock(
+            return_value=httpx.Response(200, json=case["body"])
+        )
+        result = client.introspect(
+            token=secrets.token_urlsafe(16), tenant_id=TENANT_ID, configuration=configuration
+        )
+    dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for member, value in case["present"].items():
+        assert dumped[member] == value, member
+    for member in case["absent"]:
+        assert getattr(result, member) is None, member
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A token that is not valid proves nothing** (contract 1.77, §10.3 rule 5).
+  `TokenValidation.verify_possession` and `TokenIntrospection.verify_possession` now raise
+  `AuthError` when `valid` / `active` is false; before, such an answer carried no `cnf` and was
+  accepted. Check `valid` / `active` in any case.
+- `IntrospectionResult` carries `cnf`, `aud` and `permissions` (§12.1), so a service that decides
+  on introspection can apply the binding rule and check the audience.
+- The session's headers (`X-Tenant-ID`, `X-Axiam-Tenant`, the bearer) go to the client's own
+  scheme, host **and port** only; before, the host name alone was compared.
+- A guard's `resource_metadata_url` exempts a path from authentication only when that path is
+  `/.well-known/oauth-protected-resource` or below it. The URL is announced as before.
+- The gRPC clients give each call a deadline of 30 s by default (`timeout=`; `None` sets none),
+  and a batch answer with another number of results than checks is a `NetworkError`.
+- `InMemoryJtiStore` sweeps expired entries at intervals instead of on every claim.
+
 - **Breaking. `https` only** (contract 1.77, §6). A non-loopback `http` address is now refused,
   with no opt-out: the base URL, `jwks_url`, `jwks_uri`, `discovery_url` and the revocation feed at
   construction (`ValueError`), a gRPC `http://` target likewise, and each discovered endpoint before

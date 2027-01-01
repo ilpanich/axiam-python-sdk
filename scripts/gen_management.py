@@ -656,9 +656,13 @@ EXTRA_METHODS: dict[str, list[str]] = {
 }
 
 
+#: Secrets in nested schemas, which the registry (top-level fields only) does not name.
+NESTED_SENSITIVE = {"FactorProof": {"state_token", "totp_code"}}  # §5.2 rule 4
+
+
 def sensitive_map() -> dict[str, set[str]]:
-    """Which fields of which schemas carry a secret, per the registry."""
-    out: dict[str, set[str]] = {}
+    """Which fields of which schemas carry a secret, per the registry and §5.2."""
+    out: dict[str, set[str]] = {name: set(fields) for name, fields in NESTED_SENSITIVE.items()}
     for ns in REGISTRY["namespaces"].values():
         for op in ns["operations"].values():
             if op["request_schema"] and op["sensitive_request_fields"]:

@@ -1137,8 +1137,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         """
         if self._acting_tenant is None:
             return
-        req_host = request.url.host
-        if req_host and req_host != self._session._base_host:
+        if not self._session.is_own_origin(request.url):
             return
         request.headers[ACTING_TENANT_HEADER] = self._acting_tenant
 
@@ -1210,8 +1209,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             return
         if request.url.path.startswith("/oauth2/"):
             return
-        req_host = request.url.host
-        if req_host and req_host != self._session._base_host:
+        if not self._session.is_own_origin(request.url):
             return
         if "authorization" not in request.headers and token is not None:
             request.headers["Authorization"] = f"Bearer {token.get_secret_value()}"
