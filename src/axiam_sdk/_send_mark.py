@@ -22,8 +22,16 @@ _clock = itertools.count(1)
 
 #: Request extension naming the credential epoch a request was built under.
 EPOCH_EXTENSION = "axiam_credential_epoch"
+#: Set on a request that carries an id taken from the session: it is sent only while the epoch
+#: in :data:`EPOCH_EXTENSION` is still the current one (§27.4 rule 3).
+PINNED_EXTENSION = "axiam_pinned"
 #: Set on a request whose answer the session does not adopt.
 DETACHED_EXTENSION = "axiam_detached"
+
+
+def pinned_to(epoch: int) -> dict[str, Any]:
+    """The extensions of a request that is sent only under the session of ``epoch``."""
+    return {EPOCH_EXTENSION: epoch, PINNED_EXTENSION: True}
 
 
 def tick() -> int:

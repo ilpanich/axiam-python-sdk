@@ -51,7 +51,9 @@ class NamespaceScope:
         return replace(self, tenant_id=tenant_id)
 
 
-def resolve_org(client: _AxiamClientBase, scope: NamespaceScope, operation: str) -> str:
+def resolve_org(
+    client: _AxiamClientBase, scope: NamespaceScope, operation: str
+) -> tuple[str, int | None]:
     """Resolve ``{org_id}``: the handle's override, else the client's.
 
     A client built with ``org_slug`` and no ``org_id`` fails **here**, with no
@@ -60,15 +62,22 @@ def resolve_org(client: _AxiamClientBase, scope: NamespaceScope, operation: str)
     ``/oauth2/*``, and for the same reason — the caller cannot see it, cannot
     cache it, and pays for it on every call.
 
+    Returns:
+        The id, and the credential epoch of the session it was taken from, or
+        ``None`` when the caller or the configuration named it.
+
     Raises:
         NetworkError: client-side, with no wire call, when no organization UUID
             is available.
     """
     if scope.org_id is not None:
-        return require_uuid(scope.org_id, "org_id", operation)
-    configured = client.resolved_org_id()
-    if configured:
-        return require_uuid(configured, "org_id", operation)
+        return require_uuid(scope.org_id, "org_id", operation), None
+    if client._org_id:
+        return require_uuid(client._org_id, "org_id", operation), None
+    with client._session.lock:
+        held, epoch = client._session.org_id, client._session.credential_epoch
+    if held:
+        return require_uuid(held, "org_id", operation), epoch
     slug = client._org_slug
     if slug:
         raise NetworkError(
@@ -83,7 +92,9 @@ def resolve_org(client: _AxiamClientBase, scope: NamespaceScope, operation: str)
     )
 
 
-def resolve_tenant(client: _AxiamClientBase, scope: NamespaceScope, operation: str) -> str:
+def resolve_tenant(
+    client: _AxiamClientBase, scope: NamespaceScope, operation: str
+) -> tuple[str, int | None]:
     """Resolve ``{tenant_id}`` where it names the *context*, not the object.
 
     Namespaces where ``{tenant_id}`` names the thing being acted on —
@@ -95,15 +106,19 @@ def resolve_tenant(client: _AxiamClientBase, scope: NamespaceScope, operation: s
     the access token's ``tenant_id`` claim. Before a login there is none, and
     that is a client-side failure rather than a request that would 404.
 
+    Returns:
+        What :func:`resolve_org` does.
+
     Raises:
         NetworkError: client-side, with no wire call, when no tenant UUID is
             available.
     """
     if scope.tenant_id is not None:
-        return require_uuid(scope.tenant_id, "tenant_id", operation)
-    configured = client._resolved_tenant_id
-    if configured:
-        return require_uuid(configured, "tenant_id", operation)
+        return require_uuid(scope.tenant_id, "tenant_id", operation), None
+    with client._session.lock:
+        held, epoch = client._session.tenant_id, client._session.credential_epoch
+    if held:
+        return require_uuid(held, "tenant_id", operation), epoch
     raise NetworkError(
         f"{operation}: this route needs a tenant UUID, but the client was built with "
         f"tenant_slug {client._session.tenant_slug!r} and none has been resolved yet. Call "

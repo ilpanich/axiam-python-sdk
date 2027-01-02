@@ -39,9 +39,10 @@ def _call_get(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "webauthn_policy.get")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "webauthn_policy.get")
     return ManagementCall(
         operation="webauthn_policy.get",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
         path=f"/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
@@ -58,9 +59,10 @@ def _call_set(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "webauthn_policy.set")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "webauthn_policy.set")
     return ManagementCall(
         operation="webauthn_policy.set",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
         path=f"/api/v1/tenants/{tenant_id}/webauthn/attestation-policy",
@@ -77,9 +79,10 @@ def _call_compliance_report(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "webauthn_policy.compliance_report")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "webauthn_policy.compliance_report")
     return ManagementCall(
         operation="webauthn_policy.compliance_report",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/webauthn/compliance-report",
         path=f"/api/v1/tenants/{tenant_id}/webauthn/compliance-report",

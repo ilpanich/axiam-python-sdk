@@ -250,6 +250,7 @@ class _Detached:
     #: The session held a device token, which names no session at the server.
     sessionless: bool
     org_id: str | None
+    tenant_id: str | None
     #: The refresh of this session that was on the wire, if one was.
     inflight: Future[httpx.Response] | None
 
@@ -452,6 +453,8 @@ class _Session:
         self.signed_out = False
         #: The organization UUID of the session, from its access token.
         self.org_id: str | None = None
+        #: The tenant UUID of the session, from the same token.
+        self.tenant_id: str | None = None
         #: The session refresh on the wire, for a logout to take its result.
         self._inflight: Future[httpx.Response] | None = None
 
@@ -514,6 +517,7 @@ class _Session:
             self.refresh_guard.reset()
             self._inflight = None
             self.org_id = None
+            self.tenant_id = None
             self.bearer_token = token
             self.signed_out = False
 
@@ -590,6 +594,7 @@ class _Session:
             )
             self._inflight = None
             self.org_id = claims.get("org_id")
+            self.tenant_id = claims.get("tenant_id")
             self.bearer_token = None
             self.signed_out = False
             return claims
@@ -718,6 +723,7 @@ class _Session:
                 csrf=self._get_csrf_token(),
                 sessionless=self.bearer_token is not None,
                 org_id=self.org_id,
+                tenant_id=self.tenant_id,
                 inflight=self._inflight,
             )
             self.end()
@@ -740,6 +746,7 @@ class _Session:
             self.refresh_guard.reset()
             self.bearer_token = None
             self.org_id = None
+            self.tenant_id = None
             self.principal_tenant_id = None
             self._inflight = None
 

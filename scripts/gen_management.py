@@ -1444,7 +1444,7 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         name = p["name"]
         if name in implicit:
             fn = "resolve_org" if name == "org_id" else "resolve_tenant"
-            prelude.append(f'    {safe(name)} = {fn}(client, scope, "{canonical}")')
+            prelude.append(f'    {safe(name)}, session_epoch = {fn}(client, scope, "{canonical}")')
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
         elif p.get("format") == "uuid":
             prelude.append(
@@ -1494,6 +1494,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         lines.append(f"    _checks.{PRECHECKS[canonical]}(body)")
     lines.append("    return ManagementCall(")
     lines.append(f'        operation="{canonical}",')
+    if implicit:
+        lines.append("        session_epoch=session_epoch,")
     if op["response"]["kind"] == "bytes":
         lines.append("        raw=True,")
     if canonical in SECRET_URL_NOTES:

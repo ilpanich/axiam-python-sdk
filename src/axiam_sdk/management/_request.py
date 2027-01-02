@@ -72,6 +72,10 @@ class ManagementCall:
     secret_url: bool = False
     """The URL holds a single-use token: sent once, and no error keeps the request."""
 
+    session_epoch: int | None = None
+    """The credential epoch of the session an id in :attr:`path` was taken from, ``None`` when
+    none was (§27.4 rule 3). The request is sent only under that session."""
+
     anonymous: bool = False
     """Needs no session (§27.4 rule 1; the registry's ``authenticated: false``)."""
 
@@ -141,12 +145,15 @@ def _require_session(client: Any, call: ManagementCall) -> bool:
     )
 
 
-def _operation_epoch(client: Any) -> int:
+def _operation_epoch(client: Any, call: ManagementCall) -> int:
     """The session this request belongs to. An operation of several requests stops here, before
     the next one, once the session has changed (§9 rule 10)."""
-    epoch = _send_mark.operation_epoch(client._session, client._session.credential_epoch)
-    client._session.require_current(epoch)
-    return epoch
+    session = client._session
+    if call.session_epoch is not None:
+        session.require_current(call.session_epoch)
+    epoch = _send_mark.operation_epoch(session, session.credential_epoch)
+    session.require_current(epoch)
+    return epoch if call.session_epoch is None else call.session_epoch
 
 
 def send_management(client: AxiamClient, call: ManagementCall) -> Any:
@@ -161,7 +168,7 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
     client._ensure_open()
     anonymous = _require_session(client, call)
 
-    epoch = _operation_epoch(client)
+    epoch = _operation_epoch(client, call)
 
     def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
@@ -169,7 +176,9 @@ def send_management(client: AxiamClient, call: ManagementCall) -> Any:
         request = client._session.sync_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )
-        request.extensions["axiam_credential_epoch"] = epoch
+        request.extensions[_send_mark.EPOCH_EXTENSION] = epoch
+        if call.session_epoch is not None:
+            request.extensions.update(_send_mark.pinned_to(call.session_epoch))
         if anonymous:
             request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
             request.extensions[_send_mark.DETACHED_EXTENSION] = True
@@ -214,7 +223,7 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
     client._ensure_open()
     anonymous = _require_session(client, call)
 
-    epoch = _operation_epoch(client)
+    epoch = _operation_epoch(client, call)
 
     async def attempt(n: int) -> Any:
         """One §16 attempt, with its §19 request pair."""
@@ -222,7 +231,9 @@ async def send_management_async(client: AsyncAxiamClient, call: ManagementCall) 
         request = client._session.async_client.build_request(
             call.method, call.path, params=call.params(), json=call.body
         )
-        request.extensions["axiam_credential_epoch"] = epoch
+        request.extensions[_send_mark.EPOCH_EXTENSION] = epoch
+        if call.session_epoch is not None:
+            request.extensions.update(_send_mark.pinned_to(call.session_epoch))
         if anonymous:
             request.headers["Cookie"] = ""  # withholds the cookies, and CSRF with them
             request.extensions[_send_mark.DETACHED_EXTENSION] = True

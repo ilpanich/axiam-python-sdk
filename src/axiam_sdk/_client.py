@@ -802,15 +802,8 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         ticket = _send_mark.signing_in.get()
         assert ticket is not None, "a session is only adopted inside a sign-in"
         with self._session.lock:
-            claims = self._session.adopt(ticket, _decode_unverified_claims)
+            self._session.adopt(ticket, _decode_unverified_claims)
             self._decision_memo.clear()
-            # CONTRACT.md §12.3 rule 4: cache the tenant UUID so a subsequent
-            # oidc_exchange/oidc_refresh/introspect/revoke/login_client_credentials
-            # call can default its `tenant_id` query parameter from the session
-            # rather than requiring it as an explicit argument every time.
-            tenant_id_claim = claims.get("tenant_id")
-            if tenant_id_claim:
-                self._resolved_tenant_id = tenant_id_claim
 
             # CONTRACT.md §5.2 rule 1 — a new session is a new principal until
             # its login says otherwise. `_handle_login_response`'s 200 branch
@@ -880,14 +873,16 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             self._logger.warning("axiam_sdk: token refresh failed: status=%s", response.status_code)
             raise error_from_http_status(response.status_code, "refresh failed", response=response)
 
-        new_access = self._session.cookie_value(ACCESS_COOKIE)
-        if not new_access:
-            raise AuthError("refresh response did not set axiam_access")
-        new_refresh = self._session.cookie_value(REFRESH_COOKIE)
-        claims = _decode_unverified_claims(new_access)
-        tenant_id_claim = claims.get("tenant_id")
-        if tenant_id_claim:
-            self._resolved_tenant_id = tenant_id_claim
+        # One session's cookies and tenant, even if the session changes meanwhile.
+        with self._session.lock:
+            new_access = self._session.cookie_value(ACCESS_COOKIE)
+            if not new_access:
+                raise AuthError("refresh response did not set axiam_access")
+            new_refresh = self._session.cookie_value(REFRESH_COOKIE)
+            claims = _decode_unverified_claims(new_access)
+            tenant_id_claim = claims.get("tenant_id")
+            if tenant_id_claim:
+                self._resolved_tenant_id = tenant_id_claim
         return {"access": new_access, "refresh": new_refresh, "exp": claims.get("exp")}
 
     # ------------------------------------------------------------------
@@ -996,7 +991,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
         """The one private refresh of a logout."""
         access = detached.access_cookie()
         claims = _decode_unverified_claims(access) if access else {}
-        tenant_id = claims.get("tenant_id") or self._resolved_tenant_id
+        tenant_id = claims.get("tenant_id") or detached.tenant_id
         org_id = self._org_id or detached.org_id or claims.get("org_id")
         if not tenant_id or not org_id:
             raise AuthError("logout: the session's tenant and organization are unknown")
@@ -1218,14 +1213,22 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
             request.headers["Authorization"] = f"Bearer {token.get_secret_value()}"
         request.headers["Cookie"] = ""
 
+    def _attach_credential(self, request: httpx.Request) -> None:
+        """Add the header and credential of :meth:`_rest_send_sync`. A request that carries an id
+        of its session is refused here once that session is gone (§27.4 rule 3)."""
+        with self._session.lock:
+            self._require_same_poll_session()
+            self._apply_acting_tenant(request)
+            self._apply_bearer_credential(request)
+            if request.extensions.get(_send_mark.PINNED_EXTENSION):
+                self._session.require_current(request.extensions[EPOCH_EXTENSION])
+
     def _rest_send_sync(self, request: httpx.Request) -> httpx.Response:
         """The choke-point wrapper every sync REST call sends through:
         applies §5.2 rule 1's header and §6.1 rule 6's bearer credential,
         then hands off to the shared session's own choke point
         (``X-Tenant-ID``, CSRF — §5, §3)."""
-        self._require_same_poll_session()
-        self._apply_acting_tenant(request)
-        self._apply_bearer_credential(request)
+        self._attach_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
         request.extensions.setdefault(
             TOKEN_EXTENSION, self._session.refresh_guard.cached_access_token()
@@ -1234,9 +1237,7 @@ class _AxiamClientBase(_OidcMixin, _WebauthnMixin, _AccountMixin, _FederationLin
 
     async def _rest_send_async(self, request: httpx.Request) -> httpx.Response:
         """Async twin of :meth:`_rest_send_sync`."""
-        self._require_same_poll_session()
-        self._apply_acting_tenant(request)
-        self._apply_bearer_credential(request)
+        self._attach_credential(request)
         request.extensions.setdefault(EPOCH_EXTENSION, self._session.credential_epoch)
         request.extensions.setdefault(
             TOKEN_EXTENSION, self._session.refresh_guard.cached_access_token()
@@ -1703,16 +1704,21 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             nothing to seal against before then — and on the same terms as
             :meth:`opaque_enrollment` otherwise.
         """
-        if self._principal_tenant_id is None:
+        with self._session.lock:
+            tenant_id, epoch = self._principal_tenant_id, self._session.credential_epoch
+        if tenant_id is None:
             raise NetworkError(
                 "OPAQUE: no principal tenant is known yet — sign in before "
                 "building a registration record for your own password"
             )
-        return self._enroll(password, self._principal_tenant_id)
+        return self._enroll(password, tenant_id, epoch)
 
-    def _enroll(self, password: str, principal_tenant_id: str | None) -> dict[str, Any]:
+    def _enroll(
+        self, password: str, principal_tenant_id: str | None, epoch: int | None = None
+    ) -> dict[str, Any]:
         """The shared body of the two enrolment methods; they differ only in the
-        tenant the record is sealed against."""
+        tenant the record is sealed against. ``epoch`` is that of the session the
+        tenant was taken from."""
         from ._opaque import KsfParams, start_registration
 
         self._ensure_open()
@@ -1723,6 +1729,8 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
             OPAQUE_REGISTER_START_PATH,
             json=self._opaque_register_start_body(exchange.request, principal_tenant_id),
         )
+        if epoch is not None:
+            request.extensions.update(_send_mark.pinned_to(epoch))
         response = self._rest_send_sync(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "register/start")
@@ -1993,7 +2001,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         )
         # Compared again immediately before the replay (§9 rule 8).
         self._session.require_current(epoch)
-        retry_request.extensions[EPOCH_EXTENSION] = epoch
+        retry_request.extensions.update(_send_mark.pinned_to(epoch))
         return self._rest_send_sync(retry_request)
 
     # ------------------------------------------------------------------

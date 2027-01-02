@@ -66,9 +66,10 @@ def _call_get(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "organizations.get")
+    org_id, session_epoch = resolve_org(client, scope, "organizations.get")
     return ManagementCall(
         operation="organizations.get",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}",
         path=f"/api/v1/organizations/{org_id}",
@@ -85,9 +86,10 @@ def _call_update(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "organizations.update")
+    org_id, session_epoch = resolve_org(client, scope, "organizations.update")
     return ManagementCall(
         operation="organizations.update",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}",
         path=f"/api/v1/organizations/{org_id}",

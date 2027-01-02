@@ -52,9 +52,10 @@ def _call_list_streams(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "ssf.list_streams")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "ssf.list_streams")
     return ManagementCall(
         operation="ssf.list_streams",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/ssf/streams",
         path=f"/api/v1/tenants/{tenant_id}/ssf/streams",
@@ -72,9 +73,10 @@ def _call_create_stream(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "ssf.create_stream")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "ssf.create_stream")
     return ManagementCall(
         operation="ssf.create_stream",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/ssf/streams",
         path=f"/api/v1/tenants/{tenant_id}/ssf/streams",
@@ -92,10 +94,11 @@ def _call_get_stream(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "ssf.get_stream")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "ssf.get_stream")
     stream_id = require_uuid(stream_id, "stream_id", "ssf.get_stream")
     return ManagementCall(
         operation="ssf.get_stream",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
         path=f"/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
@@ -113,10 +116,11 @@ def _call_update_stream(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "ssf.update_stream")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "ssf.update_stream")
     stream_id = require_uuid(stream_id, "stream_id", "ssf.update_stream")
     return ManagementCall(
         operation="ssf.update_stream",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
         path=f"/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
@@ -134,10 +138,11 @@ def _call_delete_stream(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "ssf.delete_stream")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "ssf.delete_stream")
     stream_id = require_uuid(stream_id, "stream_id", "ssf.delete_stream")
     return ManagementCall(
         operation="ssf.delete_stream",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",
         path=f"/api/v1/tenants/{tenant_id}/ssf/streams/{stream_id}",

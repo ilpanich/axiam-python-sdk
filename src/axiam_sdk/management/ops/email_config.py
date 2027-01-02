@@ -39,9 +39,10 @@ def _call_get_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_config.get_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_config.get_org")
     return ManagementCall(
         operation="email_config.get_org",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/email-config",
         path=f"/api/v1/organizations/{org_id}/email-config",
@@ -58,9 +59,10 @@ def _call_set_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_config.set_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_config.set_org")
     return ManagementCall(
         operation="email_config.set_org",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}/email-config",
         path=f"/api/v1/organizations/{org_id}/email-config",
@@ -77,9 +79,10 @@ def _call_delete_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_config.delete_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_config.delete_org")
     return ManagementCall(
         operation="email_config.delete_org",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/organizations/{org_id}/email-config",
         path=f"/api/v1/organizations/{org_id}/email-config",
@@ -95,9 +98,10 @@ def _call_test_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_config.test_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_config.test_org")
     return ManagementCall(
         operation="email_config.test_org",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/email-config/test",
         path=f"/api/v1/organizations/{org_id}/email-config/test",
@@ -113,9 +117,10 @@ def _call_get_tenant(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "email_config.get_tenant")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "email_config.get_tenant")
     return ManagementCall(
         operation="email_config.get_tenant",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/email-config",
         path=f"/api/v1/tenants/{tenant_id}/email-config",
@@ -132,9 +137,10 @@ def _call_set_tenant(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "email_config.set_tenant")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "email_config.set_tenant")
     return ManagementCall(
         operation="email_config.set_tenant",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/email-config",
         path=f"/api/v1/tenants/{tenant_id}/email-config",
@@ -151,9 +157,10 @@ def _call_delete_tenant(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "email_config.delete_tenant")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "email_config.delete_tenant")
     return ManagementCall(
         operation="email_config.delete_tenant",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/tenants/{tenant_id}/email-config",
         path=f"/api/v1/tenants/{tenant_id}/email-config",
@@ -169,9 +176,10 @@ def _call_test_tenant(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "email_config.test_tenant")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "email_config.test_tenant")
     return ManagementCall(
         operation="email_config.test_tenant",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/email-config/test",
         path=f"/api/v1/tenants/{tenant_id}/email-config/test",

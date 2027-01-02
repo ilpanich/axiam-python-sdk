@@ -48,9 +48,10 @@ def _call_list(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.list")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.list")
     return ManagementCall(
         operation="ca_certificates.list",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/ca-certificates",
         path=f"/api/v1/organizations/{org_id}/ca-certificates",
@@ -68,9 +69,10 @@ def _call_generate(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.generate")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.generate")
     return ManagementCall(
         operation="ca_certificates.generate",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/ca-certificates",
         path=f"/api/v1/organizations/{org_id}/ca-certificates",
@@ -88,9 +90,10 @@ def _call_import_ca(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.import_ca")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.import_ca")
     return ManagementCall(
         operation="ca_certificates.import_ca",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/ca-certificates/import",
         path=f"/api/v1/organizations/{org_id}/ca-certificates/import",
@@ -108,10 +111,11 @@ def _call_get(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.get")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.get")
     id = require_uuid(id, "id", "ca_certificates.get")
     return ManagementCall(
         operation="ca_certificates.get",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/ca-certificates/{id}",
         path=f"/api/v1/organizations/{org_id}/ca-certificates/{id}",
@@ -128,10 +132,11 @@ def _call_revoke(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.revoke")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.revoke")
     id = require_uuid(id, "id", "ca_certificates.revoke")
     return ManagementCall(
         operation="ca_certificates.revoke",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/ca-certificates/{id}/revoke",
         path=f"/api/v1/organizations/{org_id}/ca-certificates/{id}/revoke",
@@ -148,10 +153,11 @@ def _call_migrate_custody(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.migrate_custody")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.migrate_custody")
     id = require_uuid(id, "id", "ca_certificates.migrate_custody")
     return ManagementCall(
         operation="ca_certificates.migrate_custody",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/ca-certificates/{id}/migrate-custody",
         path=f"/api/v1/organizations/{org_id}/ca-certificates/{id}/migrate-custody",
@@ -169,10 +175,11 @@ def _call_set_mtls_trust_anchor(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.set_mtls_trust_anchor")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.set_mtls_trust_anchor")
     id = require_uuid(id, "id", "ca_certificates.set_mtls_trust_anchor")
     return ManagementCall(
         operation="ca_certificates.set_mtls_trust_anchor",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}/ca-certificates/{id}/mtls-trust-anchor",
         path=f"/api/v1/organizations/{org_id}/ca-certificates/{id}/mtls-trust-anchor",
@@ -191,10 +198,11 @@ def _call_list_signing_cas(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.list_signing_cas")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.list_signing_cas")
     tenant_id = require_uuid(tenant_id, "tenant_id", "ca_certificates.list_signing_cas")
     return ManagementCall(
         operation="ca_certificates.list_signing_cas",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
@@ -213,10 +221,11 @@ def _call_generate_signing_ca(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.generate_signing_ca")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.generate_signing_ca")
     tenant_id = require_uuid(tenant_id, "tenant_id", "ca_certificates.generate_signing_ca")
     return ManagementCall(
         operation="ca_certificates.generate_signing_ca",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas",
@@ -235,10 +244,11 @@ def _call_sign_signing_ca_csr(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "ca_certificates.sign_signing_ca_csr")
+    org_id, session_epoch = resolve_org(client, scope, "ca_certificates.sign_signing_ca_csr")
     tenant_id = require_uuid(tenant_id, "tenant_id", "ca_certificates.sign_signing_ca_csr")
     return ManagementCall(
         operation="ca_certificates.sign_signing_ca_csr",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas/sign-csr",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}/signing-cas/sign-csr",

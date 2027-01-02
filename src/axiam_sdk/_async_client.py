@@ -318,14 +318,18 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         The async twin of :meth:`AxiamClient.opaque_enrollment_for_self`; see
         that method for the full contract (CONTRACT.md §5.2.2 rule 2).
         """
-        if self._principal_tenant_id is None:
+        with self._session.lock:
+            tenant_id, epoch = self._principal_tenant_id, self._session.credential_epoch
+        if tenant_id is None:
             raise NetworkError(
                 "OPAQUE: no principal tenant is known yet — sign in before "
                 "building a registration record for your own password"
             )
-        return await self._enroll(password, self._principal_tenant_id)
+        return await self._enroll(password, tenant_id, epoch)
 
-    async def _enroll(self, password: str, principal_tenant_id: str | None) -> dict[str, Any]:
+    async def _enroll(
+        self, password: str, principal_tenant_id: str | None, epoch: int | None = None
+    ) -> dict[str, Any]:
         """The shared body of the two enrolment methods; they differ only in the
         tenant the record is sealed against."""
         from ._opaque import KsfParams, start_registration
@@ -338,6 +342,8 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             OPAQUE_REGISTER_START_PATH,
             json=self._opaque_register_start_body(exchange.request, principal_tenant_id),
         )
+        if epoch is not None:
+            request.extensions.update(_send_mark.pinned_to(epoch))
         response = await self._rest_send_async(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "register/start")
@@ -615,7 +621,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         # Compared again immediately before the replay (§9 rule 8).
         self._session.require_current(epoch)
-        retry_request.extensions[EPOCH_EXTENSION] = epoch
+        retry_request.extensions.update(_send_mark.pinned_to(epoch))
         return await self._rest_send_async(retry_request)
 
     # ------------------------------------------------------------------

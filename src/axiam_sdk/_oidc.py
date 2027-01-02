@@ -905,7 +905,6 @@ class _OidcMixin:
     _oidc_client_secret: SecretStr | None
     _oidc_discovery_ttl_seconds: float
     _oidc_clock_skew_sec: float | None
-    _resolved_tenant_id: str | None
     _org_slug: str | None
 
     def _init_oidc(
@@ -928,7 +927,6 @@ class _OidcMixin:
         self._oidc_discovery_ttl_seconds = discovery_ttl_seconds or MIN_DISCOVERY_TTL_SECONDS
         resolve_clock_skew_sec(clock_skew_sec)  # refuses NaN at construction
         self._oidc_clock_skew_sec = clock_skew_sec
-        self._resolved_tenant_id = None
         self._discovery_cache = _DiscoveryCache(self._oidc_discovery_ttl_seconds)
         self._jwks_verifiers: dict[str, JwksVerifier] = {}
         self._oidc_refresh_single_flight_sync = _SyncSingleFlight()
@@ -939,6 +937,17 @@ class _OidcMixin:
     # org-context resolution and §4 post-login cookie-jar sync); declared
     # here only so ``mypy --strict`` can typecheck this mixin standalone.
     # ------------------------------------------------------------------
+
+    @property
+    def _resolved_tenant_id(self) -> str | None:
+        """The session's tenant UUID, held on the shared session, so that whatever ends the
+        session forgets it on every handle."""
+        return self._session.tenant_id
+
+    @_resolved_tenant_id.setter
+    def _resolved_tenant_id(self, value: str | None) -> None:
+        """Record it on the shared session."""
+        self._session.tenant_id = value
 
     def resolved_org_id(self) -> str | None:
         """Provided by ``_AxiamClientBase.resolved_org_id``."""

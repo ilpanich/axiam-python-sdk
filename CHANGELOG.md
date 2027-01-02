@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The session's organization and tenant id** (§27.4 rule 3, R-29). A management call that takes
+  one of them from the session goes out only under that session's credentials, and raises
+  `AuthError` locally if the session changed in between; `opaque_enrollment_for_self` does the same.
+  The tenant id now ends with its session on every handle, as the organization id did.
 - **Use after close** (§18.1 rule 4). Discovery, the token, UMA, introspection, revocation and
   SSO start calls on a closed client opened a new connection or ended in `httpx`'s own error. Every
   call that needs a transport now raises `NetworkError` and sends nothing.

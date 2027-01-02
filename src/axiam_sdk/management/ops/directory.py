@@ -40,9 +40,10 @@ def _call_get(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.get")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.get")
     return ManagementCall(
         operation="directory.get",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/directory",
         path=f"/api/v1/tenants/{tenant_id}/directory",
@@ -59,9 +60,10 @@ def _call_set(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.set")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.set")
     return ManagementCall(
         operation="directory.set",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/directory",
         path=f"/api/v1/tenants/{tenant_id}/directory",
@@ -79,9 +81,10 @@ def _call_update(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.update")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.update")
     return ManagementCall(
         operation="directory.update",
+        session_epoch=session_epoch,
         method="PATCH",
         path_template="/api/v1/tenants/{tenant_id}/directory",
         path=f"/api/v1/tenants/{tenant_id}/directory",
@@ -98,9 +101,10 @@ def _call_delete(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.delete")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.delete")
     return ManagementCall(
         operation="directory.delete",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/tenants/{tenant_id}/directory",
         path=f"/api/v1/tenants/{tenant_id}/directory",
@@ -117,9 +121,10 @@ def _call_link_account(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.link_account")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.link_account")
     return ManagementCall(
         operation="directory.link_account",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/directory/links",
         path=f"/api/v1/tenants/{tenant_id}/directory/links",
@@ -136,9 +141,10 @@ def _call_get_sync_status(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "directory.get_sync_status")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "directory.get_sync_status")
     return ManagementCall(
         operation="directory.get_sync_status",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/directory/sync-status",
         path=f"/api/v1/tenants/{tenant_id}/directory/sync-status",

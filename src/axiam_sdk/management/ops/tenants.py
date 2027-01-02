@@ -49,9 +49,10 @@ def _call_list(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.list")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.list")
     return ManagementCall(
         operation="tenants.list",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/tenants",
         path=f"/api/v1/organizations/{org_id}/tenants",
@@ -69,9 +70,10 @@ def _call_create(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.create")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.create")
     return ManagementCall(
         operation="tenants.create",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants",
         path=f"/api/v1/organizations/{org_id}/tenants",
@@ -89,10 +91,11 @@ def _call_get(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.get")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.get")
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.get")
     return ManagementCall(
         operation="tenants.get",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}",
@@ -110,10 +113,11 @@ def _call_update(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.update")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.update")
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.update")
     return ManagementCall(
         operation="tenants.update",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}",
@@ -131,10 +135,11 @@ def _call_delete(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.delete")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.delete")
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.delete")
     return ManagementCall(
         operation="tenants.delete",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}",
         path=f"/api/v1/organizations/{org_id}/tenants/{tenant_id}",
@@ -151,10 +156,11 @@ def _call_export_audit(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "tenants.export_audit")
+    org_id, session_epoch = resolve_org(client, scope, "tenants.export_audit")
     tenant_id = require_uuid(tenant_id, "tenant_id", "tenants.export_audit")
     return ManagementCall(
         operation="tenants.export_audit",
+        session_epoch=session_epoch,
         raw=True,
         method="POST",
         path_template="/api/v1/organizations/{org_id}/tenants/{tenant_id}/audit-export",

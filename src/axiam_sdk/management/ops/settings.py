@@ -38,9 +38,10 @@ def _call_get_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "settings.get_org")
+    org_id, session_epoch = resolve_org(client, scope, "settings.get_org")
     return ManagementCall(
         operation="settings.get_org",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/settings",
         path=f"/api/v1/organizations/{org_id}/settings",
@@ -57,9 +58,10 @@ def _call_set_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "settings.set_org")
+    org_id, session_epoch = resolve_org(client, scope, "settings.set_org")
     return ManagementCall(
         operation="settings.set_org",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}/settings",
         path=f"/api/v1/organizations/{org_id}/settings",
@@ -112,9 +114,10 @@ def _call_get_tenant_override(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "settings.get_tenant_override")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "settings.get_tenant_override")
     return ManagementCall(
         operation="settings.get_tenant_override",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/settings",
         path=f"/api/v1/tenants/{tenant_id}/settings",
@@ -131,9 +134,10 @@ def _call_set_tenant_override(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "settings.set_tenant_override")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "settings.set_tenant_override")
     return ManagementCall(
         operation="settings.set_tenant_override",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/settings",
         path=f"/api/v1/tenants/{tenant_id}/settings",
@@ -150,9 +154,10 @@ def _call_delete_tenant_override(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "settings.delete_tenant_override")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "settings.delete_tenant_override")
     return ManagementCall(
         operation="settings.delete_tenant_override",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/tenants/{tenant_id}/settings",
         path=f"/api/v1/tenants/{tenant_id}/settings",
