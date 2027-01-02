@@ -41,11 +41,12 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
-from axiam_sdk._errors import AuthError
+from axiam_sdk._errors import AuthError, NetworkError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._run_gate import RunGate
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
 from axiam_sdk._tls_identity import normalize_pem, validate_client_identity
+from axiam_sdk._url_policy import require_https
 from axiam_sdk.token.refresh_guard import RefreshGuard
 
 if TYPE_CHECKING:
@@ -249,6 +250,7 @@ class _Detached:
     #: The session held a device token, which names no session at the server.
     sessionless: bool
     org_id: str | None
+    tenant_id: str | None
     #: The refresh of this session that was on the wire, if one was.
     inflight: Future[httpx.Response] | None
 
@@ -307,7 +309,7 @@ class _Session:
 
         Args:
             base_url: The AXIAM server's base URL; also used to derive
-                ``_base_host`` for the same-origin header-injection guard in
+                the origin of the header-injection guard in
                 :meth:`_prepare_request`.
             tenant_slug: Injected as ``X-Tenant-ID`` on every same-origin
                 request (CONTRACT.md §5).
@@ -335,11 +337,12 @@ class _Session:
             ValueError: if exactly one of ``client_cert``/``client_key`` is
                 supplied, or if the supplied client identity is not valid PEM.
         """
-        self.base_url = base_url
+        self.base_url = require_https(base_url, "base_url")
         # Host of our own origin — used to gate tenant/CSRF header injection
         # so those secrets never travel to a different host (defense in depth
         # against a cross-origin request or a followed redirect).
-        self._base_host = httpx.URL(base_url).host
+        own = httpx.URL(base_url)
+        self._origin = (own.scheme, own.host, own.port)
         self.tenant_slug = tenant_slug
         self._timeout = timeout or httpx.Timeout(
             connect=_DEFAULT_CONNECT_TIMEOUT,
@@ -450,6 +453,8 @@ class _Session:
         self.signed_out = False
         #: The organization UUID of the session, from its access token.
         self.org_id: str | None = None
+        #: The tenant UUID of the session, from the same token.
+        self.tenant_id: str | None = None
         #: The session refresh on the wire, for a logout to take its result.
         self._inflight: Future[httpx.Response] | None = None
 
@@ -512,6 +517,7 @@ class _Session:
             self.refresh_guard.reset()
             self._inflight = None
             self.org_id = None
+            self.tenant_id = None
             self.bearer_token = token
             self.signed_out = False
 
@@ -588,6 +594,7 @@ class _Session:
             )
             self._inflight = None
             self.org_id = claims.get("org_id")
+            self.tenant_id = claims.get("tenant_id")
             self.bearer_token = None
             self.signed_out = False
             return claims
@@ -696,6 +703,11 @@ class _Session:
         except TimeoutError:
             raise httpx.ReadTimeout("the total deadline passed", request=request) from None
 
+    def is_own_origin(self, url: httpx.URL) -> bool:
+        """Whether ``url`` is relative or on the client's own scheme, host and port: the only
+        place the session's headers go."""
+        return not url.host or (url.scheme, url.host, url.port) == self._origin
+
     def url(self, path: str) -> httpx.URL:
         """``path`` under this session's base URL."""
         return httpx.URL(self.base_url.rstrip("/") + path)
@@ -711,6 +723,7 @@ class _Session:
                 csrf=self._get_csrf_token(),
                 sessionless=self.bearer_token is not None,
                 org_id=self.org_id,
+                tenant_id=self.tenant_id,
                 inflight=self._inflight,
             )
             self.end()
@@ -733,6 +746,7 @@ class _Session:
             self.refresh_guard.reset()
             self.bearer_token = None
             self.org_id = None
+            self.tenant_id = None
             self.principal_tenant_id = None
             self._inflight = None
 
@@ -823,11 +837,17 @@ class _Session:
             return None
         return self._verify
 
+    def _require_open(self) -> None:
+        """CONTRACT.md §18.1 rule 4: after a close no transport is handed out or built again."""
+        if self.closed:
+            raise NetworkError("client is closed: this client was shut down with close()")
+
     @property
     def sync_client(self) -> httpx.Client:
         """Lazily-built sync httpx client — constructed on first use, not
         in ``__init__`` (avoids opening a sync connection pool a purely
         async caller never needs)."""
+        self._require_open()
         if self._sync_client is None:
             self._sync_client = _StampingClient(
                 self,
@@ -843,6 +863,7 @@ class _Session:
     def async_client(self) -> httpx.AsyncClient:
         """Lazily-built async httpx client — constructed on first use, not
         in ``__init__``."""
+        self._require_open()
         if self._async_client is None:
             self._async_client = _StampingAsyncClient(
                 self,
@@ -872,6 +893,7 @@ class _Session:
         * it is never routed through :meth:`_prepare_request`, so no
           ``X-Tenant-ID`` or CSRF token rides along.
         """
+        self._require_open()
         if self._bare_sync_client is None:
             self._bare_sync_client = httpx.Client(
                 cookies=_refusing_jar(),
@@ -885,6 +907,7 @@ class _Session:
     @property
     def bare_async_client(self) -> httpx.AsyncClient:
         """Async twin of :attr:`bare_sync_client`."""
+        self._require_open()
         if self._bare_async_client is None:
             self._bare_async_client = httpx.AsyncClient(
                 cookies=_refusing_jar(),
@@ -951,15 +974,16 @@ class _Session:
             # The jar merged its cookies into the request when it was built.
             request.headers.pop("Cookie", None)
             request.headers.pop("X-CSRF-Token", None)
-            req_host = request.url.host
-            if not req_host or req_host == self._base_host:
+            if self.is_own_origin(request.url):
                 request.headers["X-Tenant-ID"] = self.tenant_slug
             return
-        req_host = request.url.host
-        if req_host and req_host != self._base_host:
+        if not self.is_own_origin(request.url):
             return
         request.headers["X-Tenant-ID"] = self.tenant_slug
-        if self.signing_in_now():
+        ticket = _send_mark.signing_in.get()
+        if ticket is not None and ticket.session is self:
+            # §9 rule 9: an overtaken sign-in sends nothing more, and a closed client none.
+            self.require_live(ticket)
             _withhold_session(request)
             return
         if request.headers.get("Cookie") == "":

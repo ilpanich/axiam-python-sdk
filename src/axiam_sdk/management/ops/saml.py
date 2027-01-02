@@ -53,9 +53,10 @@ def _call_get_idp(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.get_idp")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.get_idp")
     return ManagementCall(
         operation="saml.get_idp",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/saml/idp",
         path=f"/api/v1/tenants/{tenant_id}/saml/idp",
@@ -72,9 +73,10 @@ def _call_list_service_providers(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.list_service_providers")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.list_service_providers")
     return ManagementCall(
         operation="saml.list_service_providers",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/saml/service-providers",
         path=f"/api/v1/tenants/{tenant_id}/saml/service-providers",
@@ -92,9 +94,10 @@ def _call_create_service_provider(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.create_service_provider")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.create_service_provider")
     return ManagementCall(
         operation="saml.create_service_provider",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/saml/service-providers",
         path=f"/api/v1/tenants/{tenant_id}/saml/service-providers",
@@ -112,10 +115,11 @@ def _call_get_service_provider(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.get_service_provider")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.get_service_provider")
     sp_id = require_uuid(sp_id, "sp_id", "saml.get_service_provider")
     return ManagementCall(
         operation="saml.get_service_provider",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
         path=f"/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
@@ -133,10 +137,11 @@ def _call_update_service_provider(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.update_service_provider")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.update_service_provider")
     sp_id = require_uuid(sp_id, "sp_id", "saml.update_service_provider")
     return ManagementCall(
         operation="saml.update_service_provider",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
         path=f"/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
@@ -154,10 +159,11 @@ def _call_delete_service_provider(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.delete_service_provider")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.delete_service_provider")
     sp_id = require_uuid(sp_id, "sp_id", "saml.delete_service_provider")
     return ManagementCall(
         operation="saml.delete_service_provider",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
         path=f"/api/v1/tenants/{tenant_id}/saml/service-providers/{sp_id}",
@@ -174,10 +180,11 @@ def _call_parse_sp_metadata(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.parse_sp_metadata")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.parse_sp_metadata")
     _checks.parse_sp_metadata_exactly_one(body)
     return ManagementCall(
         operation="saml.parse_sp_metadata",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/saml/parse-sp-metadata",
         path=f"/api/v1/tenants/{tenant_id}/saml/parse-sp-metadata",
@@ -194,9 +201,10 @@ def _call_list_idp_credentials(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.list_idp_credentials")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.list_idp_credentials")
     return ManagementCall(
         operation="saml.list_idp_credentials",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/tenants/{tenant_id}/saml/idp-credentials",
         path=f"/api/v1/tenants/{tenant_id}/saml/idp-credentials",
@@ -213,9 +221,10 @@ def _call_issue_idp_credential(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.issue_idp_credential")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.issue_idp_credential")
     return ManagementCall(
         operation="saml.issue_idp_credential",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/saml/idp-credentials",
         path=f"/api/v1/tenants/{tenant_id}/saml/idp-credentials",
@@ -233,10 +242,11 @@ def _call_promote_idp_credential(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.promote_idp_credential")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.promote_idp_credential")
     credential_id = require_uuid(credential_id, "credential_id", "saml.promote_idp_credential")
     return ManagementCall(
         operation="saml.promote_idp_credential",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/promote",
         path=f"/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/promote",
@@ -253,10 +263,11 @@ def _call_retire_idp_credential(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    tenant_id = resolve_tenant(client, scope, "saml.retire_idp_credential")
+    tenant_id, session_epoch = resolve_tenant(client, scope, "saml.retire_idp_credential")
     credential_id = require_uuid(credential_id, "credential_id", "saml.retire_idp_credential")
     return ManagementCall(
         operation="saml.retire_idp_credential",
+        session_epoch=session_epoch,
         method="POST",
         path_template="/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/retire",
         path=f"/api/v1/tenants/{tenant_id}/saml/idp-credentials/{credential_id}/retire",

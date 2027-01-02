@@ -452,6 +452,84 @@ what the widening removes is the claim that nothing else can occur.
 """
 
 
+class AuditChainHead(ManagementModel):
+    """The newest signed batch. To notice that the newest batches were removed,
+    compare it with an earlier answer or with the server's log.
+    """
+
+    digest: str | None = None
+    """Its SHA-256 digest, in hexadecimal."""
+
+    sequence: int | None = None
+    """Its number, counted from 0."""
+
+    signed_at: str | None = None
+    """When it was signed."""
+
+
+class AuditFinding(ManagementModel):
+    """One discrepancy. It names rows and batches by id and number only."""
+
+    _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
+        "kind": frozenset(
+            {
+                "row_changed",
+                "row_deleted",
+                "row_inserted",
+                "batch_invalid",
+                "batch_unknown_key",
+                "batch_missing",
+                "batch_chain_broken",
+            }
+        ),
+    }
+    """The open enums among this model's fields and the values this SDK knows:
+
+    an unknown value decodes, and :meth:`to_wire` refuses to send it
+    (CONTRACT §29.2, §32.2).
+    """
+
+    kind: AuditFindingKind | None = None
+    """What is wrong."""
+
+    row_id: str | None = None
+    """The audit row, for a finding about a row."""
+
+    sequence: int | None = None
+    """The number of the batch in its chain: the one that signed the row, or
+
+    the one the finding is about.
+    """
+
+    timestamp: str | None = None
+    """The time of the row, or of the batch."""
+
+
+AuditFindingKind = (
+    Literal[
+        "row_changed",
+        "row_deleted",
+        "row_inserted",
+        "batch_invalid",
+        "batch_unknown_key",
+        "batch_missing",
+        "batch_chain_broken",
+    ]
+    | str
+)
+"""What is wrong with the signed evidence over the audit log (TA-25).
+
+
+An **open** enum. The trailing ``| str`` is what makes a value this SDK's
+copy of the spec does not list validate instead of raising -- CONTRACT
+§27.11 rule 1. A bare ``Literal`` is validated strictly by pydantic, so the
+next value the server adds would fail the *whole* response it arrived in,
+taking down every record on the page over one field of one of them. The
+listed members stay in the annotation because they are what a reader needs;
+what the widening removes is the claim that nothing else can occur.
+"""
+
+
 class AuditLogEntry(ManagementModel):
     """``AuditLogEntry`` (generated from openapi.json)."""
 
@@ -523,6 +601,42 @@ taking down every record on the page over one field of one of them. The
 listed members stay in the annotation because they are what a reader needs;
 what the widening removes is the claim that nothing else can occur.
 """
+
+
+class AuditVerification(ManagementModel):
+    """The result of comparing a part of the audit log with its signatures
+    (TA-25). `axiam_core::audit_evidence` says what it proves and what not.
+    """
+
+    batches_verified: int | None = None
+    """Batches whose signature was checked and fits."""
+
+    findings: list[AuditFinding] | None = None
+    """What is wrong. Empty: nothing, in the part that was looked at."""
+
+    head: AuditChainHead | None = None
+    """``head``."""
+
+    next_cursor: str | None = None
+    """Where to go on: pass it as `cursor`, with the same range. Absent when
+
+    the range is done.
+    """
+
+    oldest_pending_at: str | None = None
+    """The time of the oldest of them."""
+
+    rows_aged_out: int | None = None
+    """Signed rows that retention deleted."""
+
+    rows_pending: int | None = None
+    """Rows not signed yet."""
+
+    rows_verified: int | None = None
+    """Rows that are what was signed."""
+
+    signing_enabled: bool | None = None
+    """Whether this server has a key and signs new rows."""
 
 
 AuthnRequestParamsMode = Literal["ignore", "honour"] | str
@@ -798,10 +912,13 @@ class CertificatePolicy(ManagementModel):
     """Certificate issuance constraints."""
 
     default_cert_validity_days: int
-    """``default_cert_validity_days``."""
+    """Validity of a certificate whose request names none, held to the cap."""
 
     max_cert_validity_days: int
-    """``max_cert_validity_days``."""
+    """The longest validity an issued certificate may have; it only lowers the
+
+    deployment's ceiling.
+    """
 
     server_cert_allowed_names: list[str] | None = None
     """The names a `Server` certificate may be issued for (S-7, DF-001): DNS
@@ -885,16 +1002,16 @@ what the widening removes is the claim that nothing else can occur.
 """
 
 
-CibaRequestSigningAlg = Literal["PS256", "ES256", "EdDSA"] | str
+CibaRequestSigningAlg = Literal["PS256", "ES256", "EdDSA", "ES384"] | str
 """The JWS algorithm a CIBA client signs its authentication requests with (CIBA
 
 Core §4 `backchannel_authentication_request_signing_alg`, §7.1.1).
 
-Exactly the three algorithms AXIAM verifies on any client-signed JWT
-(`axiam_oauth2::jose::PERMITTED_ALGORITHMS`): FAPI 2.0 §5.3.1.1's list. A
-registration naming anything else — `RS256`, `HS256`, `none` — is refused
-rather than stored, so no row can hold an algorithm the verifier would not
-honour (D-61).
+Exactly the algorithms AXIAM verifies on any client-signed JWT
+(`axiam_oauth2::jose::PERMITTED_ALGORITHMS`): FAPI 2.0 §5.3.1.1's list and
+ES384. A registration naming anything else — `RS256`, `HS256`, `none` — is
+refused rather than stored, so no row can hold an algorithm the verifier
+would not honour (D-61).
 
 An **open** enum. The trailing ``| str`` is what makes a value this SDK's
 copy of the spec does not list validate instead of raising -- CONTRACT
@@ -1262,8 +1379,11 @@ class CreateCertificateRequest(ManagementModel):
     issuer_ca_id: str
     """``issuer_ca_id``."""
 
-    key_algorithm: KeyAlgorithm
-    """``key_algorithm``."""
+    key_algorithm: KeyAlgorithm | None = None
+    """`EcdsaP384` when omitted. `Ed25519` can still be chosen, but NIST
+
+    disallows it for new signatures after 2027-12-31.
+    """
 
     metadata: Any | None = None
     """``metadata``."""
@@ -1299,8 +1419,11 @@ class CreateCertificateRequest(ManagementModel):
     erasure — matches on it.
     """
 
-    validity_days: int
-    """Validity duration in days."""
+    validity_days: int | None = None
+    """Validity duration in days, at most the tenant's cap. Without it the
+
+    tenant's `default_cert_validity_days` applies, held to that cap.
+    """
 
 
 class CreateFederationConfigRequest(ManagementModel):
@@ -1370,6 +1493,19 @@ class CreateFederationConfigRequest(ManagementModel):
 
     **Secret.** Redacted from every string, log and JSON rendering; call
     ``.get_secret_value()`` to read it.
+    """
+
+    extra_acs_urls: list[str] | None = None
+    """SAML only: Assertion Consumer Service URLs outside AXIAM that the
+
+    signed-in link (`/api/v1/federation/saml/authn-request`) may use,
+    compared exactly. The server's own ACS URL needs no entry.
+    """
+
+    idp_entity_id: str | None = None
+    """SAML only: the IdP's entity ID, which the `Issuer` of its responses has
+
+    to equal. Omitted, it is taken from the metadata at the first sign-in.
     """
 
     idp_metadata_signing_cert_pem: str | None = None
@@ -1578,6 +1714,7 @@ class CreateNotificationRuleRequest(ManagementModel):
                 "service_account_created",
                 "service_account_deleted",
                 "scim_delivery_failed",
+                "audit_signing_failed",
             }
         ),
     }
@@ -1662,12 +1799,12 @@ class CreateOAuth2ClientRequest(ManagementModel):
     """
 
     backchannel_authentication_request_signing_alg: str | None = None
-    """G-7 — CIBA Core §4: `PS256`, `ES256` or `EdDSA`. When set, every
+    """G-7 — CIBA Core §4: `PS256`, `ES256`, `EdDSA` or `ES384`. When set,
 
-    backchannel authentication request must be a signed `request` JWT under
-    this algorithm, verified against `jwks` or `jwks_uri` (exactly one is
-    required; an inline `jwks` must hold a key of the algorithm). Required
-    for a `fapi2` client holding the CIBA grant.
+    every backchannel authentication request must be a signed `request` JWT
+    under this algorithm, verified against `jwks` or `jwks_uri` (exactly one
+    is required; an inline `jwks` must hold a key of the algorithm).
+    Required for a `fapi2` client holding the CIBA grant.
     """
 
     backchannel_client_notification_endpoint: str | None = None
@@ -1752,6 +1889,15 @@ class CreateOAuth2ClientRequest(ManagementModel):
 
     grant_types: list[str]
     """Grant types this client is authorized to use."""
+
+    id_token_signed_response_alg: str | None = None
+    """#1109 — OIDC Dynamic Client Registration §2: the algorithm of this
+
+    client's ID and logout tokens, `EdDSA` or `ES384`. `400` unless a key of
+    this deployment signs it (`id_token_signing_alg_values_supported`). Omit
+    for the deployment's own choice. When the deployment later stops signing
+    it, the client's grants are refused with `unauthorized_client`.
+    """
 
     jwks: str | None = None
     """RFC 7591 §2 — the client's public key set, inline, for
@@ -1848,7 +1994,7 @@ class CreatePermissionRequest(ManagementModel):
     """``CreatePermissionRequest`` (generated from openapi.json)."""
 
     action: str
-    """``action``."""
+    """At most 256 bytes of UTF-8."""
 
     description: str
     """``description``."""
@@ -1867,8 +2013,11 @@ class CreatePgpKeyRequest(ManagementModel):
     (CONTRACT §29.2, §32.2).
     """
 
-    algorithm: PgpKeyAlgorithm
-    """``algorithm``."""
+    algorithm: PgpKeyAlgorithm | None = None
+    """`Rsa4096` when omitted. `Ed25519` can still be chosen, but NIST
+
+    disallows it for new signatures after 2027-12-31.
+    """
 
     email: str
     """Email for the OpenPGP User ID."""
@@ -1973,7 +2122,12 @@ class CreateRoleRequest(ManagementModel):
     """``description``."""
 
     is_global: bool
-    """``is_global``."""
+    """A global role applies to every resource, whatever resource its
+
+    assignment names: in the tenant it is assigned in and, assigned in the
+    organization scope, in every tenant of the organization that the
+    assignment's `tenant_scope` admits.
+    """
 
     name: str
     """``name``."""
@@ -2058,7 +2212,7 @@ class CreateScopeRequest(ManagementModel):
     """``description``."""
 
     name: str
-    """``name``."""
+    """At most 256 bytes of UTF-8."""
 
 
 class CreateServiceAccountRequest(ManagementModel):
@@ -2403,6 +2557,7 @@ class EmailTemplateView(ManagementModel):
                 "federation_link_invitation",
                 "federation_unlinked",
                 "password_changed",
+                "sign_in_factor_changed",
             }
         ),
         "source": frozenset({"tenant", "organization", "builtin"}),
@@ -2455,18 +2610,16 @@ class EmailVerificationPolicy(ManagementModel):
     """Email verification requirements."""
 
     email_verification_grace_period_hours: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Hours an unverified account may still sign in with a password, never
 
-    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-    applies.
+    above the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
     """
 
     email_verification_required: bool
-    """Stored and returned by the settings API, but not read by the server:
+    """Whether password sign-in refuses an unverified account once the grace
 
-    password sign-in refuses an unverified account after the deployment's
-    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-    says.
+    period has passed.
     """
 
 
@@ -2485,6 +2638,36 @@ class EncryptedExport(ManagementModel):
 
     recipient_key_id: str
     """``recipient_key_id``."""
+
+
+class FactorProof(ManagementModel):
+    """Proof of a second factor the account already has: either `totp_code`, or
+    `state_token` and `response`.
+
+    Every field is optional, so this is a **sparse** body: what you leave
+    out is left unchanged, and is omitted from the wire request entirely
+    rather than sent as ``null`` (§27.4 rule 5).
+    """
+
+    response: dict[str, Any] | None = None
+    """The authenticator's answer to that challenge."""
+
+    state_token: SecretStr | None = None
+    """The `state_token` of `POST /api/v1/auth/webauthn/step-up/start`.
+
+
+    **Secret.** Redacted from every string, log and JSON rendering; call
+    ``.get_secret_value()`` to read it.
+    """
+
+    totp_code: SecretStr | None = None
+    """A code of the account's authenticator app. Each works once, so the one
+
+    used to sign in does not.
+
+    **Secret.** Redacted from every string, log and JSON rendering; call
+    ``.get_secret_value()`` to read it.
+    """
 
 
 FailurePolicy = Literal["fail_closed", "fail_open"] | str
@@ -2559,6 +2742,15 @@ class FederationConfigResponse(ManagementModel):
     enabled: bool
     """``enabled``."""
 
+    enforce_idp_issuer: bool | None = None
+    """SAML only: whether a response with another issuer is refused. `false`
+
+    for a provider from before 1.10.0 until it is turned on.
+    """
+
+    extra_acs_urls: list[str] | None = None
+    """SAML only: the ACS URLs outside AXIAM the signed-in link may use."""
+
     has_bundled_mark: bool
     """Whether AXIAM ships this provider's own mark. When true the button uses
 
@@ -2568,6 +2760,9 @@ class FederationConfigResponse(ManagementModel):
 
     id: str
     """``id``."""
+
+    idp_entity_id: str | None = None
+    """SAML only: the IdP's entity ID; `null` until the metadata was fetched."""
 
     idp_metadata_signing_cert_pem: str | None = None
     """SAML only: the certificate the IdP's metadata must be signed with
@@ -2624,6 +2819,15 @@ class FederationConfigResponse(ManagementModel):
 
     `effective_scopes`.
     """
+
+    shared_callback_url: bool | None = None
+    """Whether the provider returns the browser to the callback URL that
+
+    providers from before 1.10.0 share, instead of to its own.
+    """
+
+    shared_callback_url_available: bool | None = None
+    """Whether `shared_callback_url` may be turned on."""
 
     tenant_id: str
     """``tenant_id``."""
@@ -3046,6 +3250,13 @@ class GrantScopeConsent(ManagementModel):
     client_id: str
     """The relying party the claims would be released to."""
 
+    resource: str | None = None
+    """The RFC 8707 `resource` of the authorization request, if it names one.
+
+    Recorded for a self-registered client only, whose consent covers that
+    target and no other.
+    """
+
     scopes: list[str]
     """The sensitive scopes being consented to. Order does not matter; the
 
@@ -3195,7 +3406,10 @@ class IssueSamlIdpCredential(ManagementModel):
     """The slot to fill; it must be empty."""
 
     validity_days: int | None = None
-    """1 to 730, default 365; never beyond the CA's own expiry."""
+    """1 to 730, default 365, both lowered by the tenant's certificate
+
+    settings; never beyond the CA's own expiry.
+    """
 
 
 KeyAlgorithm = Literal["Rsa4096", "Ed25519", "EcdsaP384", "EcdsaP521"] | str
@@ -3432,9 +3646,9 @@ class MfaPolicy(ManagementModel):
     """Multi-factor authentication policy."""
 
     mfa_challenge_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
 
-    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
     """
 
     mfa_enforced: bool
@@ -3787,6 +4001,7 @@ NotificationEventType = (
         "service_account_created",
         "service_account_deleted",
         "scim_delivery_failed",
+        "audit_signing_failed",
     ]
     | str
 )
@@ -3807,10 +4022,7 @@ class NotificationPolicy(ManagementModel):
     """Admin notification preferences."""
 
     admin_notifications_enabled: bool
-    """Stored and returned by the settings API, but not read by the server: the
-
-    tenant's notification rules decide what is mailed.
-    """
+    """Whether the tenant's notification rules send mail."""
 
 
 class NotificationRuleResponse(ManagementModel):
@@ -3837,6 +4049,7 @@ class NotificationRuleResponse(ManagementModel):
                 "service_account_created",
                 "service_account_deleted",
                 "scim_delivery_failed",
+                "audit_signing_failed",
             }
         ),
     }
@@ -3932,8 +4145,11 @@ class OAuth2ClientResponse(ManagementModel):
 
     _OPEN_ENUM_FIELDS: ClassVar[dict[str, frozenset[str]]] = {
         "authn_request_params": frozenset({"ignore", "honour"}),
-        "backchannel_authentication_request_signing_alg": frozenset({"PS256", "ES256", "EdDSA"}),
+        "backchannel_authentication_request_signing_alg": frozenset(
+            {"PS256", "ES256", "EdDSA", "ES384"}
+        ),
         "backchannel_token_delivery_mode": frozenset({"poll", "ping"}),
+        "id_token_signed_response_alg": frozenset({"EdDSA", "ES384"}),
         "managed_by": frozenset({"admin", "dcr", "cimd"}),
         "profile": frozenset({"standard", "fapi2"}),
         "token_endpoint_auth_method": frozenset(
@@ -4004,6 +4220,9 @@ class OAuth2ClientResponse(ManagementModel):
 
     id: str
     """``id``."""
+
+    id_token_signed_response_alg: TokenSigningAlg | None = None
+    """``id_token_signed_response_alg``."""
 
     jwks: str | None = None
     """X5.1 — echoed so an operator can confirm which key source is registered.
@@ -4135,6 +4354,9 @@ class OidcAuthorizeRequest(ManagementModel):
     ``.get_secret_value()`` to read it.
     """
 
+    factor_proof: FactorProof | None = None
+    """``factor_proof``."""
+
     nonce: str
     """Nonce for replay protection (generated by the caller). Ignored: the
 
@@ -4174,11 +4396,23 @@ class OidcAuthorizeResponse(ManagementModel):
 class OidcCallbackRequest(ManagementModel):
     """``OidcCallbackRequest`` (generated from openapi.json)."""
 
+    callback_config_id: str | None = None
+    """The provider id at the end of the callback path the browser came back to
+
+    (T-65). Required when the provider has a callback URL of its own.
+    """
+
     code: str
     """Authorization code returned by the external IdP."""
 
     config_id: str
     """ID of the federation config used in the authorization request."""
+
+    iss: str | None = None
+    """The `iss` parameter of the provider's answer (RFC 9207), as received.
+
+    Required when the provider announces that it sends it.
+    """
 
     nonce: str
     """Client-supplied nonce (SECHRD-07/D-04: retained for backward
@@ -5325,7 +5559,12 @@ class Role(ManagementModel):
     """``id``."""
 
     is_global: bool
-    """Global roles grant permissions across all resources."""
+    """A global role applies to every resource, whatever resource its
+
+    assignment names: in the tenant it is assigned in and, assigned in the
+    organization scope, in every tenant of the organization that the
+    assignment's `tenant_scope` admits.
+    """
 
     name: str
     """``name``."""
@@ -6582,16 +6821,13 @@ class SetOrgSettings(ManagementModel):
     """
 
     access_token_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new access tokens, at least 60 seconds and never above the
 
-    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
     """
 
     admin_notifications_enabled: bool
-    """Stored and returned by the settings API, but not read by the server: the
-
-    tenant's notification rules decide what is mailed.
-    """
+    """Whether the tenant's notification rules send mail."""
 
     cimd: CimdPolicy | None = None
     """T21.5 — defaulted, so an API client written before this task lands on
@@ -6625,18 +6861,16 @@ class SetOrgSettings(ManagementModel):
     """``dynamic_registration``."""
 
     email_verification_grace_period_hours: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Hours an unverified account may still sign in with a password, never
 
-    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-    applies.
+    above the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
     """
 
     email_verification_required: bool
-    """Stored and returned by the settings API, but not read by the server:
+    """Whether password sign-in refuses an unverified account once the grace
 
-    password sign-in refuses an unverified account after the deployment's
-    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-    says.
+    period has passed.
     """
 
     external_client_allowed_resources: list[str] | None = None
@@ -6661,9 +6895,9 @@ class SetOrgSettings(ManagementModel):
     """``max_lockout_duration_secs``."""
 
     mfa_challenge_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
 
-    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
     """
 
     mfa_enforced: bool
@@ -6694,9 +6928,9 @@ class SetOrgSettings(ManagementModel):
     """
 
     refresh_token_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new refresh tokens and sessions, at least 60 seconds and
 
-    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    never above the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
     """
 
     require_digits: bool
@@ -6807,8 +7041,8 @@ class SignCertificateCsrRequest(ManagementModel):
     user_id: str | None = None
     """See [`CreateCertificateRequest::user_id`]."""
 
-    validity_days: int
-    """Validity duration in days."""
+    validity_days: int | None = None
+    """See [`CreateCertificateRequest::validity_days`]."""
 
 
 class SignIntermediateCsrRequest(ManagementModel):
@@ -7223,6 +7457,7 @@ TemplateKind = (
         "federation_link_invitation",
         "federation_unlinked",
         "password_changed",
+        "sign_in_factor_changed",
     ]
     | str
 )
@@ -7342,16 +7577,13 @@ class TenantSettingsOverride(ManagementModel):
     """
 
     access_token_lifetime_secs: int | None = None
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new access tokens, at least 60 seconds and never above the
 
-    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
     """
 
     admin_notifications_enabled: bool | None = None
-    """Stored and returned by the settings API, but not read by the server: the
-
-    tenant's notification rules decide what is mailed.
-    """
+    """Whether the tenant's notification rules send mail."""
 
     cimd: CimdPolicy | None = None
     """``cimd``."""
@@ -7384,18 +7616,16 @@ class TenantSettingsOverride(ManagementModel):
     """``dynamic_registration``."""
 
     email_verification_grace_period_hours: int | None = None
-    """Stored and returned by the settings API, but not read by the server: the
+    """Hours an unverified account may still sign in with a password, never
 
-    deployment's `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`
-    applies.
+    above the deployment's
+    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`.
     """
 
     email_verification_required: bool | None = None
-    """Stored and returned by the settings API, but not read by the server:
+    """Whether password sign-in refuses an unverified account once the grace
 
-    password sign-in refuses an unverified account after the deployment's
-    `AXIAM__AUTH__EMAIL_VERIFICATION_GRACE_PERIOD_HOURS`, whatever this
-    says.
+    period has passed.
     """
 
     external_client_allowed_resources: list[str] | None = None
@@ -7420,9 +7650,9 @@ class TenantSettingsOverride(ManagementModel):
     """``max_lockout_duration_secs``."""
 
     mfa_challenge_lifetime_secs: int | None = None
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of MFA and WebAuthn challenges, at least 60 seconds and never
 
-    deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS` applies.
+    above the deployment's `AXIAM__AUTH__MFA_CHALLENGE_LIFETIME_SECS`.
     """
 
     mfa_enforced: bool | None = None
@@ -7447,9 +7677,9 @@ class TenantSettingsOverride(ManagementModel):
     """``refresh_reuse_response``."""
 
     refresh_token_lifetime_secs: int | None = None
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new refresh tokens and sessions, at least 60 seconds and
 
-    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    never above the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
     """
 
     require_digits: bool | None = None
@@ -7606,16 +7836,34 @@ class TokenPolicy(ManagementModel):
     """Token lifetime configuration."""
 
     access_token_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new access tokens, at least 60 seconds and never above the
 
-    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS` applies.
+    deployment's `AXIAM__AUTH__ACCESS_TOKEN_LIFETIME_SECS`.
     """
 
     refresh_token_lifetime_secs: int
-    """Stored and returned by the settings API, but not read by the server: the
+    """Lifetime of new refresh tokens and sessions, at least 60 seconds and
 
-    deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS` applies.
+    never above the deployment's `AXIAM__AUTH__REFRESH_TOKEN_LIFETIME_SECS`.
     """
+
+
+TokenSigningAlg = Literal["EdDSA", "ES384"] | str
+"""A JWS algorithm AXIAM can sign its own tokens with (#1109).
+
+
+What a client may register as `id_token_signed_response_alg`, and what a key
+of the deployment signs: Ed25519 keys sign [`Self::EdDsa`], P-384 keys
+[`Self::Es384`], and neither the other.
+
+An **open** enum. The trailing ``| str`` is what makes a value this SDK's
+copy of the spec does not list validate instead of raising -- CONTRACT
+§27.11 rule 1. A bare ``Literal`` is validated strictly by pydantic, so the
+next value the server adds would fail the *whole* response it arrived in,
+taking down every record on the page over one field of one of them. The
+listed members stay in the annotation because they are what a reader needs;
+what the widening removes is the claim that nothing else can occur.
+"""
 
 
 UnknownAaguidAction = Literal["allow", "deny"] | str
@@ -7898,6 +8146,23 @@ class UpdateFederationConfigRequest(ManagementModel):
     enabled: bool | None = None
     """``enabled``."""
 
+    enforce_idp_issuer: bool | None = None
+    """SAML only: `true` refuses responses with another issuer than
+
+    `idp_entity_id`, for a provider from before 1.10.0. It cannot be turned
+    off again.
+    """
+
+    extra_acs_urls: list[str] | None = None
+    """SAML only: replaces the extra ACS URLs; see the create request."""
+
+    idp_entity_id: str | None = None
+    """SAML only: the IdP's entity ID. Explicit `null` clears it, and the next
+
+    fetch of the metadata fills it again; omitted leaves it. A change is
+    audited (`federation.identity_source_changed`).
+    """
+
     idp_metadata_signing_cert_pem: str | None = None
     """SAML only: the IdP metadata signing certificate (#530). Explicit `null`
 
@@ -7969,6 +8234,15 @@ class UpdateFederationConfigRequest(ManagementModel):
     """Scopes to request. Replaced wholesale; empty restores the per-kind
 
     default.
+    """
+
+    shared_callback_url: bool | None = None
+    """Migration flag for a provider from before 1.10.0: `true` keeps the
+
+    callback URL such providers share, `false` moves this one to its own,
+    which has to be registered at the provider first. `true` is refused for
+    a provider created since. A change is audited
+    (`federation.shared_callback_url_changed`).
     """
 
     token_endpoint: str | None = None
@@ -8044,6 +8318,7 @@ class UpdateNotificationRuleRequest(ManagementModel):
                 "service_account_created",
                 "service_account_deleted",
                 "scim_delivery_failed",
+                "audit_signing_failed",
             }
         ),
     }
@@ -8147,6 +8422,9 @@ class UpdateOAuth2ClientRequest(ManagementModel):
     grant_types: list[str] | None = None
     """``grant_types``."""
 
+    id_token_signed_response_alg: str | None = None
+    """#1109 — see the create DTO. `""` clears."""
+
     jwks: str | None = None
     """X5.1 — see the create DTO. `Some("")` clears, so a client can be
 
@@ -8225,7 +8503,7 @@ class UpdatePermissionRequest(ManagementModel):
     """
 
     action: str | None = None
-    """``action``."""
+    """At most 256 bytes of UTF-8."""
 
     description: str | None = None
     """``description``."""
@@ -8307,7 +8585,10 @@ class UpdateRole(ManagementModel):
     """``description``."""
 
     is_global: bool | None = None
-    """``is_global``."""
+    """Whether the role is global: see [`Role::is_global`]. It reaches every
+
+    tenant of the organization when assigned in the organization scope.
+    """
 
     name: str | None = None
     """``name``."""
@@ -8325,7 +8606,7 @@ class UpdateScopeRequest(ManagementModel):
     """``description``."""
 
     name: str | None = None
-    """``name``."""
+    """At most 256 bytes of UTF-8."""
 
 
 class UpdateServiceAccount(ManagementModel):
@@ -8790,7 +9071,10 @@ for _model in (
     AssignRoleToServiceAccountRequest,
     AssignRoleToUserRequest,
     AttributeMapping,
+    AuditChainHead,
+    AuditFinding,
     AuditLogEntry,
+    AuditVerification,
     BindCertificate,
     CaCertificate,
     Certificate,
@@ -8833,6 +9117,7 @@ for _model in (
     EmailVerificationPolicy,
     EncryptRequest,
     EncryptedExport,
+    FactorProof,
     FederationConfigResponse,
     FederationLinkInvitationResponse,
     FederationLinkResponse,

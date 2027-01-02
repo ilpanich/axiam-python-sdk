@@ -43,6 +43,7 @@ from axiam_sdk.management.manifest._plan import (
 )
 from axiam_sdk.management.manifest._spec import (
     UNSET,
+    GrantSpec,
     ManagementManifest,
     NetworkProfileSpec,
     NetworkSegmentSpec,
@@ -168,6 +169,8 @@ def _failed_outcome(err: Exception, step: Step) -> StepOutcome:
     :class:`_RebindFailed` additionally carries its restore attempt's
     outcome as structured fields (§27.6.1); every other failure leaves them
     ``None``, as before."""
+    if isinstance(err, _GrantLost):
+        return StepOutcome("failed", str(err), holds_neither=True)
     if isinstance(err, _RebindFailed):
         return StepOutcome(
             "failed",
@@ -233,6 +236,75 @@ class Resolved:
     carry the new one as its ``segment_version``."""
 
 
+@dataclass(frozen=True)
+class HeldGrant:
+    """What the server holds of one role → permission grant (§27.6.1 item 5)."""
+
+    effect: str
+    """``allow`` or ``deny``."""
+
+    scope_ids: tuple[str, ...] = ()
+    """The scopes the grant is narrowed to; empty is the whole resource."""
+
+
+def _held_grants(listing: list[models.ResolvedPermissionGrant]) -> dict[str, HeldGrant]:
+    """A role's grants, as ``list_permissions`` returned them, by permission id."""
+    return {g.permission.id: HeldGrant(g.effect, tuple(g.scope_ids)) for g in listing}
+
+
+def _plan_grant(
+    grant: GrantSpec, held: HeldGrant, resolved: Resolved, summary: str
+) -> tuple[str, dict[str, Any] | None]:
+    """The drift of one held grant against what the manifest states (§27.6.1 item 5): the
+    summary naming held and stated values, and the payload that replaces the grant, or ``None``
+    when nothing stated differs. An omitted member is silent, and the new grant carries the
+    held value."""
+    changes = []
+    effect = held.effect
+    if grant.effect is not None and grant.effect != held.effect:
+        changes.append(f"effect {held.effect!r} -> {grant.effect!r}")
+        effect = grant.effect
+    scope_keys = list(grant.scopes)
+    if scope_keys:
+        wanted = {resolved.scopes.get(key) for key in scope_keys}
+        if wanted != set(held.scope_ids):
+            changes.append(f"scopes {sorted(held.scope_ids)} -> {sorted(scope_keys)}")
+    if not changes:
+        return summary, None
+    payload = {"effect": effect, "scopes": scope_keys, "held_scope_ids": list(held.scope_ids)}
+    return f"{summary} ({', '.join(changes)})", payload
+
+
+def _grant_request(p: dict[str, Any], r: Resolved) -> models.GrantPermissionRequest:
+    """The grant a step asks for. Scopes the manifest is silent about are the held ones."""
+    return models.GrantPermissionRequest(
+        permission_id=r.permissions[p["permission"]],
+        effect=p["effect"],
+        scope_ids=[r.scopes[s] for s in p["scopes"]] or p.get("held_scope_ids", []),
+    )
+
+
+class _GrantLost(NetworkError):
+    """The old grant was revoked and the new one could not be made: the role holds neither."""
+
+    def __init__(self, cause: BaseException) -> None:
+        """Keep the grant's error in the message."""
+        super().__init__(
+            f"granting failed after the revoke: {cause}; the role now holds neither the old "
+            "nor the new grant"
+        )
+
+
+def _log_grant_lost(client: Any, role_id: str, permission_id: str) -> None:
+    """Log a cancelled re-grant that ended with the role holding neither; ids only."""
+    client._logger.error(
+        "axiam_sdk: apply was cancelled and a role grant was revoked without the new one: "
+        "role=%s permission=%s",
+        role_id,
+        permission_id,
+    )
+
+
 @dataclass
 class Snapshot:
     """The current state a plan is computed against."""
@@ -261,8 +333,8 @@ class Snapshot:
     an ambiguous ``name`` (the server enforces no uniqueness on it) can be
     detected before any write."""
 
-    role_grants: dict[str, list[str]] = field(default_factory=dict)
-    """Granted permission ids, keyed by role id."""
+    role_grants: dict[str, dict[str, HeldGrant]] = field(default_factory=dict)
+    """Held grants by permission id, keyed by role id."""
 
     role_user_bindings: dict[str, list[models.RoleUserAssignment]] = field(default_factory=dict)
     """The full role-side user-assignment listing, keyed by role id — not
@@ -635,12 +707,19 @@ def _compute(
 
     for role in manifest.roles:
         role_id = resolved.roles.get(role.key)
-        granted = snapshot.role_grants.get(role_id, []) if role_id else []
+        granted = snapshot.role_grants.get(role_id, {}) if role_id else {}
         for grant in role.grants:
             permission_id = resolved.permissions.get(grant.permission)
             summary = f"grant {grant.permission!r} to role {role.name!r}"
-            if permission_id is not None and permission_id in granted:
-                push("no-change", "role-grant", role.key, summary, Step("noop", role.key))
+            held = granted.get(permission_id) if permission_id is not None else None
+            if held is not None:
+                text, drift = _plan_grant(grant, held, resolved, summary)
+                if drift is None:
+                    push("no-change", "role-grant", role.key, text, Step("noop", role.key))
+                else:
+                    drift |= {"role": role.key, "permission": grant.permission}
+                    step = Step("regrant-permission", role.key, drift)
+                    push("update", "role-grant", role.key, text, step)
             else:
                 push(
                     "create",
@@ -1181,7 +1260,10 @@ def _wanted_group_ids(manifest: ManagementManifest, snapshot: Snapshot) -> list[
 
 def _status_of(step: Step) -> str:
     """``created``/``updated``/``removed``, from the step's own kind."""
-    if step.kind.startswith(("update", "replace")) or step.kind == "rebind-role":
+    if step.kind.startswith(("update", "replace")) or step.kind in (
+        "rebind-role",
+        "regrant-permission",
+    ):
         return "updated"
     if step.kind.startswith("remove-role"):
         return "removed"
@@ -1305,9 +1387,7 @@ class ManifestApi:
         for resource_id in _wanted_scope_resources(manifest, snapshot):
             snapshot.scopes[resource_id] = c.scopes.list(resource_id)
         for role_id in _wanted_role_ids(manifest, snapshot):
-            snapshot.role_grants[role_id] = [
-                g.permission.id for g in c.roles.list_permissions(role_id)
-            ]
+            snapshot.role_grants[role_id] = _held_grants(c.roles.list_permissions(role_id))
             snapshot.role_user_bindings[role_id] = c.roles.list_users(role_id)
             snapshot.role_group_bindings[role_id] = c.roles.list_groups(role_id)
             snapshot.role_service_account_bindings[role_id] = c.roles.list_service_accounts(role_id)
@@ -1390,14 +1470,9 @@ class ManifestApi:
                 models.UpdateRole(description=p["description"], is_global=p["is_global"]),
             )
         elif step.kind == "grant-permission":
-            c.roles.grant_permission(
-                r.roles[p["role"]],
-                models.GrantPermissionRequest(
-                    permission_id=r.permissions[p["permission"]],
-                    effect=p["effect"],
-                    scope_ids=[r.scopes[s] for s in p["scopes"]],
-                ),
-            )
+            c.roles.grant_permission(r.roles[p["role"]], _grant_request(p, r))
+        elif step.kind == "regrant-permission":
+            self._regrant(p, r)
         elif step.kind == "create-group":
             created_group = c.groups.create(
                 models.CreateGroupRequest(name=p["name"], description=p["description"])
@@ -1526,6 +1601,17 @@ class ManifestApi:
         else:  # pragma: no cover - every kind _compute emits is handled above.
             raise AssertionError(f"unknown manifest step {step.kind!r}")
         return None
+
+    def _regrant(self, p: dict[str, Any], r: Resolved) -> None:
+        """``regrant-permission`` (§27.6.1 item 5): revoke, then grant. A refused revoke
+        raises with the old grant in place; AXIAM's ``404`` counts as done."""
+        c = self._client
+        role_id, permission_id = r.roles[p["role"]], r.permissions[p["permission"]]
+        _unassigned(c.roles.revoke_permission, role_id, permission_id)
+        try:
+            c.roles.grant_permission(role_id, _grant_request(p, r))
+        except Exception as err:  # noqa: BLE001 — reported, not swallowed.
+            raise _GrantLost(err) from err
 
     def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
         """``rebind-role``: one scope's ``inherit`` changes, so unassign, then assign —
@@ -1729,9 +1815,7 @@ class AsyncManifestApi:
         for resource_id in _wanted_scope_resources(manifest, snapshot):
             snapshot.scopes[resource_id] = await c.scopes.list(resource_id)
         for role_id in _wanted_role_ids(manifest, snapshot):
-            snapshot.role_grants[role_id] = [
-                g.permission.id for g in await c.roles.list_permissions(role_id)
-            ]
+            snapshot.role_grants[role_id] = _held_grants(await c.roles.list_permissions(role_id))
             snapshot.role_user_bindings[role_id] = await c.roles.list_users(role_id)
             snapshot.role_group_bindings[role_id] = await c.roles.list_groups(role_id)
             snapshot.role_service_account_bindings[role_id] = await c.roles.list_service_accounts(
@@ -1816,14 +1900,9 @@ class AsyncManifestApi:
                 models.UpdateRole(description=p["description"], is_global=p["is_global"]),
             )
         elif step.kind == "grant-permission":
-            await c.roles.grant_permission(
-                r.roles[p["role"]],
-                models.GrantPermissionRequest(
-                    permission_id=r.permissions[p["permission"]],
-                    effect=p["effect"],
-                    scope_ids=[r.scopes[s] for s in p["scopes"]],
-                ),
-            )
+            await c.roles.grant_permission(r.roles[p["role"]], _grant_request(p, r))
+        elif step.kind == "regrant-permission":
+            await self._regrant(p, r)
         elif step.kind == "create-group":
             created_group = await c.groups.create(
                 models.CreateGroupRequest(name=p["name"], description=p["description"])
@@ -1954,6 +2033,41 @@ class AsyncManifestApi:
         else:  # pragma: no cover - every kind _compute emits is handled above.
             raise AssertionError(f"unknown manifest step {step.kind!r}")
         return None
+
+    async def _regrant(self, p: dict[str, Any], r: Resolved) -> None:
+        """Async twin of :meth:`ManifestApi._regrant`. Once the revoke has been sent, the
+        grant is attempted where cancelling the caller does not reach (§27.6.1 item 5)."""
+        c = self._client
+        role_id, permission_id = r.roles[p["role"]], r.permissions[p["permission"]]
+        request = _grant_request(p, r)
+        limit = c._session.deadline
+        revoke, cancelled = await _uncancelled(
+            lambda: _unassigned_async(c.roles.revoke_permission, role_id, permission_id), limit
+        )
+        if cancelled is None:
+            revoke.result()  # a refused revoke ends the step with the old grant in place
+        elif _refused(_failure(revoke)):
+            raise cancelled
+
+        async def grant() -> None:
+            """Grant the new shape."""
+            await c.roles.grant_permission(role_id, request)
+
+        if cancelled is None:
+            try:
+                await grant()
+            except asyncio.CancelledError as err:
+                granted, _ = await _restore_uncancelled(grant, limit)
+                if granted is not None and not isinstance(granted, ConflictError):
+                    _log_grant_lost(c, role_id, permission_id)
+                raise err
+            except Exception as err:  # noqa: BLE001 — reported, not swallowed.
+                raise _GrantLost(err) from err
+        else:
+            granted, _ = await _restore_uncancelled(grant, limit)
+            if granted is not None and not isinstance(granted, ConflictError):
+                _log_grant_lost(c, role_id, permission_id)
+            raise cancelled
 
     async def _rebind_role(self, p: dict[str, Any], r: Resolved) -> None:
         """Async twin of :meth:`ManifestApi._rebind_role`.

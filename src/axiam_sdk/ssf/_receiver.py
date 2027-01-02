@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import inspect
 import json
 import math
@@ -24,8 +25,6 @@ from urllib.parse import quote
 
 import httpx
 import jwt
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from jwt.algorithms import OKPAlgorithm
 from pydantic import SecretStr
 
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError, network_error_from_transport
@@ -33,6 +32,7 @@ from axiam_sdk._jwks import ACCEPTED_ALGORITHMS, is_usable_jwk
 from axiam_sdk._retry import retry_async, retry_sync, status_is_retryable
 from axiam_sdk._telemetry import SsfUnjudged, TelemetryDispatcher, UnjudgedCategory
 from axiam_sdk._time_claims import invalid_time_claim
+from axiam_sdk._url_policy import is_allowed_url, require_https
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._async_client import AsyncAxiamClient
@@ -108,8 +108,6 @@ _JWKS_LIFESPAN_SECONDS = 300.0
 #: (§32.7 step 4: "no more often than once a minute").
 _FORCED_REFETCH_MIN_INTERVAL_SECONDS = 60.0
 
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
 
 class SetFailureReason(str, Enum):
     """Why :meth:`SsfReceiver.verify_set` refused a SET (§32.7), one per step."""
@@ -121,7 +119,7 @@ class SetFailureReason(str, Enum):
     """``typ`` is not ``secevent+jwt`` / ``application/secevent+jwt`` (step 2)."""
 
     INVALID_KEY = "invalid_key"
-    """``alg`` not ``EdDSA``, no key for ``kid`` after one refetch, or a bad
+    """``alg`` not ``EdDSA``/``ES384``, no key for ``kid`` after one refetch, or a bad
     signature (steps 3-5)."""
 
     INVALID_ISSUER = "invalid_issuer"
@@ -262,6 +260,20 @@ class SsfPollResult:
     ``__cause__`` (§34.2 P3, contract 1.60)."""
 
 
+class SsfPollCancelled(asyncio.CancelledError):  # noqa: N818 - it is a cancellation
+    """:meth:`AsyncSsfReceiver.poll` was cancelled after it had judged some SETs (§32.7).
+
+    It is the cancellation itself, and propagates as one. :attr:`result` holds what was judged:
+    every event in it has its ``jti`` recorded, so process those events (and acknowledge them)
+    or they read as ``replayed`` when offered again.
+    """
+
+    def __init__(self, result: SsfPollResult) -> None:
+        """Carry the partial ``result``."""
+        super().__init__("ssf.poll was cancelled")
+        self.result = result
+
+
 class ReplayStore(Protocol):
     """Remembers the ``jti`` values already accepted, for step 9.
 
@@ -360,25 +372,21 @@ def _json_object(part: str) -> dict[str, Any] | None:
 
 
 def _check_url(label: str, url: str) -> str:
-    """``url`` if it is ``https``, or ``http`` on a loopback host (§6).
+    """``url``, a discovered address, if a request may go to it (§6).
 
     Raises:
         NetworkError: otherwise -- never a SET verdict.
     """
-    try:
-        parsed = httpx.URL(url)
-    except (httpx.InvalidURL, TypeError):
-        raise NetworkError(f"{label} is not an absolute URL") from None
-    scheme = parsed.scheme.lower()
-    if scheme == "https" or (scheme == "http" and parsed.host.lower() in _LOOPBACK_HOSTS):
-        return url
-    raise NetworkError(f"{label} must be an https URL (http only on a loopback host)")
+    if not is_allowed_url(url):
+        raise NetworkError(f"{label} must be an https URL (http only on a loopback host)")
+    return url
 
 
 @dataclass(frozen=True)
 class _Parsed:
     """A SET after steps 1-4's local part: what the key lookup needs."""
 
+    alg: str
     kid: str
     signing_input: bytes
     signature: bytes
@@ -430,6 +438,10 @@ class _ReceiverCore:
                 "jwks_uri",
                 "set exactly one of jwks_uri and discovery_url (CONTRACT.md §32.7)",
             )
+        if jwks_uri is not None:
+            require_https(jwks_uri, "jwks_uri")
+        if discovery_url is not None:
+            require_https(discovery_url, "discovery_url")
         self.base_url = base_url
         self.issuer = issuer
         self.audience = audience
@@ -483,13 +495,15 @@ class _ReceiverCore:
             "application/secevent+jwt",
         ):
             raise SetVerificationError(SetFailureReason.INVALID_TYPE, "typ is not secevent+jwt")
-        if header.get("alg") not in ACCEPTED_ALGORITHMS:
-            raise SetVerificationError(SetFailureReason.INVALID_KEY, "alg is not EdDSA")
+        alg = header.get("alg")
+        if alg not in ACCEPTED_ALGORITHMS:
+            raise SetVerificationError(SetFailureReason.INVALID_KEY, "alg is not EdDSA or ES384")
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise SetVerificationError(SetFailureReason.INVALID_KEY, "no kid")
         # `jwk` and `x5c` header members are never read (§32.9).
         return _Parsed(
+            alg=alg,
             kid=kid,
             signing_input=f"{parts[0]}.{parts[1]}".encode("ascii"),
             signature=signature,
@@ -595,9 +609,9 @@ class _ReceiverCore:
         """
         if key is None:
             raise SetVerificationError(SetFailureReason.INVALID_KEY, "no key for kid in the JWKS")
-        # Only an Ed25519 key verifies here: a JWK of another type under the
-        # right `kid` is a key this SET cannot have been signed with.
-        if not isinstance(key.key, Ed25519PublicKey) or not OKPAlgorithm().verify(
+        # The key decides the algorithm: a header naming another one than the key
+        # under its `kid` is a SET that key cannot have signed.
+        if parsed.alg != key.algorithm_name or not key.Algorithm.verify(
             parsed.signing_input, key.key, parsed.signature
         ):
             raise SetVerificationError(
@@ -723,6 +737,12 @@ class _ReceiverCore:
         sets = reply.get("sets")
         pairs = list(sets.items()) if isinstance(sets, dict) else []
         return pairs, reply.get("moreAvailable") is True
+
+
+def _retrieve(flight: asyncio.Task[None]) -> None:
+    """Take the failure of a fetch nobody waits for any more, so asyncio does not report it."""
+    if not flight.cancelled():
+        flight.exception()
 
 
 def _replayed() -> SetVerificationError:
@@ -896,10 +916,10 @@ class SsfReceiver:
         1. three base64url parts, a JSON header and payload [``malformed``];
         2. ``typ`` ``secevent+jwt`` or ``application/secevent+jwt``, any case
            [``invalid_type``];
-        3. ``alg`` exactly ``EdDSA`` [``invalid_key``];
+        3. ``alg`` ``EdDSA`` or ``ES384`` [``invalid_key``];
         4. the ``kid`` in the configured JWKS -- on a miss, one refetch, at
            most once a minute [``invalid_key``];
-        5. the Ed25519 signature [``invalid_key``];
+        5. the signature, with the algorithm of the key [``invalid_key``];
         6. ``iss`` equal to the configured issuer [``invalid_issuer``];
         7. ``aud`` equal to, or an array containing, the audience
            [``invalid_audience``];
@@ -1064,7 +1084,7 @@ class AsyncSsfReceiver:
         )
         self._store: ReplayStore | AsyncReplayStore = replay_store or MemoryReplayStore()
         self._provider = access_token_provider
-        self._lock: asyncio.Lock | None = None
+        self._flight: asyncio.Task[None] | None = None
 
     def __repr__(self) -> str:
         """The configuration, never the provider or a key."""
@@ -1091,20 +1111,33 @@ class AsyncSsfReceiver:
             core.note_failed_fetch()  # a failed fetch counts, cold fill included (P6)
             raise
 
+    async def _join_fetch(self, *, forced: bool) -> None:
+        """Wait for the one key fetch in flight, starting it if none runs.
+
+        The fetch belongs to the receiver: a caller that is cancelled stops neither it nor
+        the others that wait for it (§32.7).
+        """
+        flight = self._flight
+        if flight is None or flight.done() or flight.get_loop() is not asyncio.get_running_loop():
+            flight = self._flight = asyncio.ensure_future(self._fetch_jwks(forced=forced))
+            flight.add_done_callback(_retrieve)
+        await asyncio.shield(flight)
+
+    def _fetching(self) -> bool:
+        """Whether a key fetch is in flight."""
+        return self._flight is not None and not self._flight.done()
+
     async def _key_for(self, kid: str) -> jwt.PyJWK | None:
         """The key for ``kid``: cached, or after one forced refetch at most."""
-        if self._lock is None:
-            self._lock = asyncio.Lock()
-        async with self._lock:
-            core = self._core
-            if core.needs_fetch():
-                if not core.may_force():
-                    core.refuse_fetch_within_the_minute()
-                await self._fetch_jwks(forced=False)
-            assert core.keys is not None
-            if kid not in core.keys and core.may_force():
-                await self._fetch_jwks(forced=True)
-            return core.keys.get(kid)
+        core = self._core
+        if core.needs_fetch():
+            if not self._fetching() and not core.may_force():
+                core.refuse_fetch_within_the_minute()
+            await self._join_fetch(forced=False)
+        assert core.keys is not None
+        if kid not in core.keys and (self._fetching() or core.may_force()):
+            await self._join_fetch(forced=True)
+        return core.keys.get(kid)
 
     async def _judge(self, set_token: str, expected_jti: str | None) -> SecurityEvent:
         """Steps 1-8, the key lookup between them; the store is not asked."""
@@ -1137,6 +1170,48 @@ class AsyncSsfReceiver:
                 could not answer (its exception chained as ``__cause__``).
         """
         return await self._verify(set_token, None)
+
+    async def _record_whole(self, event: SecurityEvent, result: SsfPollResult) -> SecurityEvent:
+        """Step 9, finished even if the poll is cancelled meanwhile, so that a ``jti`` the
+        store takes is always returned."""
+        record = asyncio.ensure_future(self._record(event))
+        try:
+            return await asyncio.shield(record)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                result.events.append(await record)
+            raise
+
+    async def _judge_batch(
+        self, pairs: list[tuple[str, Any]], result: SsfPollResult
+    ) -> tuple[Exception | None, UnjudgedCategory | None]:
+        """Judge a poll's SETs into ``result``; return the first non-verdict failure."""
+        failure: Exception | None = None
+        category: UnjudgedCategory | None = None
+        for index, (jti, set_token) in enumerate(pairs):
+            if not isinstance(set_token, str):
+                result.refused.append(RefusedSet(jti, SetFailureReason.MALFORMED))
+                continue
+            try:
+                event = await self._judge(set_token, jti)
+            except SetVerificationError as refusal:
+                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
+                continue
+            except Exception as fetch:  # noqa: BLE001 - no verdict (§34.2 P1, P3)
+                failure, category = failure or fetch, category or "key_fetch"
+                result.unjudged.extend(key for key, _ in pairs[index:])
+                break
+            if failure is not None:  # the store failed earlier: ask it nothing more
+                result.unjudged.append(jti)
+                continue
+            try:
+                result.events.append(await self._record_whole(event, result))
+            except SetVerificationError as refusal:
+                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
+            except NetworkError as store:
+                failure, category = store, "replay_store"
+                result.unjudged.append(jti)
+        return failure, category
 
     async def poll(
         self,
@@ -1189,29 +1264,8 @@ class AsyncSsfReceiver:
             raise outcome
         pairs, more = core.poll_reply(outcome)
         result = SsfPollResult(more_available=more)
-        failure: Exception | None = None
-        category: UnjudgedCategory | None = None
-        for index, (jti, set_token) in enumerate(pairs):
-            if not isinstance(set_token, str):
-                result.refused.append(RefusedSet(jti, SetFailureReason.MALFORMED))
-                continue
-            try:
-                event = await self._judge(set_token, jti)
-            except SetVerificationError as refusal:
-                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
-                continue
-            except Exception as fetch:  # noqa: BLE001 - no verdict (§34.2 P1, P3)
-                failure, category = failure or fetch, category or "key_fetch"
-                result.unjudged.extend(key for key, _ in pairs[index:])
-                break
-            if failure is not None:  # the store failed earlier: ask it nothing more
-                result.unjudged.append(jti)
-                continue
-            try:
-                result.events.append(await self._record(event))
-            except SetVerificationError as refusal:
-                result.refused.append(RefusedSet(jti, refusal.set_failure_reason))
-            except NetworkError as store:
-                failure, category = store, "replay_store"
-                result.unjudged.append(jti)
+        try:
+            failure, category = await self._judge_batch(pairs, result)
+        except asyncio.CancelledError as cancelled:
+            raise SsfPollCancelled(result) from cancelled
         return _finish_poll(result, failure, category, self._client._telemetry)

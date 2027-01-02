@@ -91,6 +91,42 @@ class AuditListSystemFilter:
     """Filter on ``to``."""
 
 
+@dataclass(frozen=True)
+class AuditVerifyFilter:
+    """Optional filters for ``audit.verify``.
+
+    Six loose optional arguments is a call site a reader cannot check and a
+    refactor silently reorders, so they travel as one object.
+    """
+
+    from_: str | None = None
+    """Filter on ``from``."""
+
+    to: str | None = None
+    """Filter on ``to``."""
+
+    cursor: str | None = None
+    """Filter on ``cursor``."""
+
+
+@dataclass(frozen=True)
+class AuditVerifySystemFilter:
+    """Optional filters for ``audit.verify_system``.
+
+    Six loose optional arguments is a call site a reader cannot check and a
+    refactor silently reorders, so they travel as one object.
+    """
+
+    from_: str | None = None
+    """Filter on ``from``."""
+
+    to: str | None = None
+    """Filter on ``to``."""
+
+    cursor: str | None = None
+    """Filter on ``cursor``."""
+
+
 def _call_list(
     client: _AxiamClientBase,
     scope: NamespaceScope,
@@ -143,6 +179,52 @@ def _call_list_system(
             "resource_id": (filter.resource_id if filter else None),
             "from": (filter.from_ if filter else None),
             "to": (filter.to if filter else None),
+        },
+    )
+
+
+def _call_verify(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    filter: AuditVerifyFilter | None = None,
+) -> ManagementCall:
+    """Build the ``audit.verify`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    return ManagementCall(
+        operation="audit.verify",
+        method="GET",
+        path_template="/api/v1/audit-logs/verify",
+        path="/api/v1/audit-logs/verify",
+        query={
+            "from": (filter.from_ if filter else None),
+            "to": (filter.to if filter else None),
+            "cursor": (filter.cursor if filter else None),
+        },
+    )
+
+
+def _call_verify_system(
+    client: _AxiamClientBase,
+    scope: NamespaceScope,
+    filter: AuditVerifySystemFilter | None = None,
+) -> ManagementCall:
+    """Build the ``audit.verify_system`` call.
+
+    Shared by the sync and async handles so the path, query and body are
+    decided in exactly one place.
+    """
+    return ManagementCall(
+        operation="audit.verify_system",
+        method="GET",
+        path_template="/api/v1/audit-logs/system/verify",
+        path="/api/v1/audit-logs/system/verify",
+        query={
+            "from": (filter.from_ if filter else None),
+            "to": (filter.to if filter else None),
+            "cursor": (filter.cursor if filter else None),
         },
     )
 
@@ -211,6 +293,25 @@ class AuditApi:
         """
         return collect_pages(start, lambda p: self.list_system(filter, p))
 
+    def verify(self, filter: AuditVerifyFilter | None = None) -> models.AuditVerification:
+        """``GET /api/v1/audit-logs/verify``"""
+        raw = send_management(
+            self._client,
+            _call_verify(self._client, self._scope, filter),
+        )
+        return decode("audit.verify", models.AuditVerification.model_validate, raw)
+
+    def verify_system(
+        self,
+        filter: AuditVerifySystemFilter | None = None,
+    ) -> models.AuditVerification:
+        """``GET /api/v1/audit-logs/system/verify``"""
+        raw = send_management(
+            self._client,
+            _call_verify_system(self._client, self._scope, filter),
+        )
+        return decode("audit.verify_system", models.AuditVerification.model_validate, raw)
+
 
 class AsyncAuditApi:
     """The ``audit`` namespace handle, async form.
@@ -275,3 +376,22 @@ class AsyncAuditApi:
         wasted request rather than an unbounded loop.
         """
         return await collect_pages_async(start, lambda p: self.list_system(filter, p))
+
+    async def verify(self, filter: AuditVerifyFilter | None = None) -> models.AuditVerification:
+        """``GET /api/v1/audit-logs/verify``"""
+        raw = await send_management_async(
+            self._client,
+            _call_verify(self._client, self._scope, filter),
+        )
+        return decode("audit.verify", models.AuditVerification.model_validate, raw)
+
+    async def verify_system(
+        self,
+        filter: AuditVerifySystemFilter | None = None,
+    ) -> models.AuditVerification:
+        """``GET /api/v1/audit-logs/system/verify``"""
+        raw = await send_management_async(
+            self._client,
+            _call_verify_system(self._client, self._scope, filter),
+        )
+        return decode("audit.verify_system", models.AuditVerification.model_validate, raw)

@@ -7,6 +7,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The second factor** (contract 1.77, §5.2 rule 4, §24.1, §38.1 rule 20). `SecondFactorRequired`,
+  a sub-type of `AuthzError`, is raised for `403` `step_up_required` / `second_factor`; the client
+  stays signed in. `SecondFactorProof.totp(code)` or `.webauthn(state_token=, response=)` is the
+  new optional `factor_proof=` of `mfa_confirm`, `webauthn_register_finish`,
+  `users.delete_mfa_method`, `users.reset_mfa`, `start_provider_link` (both forms),
+  `unlink_provider` (both forms) and `accept_provider_link_offer`; the first four also take
+  `step_up_token=`. New operation `webauthn_step_up_start`. The generated
+  `FactorProof.totp_code` and `state_token` are `SecretStr`.
+- `parse_mailed_link(url)` reads a reset or confirmation link, token in the fragment or, from an
+  older server, the query (§25.4 rule 4). `UserInfo.email_verified` (§1.1 rule 5).
+- Contract 1.77 vendored: artifacts and the generated management layer (218 operations).
+- `callback_config_id=` and `iss=` on `sso_complete`, `sso_complete_oauth2`,
+  `complete_provider_link` and `complete_provider_link_step_up` (§12.1 rule 12e).
+
+### Security
+
+- **The session's organization and tenant id** (§27.4 rule 3, R-29). A management call that takes
+  one of them from the session goes out only under that session's credentials, and raises
+  `AuthError` locally if the session changed in between; `opaque_enrollment_for_self` does the same.
+  The tenant id now ends with its session on every handle, as the organization id did.
+- **Use after close** (§18.1 rule 4). Discovery, the token, UMA, introspection, revocation and
+  SSO start calls on a closed client opened a new connection or ended in `httpx`'s own error. Every
+  call that needs a transport now raises `NetworkError` and sends nothing.
+- **Limits of a check** (contract 1.77, §11.2 rule 15). A batch of more than 100 checks, or an
+  `action` or `scope` over 256 bytes, is refused before any request with `ValidationError`; the
+  server refused it anyway.
+- **A token that is not valid proves nothing** (contract 1.77, §10.3 rule 5).
+  `TokenValidation.verify_possession` and `TokenIntrospection.verify_possession` now raise
+  `AuthError` when `valid` / `active` is false; before, such an answer carried no `cnf` and was
+  accepted. Check `valid` / `active` in any case.
+- `IntrospectionResult` carries `cnf`, `aud` and `permissions` (§12.1), so a service that decides
+  on introspection can apply the binding rule and check the audience.
+- The session's headers (`X-Tenant-ID`, `X-Axiam-Tenant`, the bearer) go to the client's own
+  scheme, host **and port** only; before, the host name alone was compared.
+- A guard's `resource_metadata_url` exempts a path from authentication only when that path is
+  `/.well-known/oauth-protected-resource` or below it. The URL is announced as before.
+- The gRPC clients give each call a deadline of 30 s by default (`timeout=`; `None` sets none),
+  and a batch answer with another number of results than checks is a `NetworkError`.
+- `InMemoryJtiStore` sweeps expired entries at intervals instead of on every claim.
+
+- **Breaking. `https` only** (contract 1.77, §6). A non-loopback `http` address is now refused,
+  with no opt-out: the base URL, `jwks_url`, `jwks_uri`, `discovery_url` and the revocation feed at
+  construction (`ValueError`), a gRPC `http://` target likewise, and each discovered endpoint before
+  its first request (`AuthError`, or `NetworkError` for an SSF `jwks_uri`). `http` stays accepted
+  for `localhost`, `127.0.0.0/8` and `[::1]`. A gRPC `https://` target is opened as its host and
+  port, with TLS.
+
+- **`ES384` beside `EdDSA`** (contract 1.77, §12.4). Access tokens, ID tokens, logout tokens and
+  SSF SETs signed with a P-384 key now verify; each algorithm is accepted only with its own key
+  type, and JWKS entries of other types are skipped. DPoP proofs may use `ES384` with a P-384 key,
+  and a DPoP `jti` longer than 256 bytes is refused (§21.7.2).
+
+- **The revocation feed is fetched in the background** (contract 1.77, §10.4). A guard no longer
+  waits for a poll except the first, fetches never overlap, the held set ages out after the
+  document's `ttl`, three failures in a row are logged once, `Retry-After`, `ETag` and
+  `Cache-Control` are honoured, and a feed built without a client takes `custom_ca=` and keeps the
+  TLS 1.3 floor. `RevocationFeed.close()` is new.
+- **A cancelled SSF push or poll is no failed fetch** (contract 1.77, §32.7).
+  `AsyncSsfReceiver` runs one key fetch that survives a cancelled caller, and a cancelled `poll`
+  raises `SsfPollCancelled` carrying the events it had recorded.
+
+- **Unsigned messages no longer stop the reactor** (contract 1.77, §22.3, §22.10). A body with a
+  lone surrogate or deep nesting raised before the MAC check and left its delivery unsettled, so
+  ten of them filled the prefetch window. Every delivery is now settled whatever it holds, a
+  handler that hangs or ignores cancellation is abandoned after `timeout_ms`, and the MAC is
+  checked over the received bytes (a genuine event holding a number such as `1e-7` now verifies).
+  **Breaking.** An event of more than 1 MiB or 128 levels is refused. `verify_event` now also takes
+  the delivery body as `bytes`; pass bytes.
+
+- **The manifest sees drift of a role grant's `effect` and scopes** (contract 1.77, §27.6.1 item
+  5). Before, `plan` reported `no-change` and `apply` sent nothing when a role already held the
+  permission with another effect or a wider scope set. It now plans one `update` and applies it as
+  revoke, then grant; a grant that fails after the revoke is reported in the new
+  `StepOutcome.holds_neither`. Tenants with existing drift see real writes on the next `apply`.
+
+- **An overtaken `login_opaque` sends nothing more** (contract 1.77, §9 rule 9). After a `logout`,
+  a `close` or a newer sign-in adopted during `login/start`, neither `login/finish` nor the
+  password of the `optional` fallback is sent; before, the request went out and only its answer was
+  refused. `sso_complete`, `sso_complete_oauth2` and `sso_complete_handoff` on a closed client
+  raise `NetworkError` and send nothing.
+
+- `SECURITY.md` states how to report a vulnerability and which releases are supported.
+- CI: `grpcio-tools`, which regenerates the gRPC stubs in the publish job, is installed
+  from a hash-locked set (`ci/requirements-codegen.txt`).
+
 ## [1.9.0] - 2026-12-31
 
 ### Added

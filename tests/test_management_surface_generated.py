@@ -3380,9 +3380,7 @@ def test_certificates_generate() -> None:
             models.CreateCertificateRequest(
                 cert_type="User",
                 issuer_ca_id="11111111-1111-4111-8111-111111111111",
-                key_algorithm="Rsa4096",
                 subject="example",
-                validity_days=1,
             )
         )
 
@@ -3417,9 +3415,7 @@ async def test_certificates_generate_async() -> None:
             models.CreateCertificateRequest(
                 cert_type="User",
                 issuer_ca_id="11111111-1111-4111-8111-111111111111",
-                key_algorithm="Rsa4096",
                 subject="example",
-                validity_days=1,
             )
         )
 
@@ -3453,7 +3449,6 @@ def test_certificates_sign_csr() -> None:
                 cert_type="User",
                 csr_pem="example",
                 issuer_ca_id="11111111-1111-4111-8111-111111111111",
-                validity_days=1,
             )
         )
 
@@ -3488,7 +3483,6 @@ async def test_certificates_sign_csr_async() -> None:
                 cert_type="User",
                 csr_pem="example",
                 issuer_ca_id="11111111-1111-4111-8111-111111111111",
-                validity_days=1,
             )
         )
 
@@ -4187,9 +4181,7 @@ def test_pgp_keys_generate() -> None:
             },
         )
         client.pgp_keys.generate(
-            models.CreatePgpKeyRequest(
-                algorithm="Rsa4096", email="example", name="example", purpose="AuditSigning"
-            )
+            models.CreatePgpKeyRequest(email="example", name="example", purpose="AuditSigning")
         )
 
 
@@ -4215,9 +4207,7 @@ async def test_pgp_keys_generate_async() -> None:
             },
         )
         await client.pgp_keys.generate(
-            models.CreatePgpKeyRequest(
-                algorithm="Rsa4096", email="example", name="example", purpose="AuditSigning"
-            )
+            models.CreatePgpKeyRequest(email="example", name="example", purpose="AuditSigning")
         )
 
 
@@ -5038,6 +5028,8 @@ def test_federation_list_configs() -> None:
                         "created_at": "2026-08-26T00:00:00Z",
                         "effective_scopes": [],
                         "enabled": True,
+                        "enforce_idp_issuer": True,
+                        "extra_acs_urls": [],
                         "has_bundled_mark": True,
                         "id": "11111111-1111-4111-8111-111111111111",
                         "manages_accounts": True,
@@ -5052,6 +5044,8 @@ def test_federation_list_configs() -> None:
                         "provider": "example",
                         "provider_kind": "example",
                         "scopes": [],
+                        "shared_callback_url": True,
+                        "shared_callback_url_available": True,
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "token_exchange": {
                             "accepted_audiences": [],
@@ -5095,6 +5089,8 @@ async def test_federation_list_configs_async() -> None:
                         "created_at": "2026-08-26T00:00:00Z",
                         "effective_scopes": [],
                         "enabled": True,
+                        "enforce_idp_issuer": True,
+                        "extra_acs_urls": [],
                         "has_bundled_mark": True,
                         "id": "11111111-1111-4111-8111-111111111111",
                         "manages_accounts": True,
@@ -5109,6 +5105,8 @@ async def test_federation_list_configs_async() -> None:
                         "provider": "example",
                         "provider_kind": "example",
                         "scopes": [],
+                        "shared_callback_url": True,
+                        "shared_callback_url_available": True,
                         "tenant_id": "11111111-1111-4111-8111-111111111111",
                         "token_exchange": {
                             "accepted_audiences": [],
@@ -5149,6 +5147,8 @@ def test_federation_create_config() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5159,6 +5159,8 @@ def test_federation_create_config() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -5201,6 +5203,8 @@ async def test_federation_create_config_async() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5211,6 +5215,8 @@ async def test_federation_create_config_async() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -5252,6 +5258,8 @@ def test_federation_get_config() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5262,6 +5270,8 @@ def test_federation_get_config() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -5297,6 +5307,8 @@ async def test_federation_get_config_async() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5307,6 +5319,8 @@ async def test_federation_get_config_async() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -5341,6 +5355,8 @@ def test_federation_update_config() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5351,6 +5367,8 @@ def test_federation_update_config() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -5386,6 +5404,8 @@ async def test_federation_update_config_async() -> None:
                 "created_at": "2026-08-26T00:00:00Z",
                 "effective_scopes": [],
                 "enabled": True,
+                "enforce_idp_issuer": True,
+                "extra_acs_urls": [],
                 "has_bundled_mark": True,
                 "id": "11111111-1111-4111-8111-111111111111",
                 "manages_accounts": True,
@@ -5396,6 +5416,8 @@ async def test_federation_update_config_async() -> None:
                 "provider": "example",
                 "provider_kind": "example",
                 "scopes": [],
+                "shared_callback_url": True,
+                "shared_callback_url_available": True,
                 "tenant_id": "11111111-1111-4111-8111-111111111111",
                 "token_exchange": {
                     "accepted_audiences": [],
@@ -9767,6 +9789,88 @@ async def test_audit_list_system_async() -> None:
         await client.audit.list_system_all(None, PageRequest(limit=50))
 
 
+def test_audit_verify() -> None:
+    """``audit.verify`` -- GET /api/v1/audit-logs/verify."""
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/audit-logs/verify",
+            200,
+            {
+                "batches_verified": 1,
+                "findings": [],
+                "rows_aged_out": 1,
+                "rows_pending": 1,
+                "rows_verified": 1,
+                "signing_enabled": True,
+            },
+        )
+        client.audit.verify(None)
+
+
+@pytest.mark.asyncio
+async def test_audit_verify_async() -> None:
+    """``audit.verify`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/audit-logs/verify",
+            200,
+            {
+                "batches_verified": 1,
+                "findings": [],
+                "rows_aged_out": 1,
+                "rows_pending": 1,
+                "rows_verified": 1,
+                "signing_enabled": True,
+            },
+        )
+        await client.audit.verify(None)
+
+
+def test_audit_verify_system() -> None:
+    """``audit.verify_system`` -- GET /api/v1/audit-logs/system/verify."""
+    with with_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/audit-logs/system/verify",
+            200,
+            {
+                "batches_verified": 1,
+                "findings": [],
+                "rows_aged_out": 1,
+                "rows_pending": 1,
+                "rows_verified": 1,
+                "signing_enabled": True,
+            },
+        )
+        client.audit.verify_system(None)
+
+
+@pytest.mark.asyncio
+async def test_audit_verify_system_async() -> None:
+    """``audit.verify_system`` through the async handle."""
+    async with with_async_client() as (router, client):
+        mount_json(
+            router,
+            "GET",
+            "/api/v1/audit-logs/system/verify",
+            200,
+            {
+                "batches_verified": 1,
+                "findings": [],
+                "rows_aged_out": 1,
+                "rows_pending": 1,
+                "rows_verified": 1,
+                "signing_enabled": True,
+            },
+        )
+        await client.audit.verify_system(None)
+
+
 def test_privacy_request_export() -> None:
     """``privacy.request_export`` -- POST /api/v1/account/export."""
     with with_client() as (router, client):
@@ -10008,6 +10112,8 @@ async def test_platform_mds_refresh_async() -> None:
 EXERCISED = [
     "audit.list",
     "audit.list_system",
+    "audit.verify",
+    "audit.verify_system",
     "ca_certificates.generate",
     "ca_certificates.generate_signing_ca",
     "ca_certificates.get",
@@ -10227,10 +10333,10 @@ EXERCISED = [
 
 
 def test_generated_surface_covers_the_registry() -> None:
-    """§27.9: a partial regeneration must fail here, not ship 195 of 216.
+    """§27.9: a partial regeneration must fail here, not ship 195 of 218.
 
     Asserting the whole set rather than the count catches a regeneration
     that dropped one operation and gained another.
     """
     assert EXERCISED == expected_surface()
-    assert len(EXERCISED) == 216
+    assert len(EXERCISED) == 218

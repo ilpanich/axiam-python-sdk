@@ -25,6 +25,7 @@ from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
 from axiam_sdk._account import MfaEnrollment, PasswordResetContext
+from axiam_sdk._authz_limits import require_within_limits
 from axiam_sdk._ciba import (
     CIBA_SLOW_DOWN_INCREMENT_SECONDS,
     DEFAULT_CIBA_INTERVAL_SECONDS,
@@ -74,6 +75,7 @@ from axiam_sdk._federation_links import (
     ProviderLinkOffer,
     ProviderLinkStart,
     ProviderLinkStepUp,
+    callback_members,
 )
 from axiam_sdk._models import (
     AccessCheck,
@@ -116,6 +118,7 @@ from axiam_sdk._registration import (
     registration_request,
 )
 from axiam_sdk._retry import retry_async, status_is_retryable
+from axiam_sdk._second_factor import SecondFactorProof, proof_members
 from axiam_sdk._webauthn import (
     WebauthnChallenge,
     WebauthnCredential,
@@ -315,14 +318,18 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         The async twin of :meth:`AxiamClient.opaque_enrollment_for_self`; see
         that method for the full contract (CONTRACT.md §5.2.2 rule 2).
         """
-        if self._principal_tenant_id is None:
+        with self._session.lock:
+            tenant_id, epoch = self._principal_tenant_id, self._session.credential_epoch
+        if tenant_id is None:
             raise NetworkError(
                 "OPAQUE: no principal tenant is known yet — sign in before "
                 "building a registration record for your own password"
             )
-        return await self._enroll(password, self._principal_tenant_id)
+        return await self._enroll(password, tenant_id, epoch)
 
-    async def _enroll(self, password: str, principal_tenant_id: str | None) -> dict[str, Any]:
+    async def _enroll(
+        self, password: str, principal_tenant_id: str | None, epoch: int | None = None
+    ) -> dict[str, Any]:
         """The shared body of the two enrolment methods; they differ only in the
         tenant the record is sealed against."""
         from ._opaque import KsfParams, start_registration
@@ -335,6 +342,8 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
             OPAQUE_REGISTER_START_PATH,
             json=self._opaque_register_start_body(exchange.request, principal_tenant_id),
         )
+        if epoch is not None:
+            request.extensions.update(_send_mark.pinned_to(epoch))
         response = await self._rest_send_async(request)
         if response.status_code != httpx.codes.OK:
             raise self._opaque_start_error(response, "register/start")
@@ -403,6 +412,8 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         by :meth:`refresh`. Not called directly by SDK users; always routed
         through the single-flight guard so concurrent 401s collapse into
         one in-flight call (§9)."""
+        # A session ended since the caller asked is an AuthError, whatever ended it.
+        self._session.require_current(epoch)
         # The literal /api/v1/auth/refresh path is required so the
         # Path-scoped axiam_refresh cookie attaches (Pitfall 4).
         request = self._session.async_client.build_request(
@@ -490,6 +501,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         (often service-account) session.
         """
         self._ensure_open()
+        require_within_limits("check_access", [(action, scope)])
         # §17: consult the memo first. Disabled by default, in which case this
         # is one dict lookup that always misses.
         key = memo_key(action, resource_id, scope, subject_id, self._acting_tenant)
@@ -520,6 +532,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     async def batch_check(self, checks: list[AccessCheck]) -> list[AccessResult]:
         """``POST /api/v1/authz/check/batch`` (CONTRACT.md §1) — results
         returned in the same order as ``checks``."""
+        require_within_limits("batch_check", [(c.action, c.scope) for c in checks])
         body = {"checks": [c.model_dump(exclude_none=True) for c in checks]}
         wire = await self._authz_post_async(BATCH_CHECK_PATH, body, operation="batch_check")
         return decode("batch_check", lambda w: BatchCheckResult(**w).results, wire)
@@ -608,7 +621,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
         # Compared again immediately before the replay (§9 rule 8).
         self._session.require_current(epoch)
-        retry_request.extensions[EPOCH_EXTENSION] = epoch
+        retry_request.extensions.update(_send_mark.pinned_to(epoch))
         return await self._rest_send_async(retry_request)
 
     # ------------------------------------------------------------------
@@ -1612,14 +1625,24 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         return self._handle_sso_start_response(response)
 
     @changes_credentials
-    async def sso_complete(self, *, state: str, code: str) -> SsoCompleteResult:
+    async def sso_complete(
+        self,
+        *,
+        state: str,
+        code: str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oidc/callback`` (CONTRACT.md
         §12.1) — step 2 of upstream SSO: consumes the single-use ``state``,
         provisions or links the user, and establishes the session via
         ``Set-Cookie`` (§4 cookie jar). §12.4 does not apply here — no ID
         token ever reaches the SDK on the federation path."""
+        self._ensure_open()
         request = self._session.async_client.build_request(
-            "POST", SSO_CALLBACK_PATH, json={"state": state, "code": code}
+            "POST",
+            SSO_CALLBACK_PATH,
+            json={"state": state, "code": code, **callback_members(callback_config_id, iss)},
         )
         response = await self._rest_send_async(request)
         return self._handle_sso_complete_response(response)
@@ -1701,7 +1724,14 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         return self._handle_sso_start_oauth2_response(response)
 
     @changes_credentials
-    async def sso_complete_oauth2(self, *, state: str, code: str) -> SsoCompleteResult:
+    async def sso_complete_oauth2(
+        self,
+        *,
+        state: str,
+        code: str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
+    ) -> SsoCompleteResult:
         """``POST /api/v1/auth/federation/oauth2/callback`` (CONTRACT.md
         §12.1) — step 2 of a plain-OAuth2 login.
 
@@ -1715,8 +1745,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         just received — configuration and transport trust rather than
         cryptographic trust (§12.1 note 11).
         """
+        self._ensure_open()
         request = self._session.async_client.build_request(
-            "POST", SSO_OAUTH2_CALLBACK_PATH, json={"state": state, "code": code}
+            "POST",
+            SSO_OAUTH2_CALLBACK_PATH,
+            json={"state": state, "code": code, **callback_members(callback_config_id, iss)},
         )
         response = await self._rest_send_async(request)
         return self._handle_federation_session_response(response, "ssoCompleteOauth2")
@@ -1742,6 +1775,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         deliberately — telling them apart is not something a caller gets to
         do.
         """
+        self._ensure_open()
         request = self._session.async_client.build_request(
             "POST", SSO_HANDOFF_PATH, json={"code": code}
         )
@@ -1758,6 +1792,20 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
     # which is what lets a Python service be the relying party for a ceremony
     # a handset ran.
     # ------------------------------------------------------------------
+
+    async def webauthn_step_up_start(self) -> WebauthnChallenge:
+        """``POST /api/v1/auth/webauthn/step-up/start`` (contract 1.77, §24.1).
+
+        A challenge for a passkey or security key of the signed-in account. Run the
+        ceremony, then pass ``SecondFactorProof.webauthn(state_token=..., response=...)``
+        as ``factor_proof`` of the change. It signs nobody in and changes no session.
+        A ``401`` means no session, or no passkey or security key on the account.
+        """
+        self._ensure_open()
+        self._require_webauthn_session("webauthn_step_up_start")
+        request = self._session.async_client.build_request("POST", self._WA_STEP_UP_START)
+        response = await self._send_account_async(request)
+        return self._webauthn_challenge(response, "webauthn_step_up_start")
 
     async def webauthn_register_start(self) -> WebauthnChallenge:
         """``POST /api/v1/auth/webauthn/register/start`` (CONTRACT.md §24.1).
@@ -1784,6 +1832,8 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         credential_name: str,
         response: dict[str, Any] | str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> WebauthnCredential:
         """``POST /api/v1/auth/webauthn/register/finish`` (CONTRACT.md §24.1).
 
@@ -1796,7 +1846,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_webauthn_session("webauthn_register_finish")
         body = self._webauthn_register_finish_body(
-            state_token, credential_name, response, current_password
+            state_token, credential_name, response, current_password, step_up_token, factor_proof
         )
         request = self._session.async_client.build_request(
             "POST", self._WA_REGISTER_FINISH, json=body
@@ -1975,7 +2025,12 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         return self._mfa_enrollment(await self._send_account_async(request), "mfa_enroll")
 
     async def mfa_confirm(
-        self, *, totp_code: str, current_password: SecretStr | str | None = None
+        self,
+        *,
+        totp_code: str,
+        current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> bool:
         """``POST /api/v1/auth/mfa/confirm`` (CONTRACT.md §25.1) — activate the
         factor :meth:`mfa_enroll` offered.
@@ -1989,7 +2044,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request(
-            "POST", self._AC_MFA_CONFIRM, json=self._mfa_confirm_body(totp_code, current_password)
+            "POST",
+            self._AC_MFA_CONFIRM,
+            json=self._mfa_confirm_body(totp_code, current_password, step_up_token, factor_proof),
         )
         return self._mfa_confirmed(await self._rest_send_async(request))
 
@@ -2016,6 +2073,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         redirect_uri: str,
         current_password: SecretStr | str,
         invitation_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> ProviderLinkStart:
         """``POST /api/v1/users/me/federation-links/start`` (CONTRACT.md §38).
 
@@ -2034,13 +2092,18 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         body = self._link_start_body(
-            federation_config_id, redirect_uri, current_password, invitation_token
+            federation_config_id, redirect_uri, current_password, invitation_token, factor_proof
         )
         request = self._session.async_client.build_request("POST", self._FL_START, json=body)
         return self._parse_link_start(await self._rest_send_async(request))
 
     async def complete_provider_link(
-        self, *, state: str, code: SecretStr | str
+        self,
+        *,
+        state: str,
+        code: SecretStr | str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
     ) -> FederationLinkResult:
         """``POST /api/v1/users/me/federation-links/complete`` (CONTRACT.md §38).
 
@@ -2052,13 +2115,19 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         """
         self._ensure_open()
         self._require_signed_in()
-        body = self._link_complete_body(state, code)
+        body = self._link_complete_body(state, code, callback_config_id, iss)
         request = self._session.async_client.build_request("POST", self._FL_COMPLETE, json=body)
         return self._parse_link_result(
             await self._rest_send_async(request), "complete_provider_link"
         )
 
-    async def unlink_provider(self, *, link_id: str, current_password: SecretStr | str) -> None:
+    async def unlink_provider(
+        self,
+        *,
+        link_id: str,
+        current_password: SecretStr | str,
+        factor_proof: SecondFactorProof | None = None,
+    ) -> None:
         """``DELETE /api/v1/users/me/federation-links/{link_id}`` (CONTRACT.md §38).
 
         The password travels as a JSON body on the ``DELETE``. ``409`` means
@@ -2069,7 +2138,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         request = self._session.async_client.build_request(
             "DELETE",
             self._link_path(link_id),
-            json=self._link_unlink_body(current_password),
+            json=self._link_unlink_body(current_password, factor_proof),
         )
         self._parse_unlinked(await self._rest_send_async(request))
 
@@ -2097,7 +2166,12 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         )
 
     async def complete_provider_link_step_up(
-        self, *, state: str, code: SecretStr | str
+        self,
+        *,
+        state: str,
+        code: SecretStr | str,
+        callback_config_id: str | None = None,
+        iss: str | None = None,
     ) -> ProviderLinkStepUp:
         """``POST /api/v1/users/me/federation-links/step-up/complete`` (contract 1.75).
 
@@ -2107,7 +2181,9 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request(
-            "POST", self._FL_STEP_UP_COMPLETE, json=self._link_complete_body(state, code)
+            "POST",
+            self._FL_STEP_UP_COMPLETE,
+            json=self._link_complete_body(state, code, callback_config_id, iss),
         )
         return self._parse_step_up(await self._rest_send_async(request))
 
@@ -2118,26 +2194,31 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         redirect_uri: str,
         proof: LinkProof,
         invitation_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> ProviderLinkStart:
         """:meth:`start_provider_link` with a :class:`LinkProof` in place of the password
         (contract 1.75). Issued exactly once."""
         self._ensure_open()
         self._require_signed_in()
         body = self._link_proof_start_body(
-            federation_config_id, redirect_uri, proof, invitation_token
+            federation_config_id, redirect_uri, proof, invitation_token, factor_proof
         )
         request = self._session.async_client.build_request("POST", self._FL_START, json=body)
         return self._parse_link_start(
             await self._rest_send_async(request), "start_provider_link_with_proof"
         )
 
-    async def unlink_provider_with_proof(self, *, link_id: str, proof: LinkProof) -> None:
+    async def unlink_provider_with_proof(
+        self, *, link_id: str, proof: LinkProof, factor_proof: SecondFactorProof | None = None
+    ) -> None:
         """:meth:`unlink_provider` with a :class:`LinkProof` in place of the password
         (contract 1.75). Issued exactly once."""
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request(
-            "DELETE", self._link_path(link_id), json=proof._body()
+            "DELETE",
+            self._link_path(link_id),
+            json={**proof._body(), **proof_members(factor_proof=factor_proof)},
         )
         self._parse_unlinked(await self._rest_send_async(request), "unlink_provider_with_proof")
 
@@ -2166,7 +2247,11 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._parse_declined(await self._rest_send_async(request))
 
     async def accept_provider_link_offer(
-        self, *, offer: SecretStr | str, proof: LinkProof | None = None
+        self,
+        *,
+        offer: SecretStr | str,
+        proof: LinkProof | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> FederationLinkResult:
         """``POST /api/v1/users/me/federation-links/offer/complete`` (contract 1.75).
 
@@ -2180,7 +2265,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         self._ensure_open()
         self._require_signed_in()
         request = self._session.async_client.build_request(
-            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof)
+            "POST", self._FL_OFFER_COMPLETE, json=self._link_offer_body(offer, proof, factor_proof)
         )
         return self._parse_link_result(
             await self._rest_send_async(request), "accept_provider_link_offer"

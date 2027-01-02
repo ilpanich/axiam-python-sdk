@@ -85,6 +85,7 @@ from axiam_sdk._revocation_feed import RevocationFeed
 from axiam_sdk._session import build_trust_context, validate_custom_ca
 from axiam_sdk._telemetry import ConfigClamped, TelemetryDispatcher, TelemetryHook
 from axiam_sdk._time_claims import starts_in_the_future, unverified_invalid_time_claim
+from axiam_sdk._url_policy import require_https
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -151,18 +152,21 @@ RECOMMENDED_RESOURCE_SERVER_AUDIENCE = "axiam:user"
 
 #: CONTRACT.md §12.4 rule 1 (a): the algorithms this SDK accepts. Fixed at compile time, never
 #: configured and never read from a discovery document, a JWKS or a token.
-ACCEPTED_ALGORITHMS = ("EdDSA",)
+ACCEPTED_ALGORITHMS = ("EdDSA", "ES384")
+
+#: Each accepted algorithm is bound to one key type: ``(kty, crv)``.
+_KEY_ALGORITHMS = {("OKP", "Ed25519"): "EdDSA", ("EC", "P-384"): "ES384"}
 
 
 def is_usable_jwk(entry: Mapping[str, Any]) -> bool:
-    """§12.4 rule 1 (c): the key decides the algorithm. Its ``alg`` member, or ``EdDSA`` for an
-    ``OKP``/``Ed25519`` key that carries none, must be accepted and must fit the key type. A key
+    """§12.4 rule 1 (c): the key decides the algorithm, ``EdDSA`` for ``OKP``/``Ed25519`` and
+    ``ES384`` for ``EC``/``P-384``. An ``alg`` member, when present, must name exactly that. A key
     that fails this is skipped, and the other keys of the set keep working."""
-    return (
-        entry.get("kty") == "OKP"
-        and entry.get("crv") == "Ed25519"
-        and entry.get("alg", "EdDSA") in ACCEPTED_ALGORITHMS
-    )
+    kty, crv = entry.get("kty"), entry.get("crv")
+    if not isinstance(kty, str) or not isinstance(crv, str):
+        return False
+    algorithm = _KEY_ALGORITHMS.get((kty, crv))
+    return algorithm is not None and entry.get("alg", algorithm) == algorithm
 
 
 def expected_audiences(value: str | Sequence[str] | None) -> tuple[str, ...]:
@@ -562,7 +566,12 @@ class JwksVerifier:
         # Always a context the SDK owns (or the caller's validated one), never urllib's default:
         # the fetch must carry the §6.3 TLS 1.3 floor even with no custom CA.
         ssl_context = build_trust_context(trust)
-        resolved_jwks_url = jwks_url if jwks_url is not None else base_url.rstrip("/") + JWKS_PATH
+        require_https(base_url, "base_url")
+        resolved_jwks_url = (
+            require_https(jwks_url, "jwks_url")
+            if jwks_url is not None
+            else base_url.rstrip("/") + JWKS_PATH
+        )
         # The fetcher is only the HTTP transport. The cache lives below, because PyJWT's cache
         # drops the held set at its TTL and cannot keep it through a failed refresh, which is
         # exactly what §12.4 rule 2 (stale-if-error, bounded) requires.
@@ -688,7 +697,9 @@ class JwksVerifier:
         """
         header = jwt.get_unverified_header(token)
         if header.get("alg") not in ACCEPTED_ALGORITHMS:
-            raise ValueError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
+            raise ValueError(
+                f"unexpected alg {header.get('alg')!r}: only EdDSA and ES384 are accepted"
+            )
 
         signing_key = self._get_signing_key(token)
         if (name := unverified_invalid_time_claim(token)) is not None:
@@ -697,7 +708,7 @@ class JwksVerifier:
         return jwt.decode(
             token,
             signing_key.key,
-            algorithms=list(ACCEPTED_ALGORITHMS),
+            algorithms=[signing_key.algorithm_name],
             options={"require": ["sub"]},
         )
 
@@ -740,7 +751,7 @@ class JwksVerifier:
             ) from exc
         if header.get("alg") not in ACCEPTED_ALGORITHMS:
             raise AuthError(
-                "logout token validation failed (invalid_alg): only EdDSA is accepted",
+                "logout token validation failed (invalid_alg): only EdDSA and ES384 are accepted",
                 reason="invalid_alg",
             )
         # §12.7.3 rule 1 (contract 1.69): the key is selected by ``kid`` and by nothing else.
@@ -773,7 +784,7 @@ class JwksVerifier:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=list(ACCEPTED_ALGORITHMS),
+                algorithms=[signing_key.algorithm_name],
                 # No `require`: a logout token names `sid` OR `sub`, and which one
                 # is present is checked by the caller with its own message.
                 # `aud` is checked there too, so PyJWT's own audience check is off
@@ -853,7 +864,9 @@ class JwksVerifier:
         except PyJWTError as exc:
             raise AuthError("malformed token header") from exc
         if header.get("alg") not in ACCEPTED_ALGORITHMS:
-            raise AuthError(f"unexpected alg {header.get('alg')!r}: only EdDSA is accepted")
+            raise AuthError(
+                f"unexpected alg {header.get('alg')!r}: only EdDSA and ES384 are accepted"
+            )
 
         # Rule 10 (contract 1.68, N14): a header that names a ``typ`` must name
         # an access token. Absent ``typ`` is not rejected by this rule.
@@ -896,7 +909,7 @@ class JwksVerifier:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 signing_key.key,
-                algorithms=list(ACCEPTED_ALGORITHMS),
+                algorithms=[signing_key.algorithm_name],
                 leeway=self._clock_skew_seconds,
                 options=options,
                 issuer=self._expected_issuer,

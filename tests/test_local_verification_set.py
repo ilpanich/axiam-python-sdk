@@ -171,7 +171,7 @@ def test_alg_none_is_rejected_without_any_key_lookup(keypair, valid_claims) -> N
     """§10.1 rule 1: ``alg: none`` MUST be rejected without consulting a key."""
     _private_key, jwk_dict = keypair
     verifier, endpoint = _verifier(jwk_dict)
-    with pytest.raises(AuthError, match="only EdDSA is accepted"):
+    with pytest.raises(AuthError, match="only EdDSA and ES384 are accepted"):
         verifier.verify_access_token(_unsigned_alg_none(valid_claims), expected_tenant_id=_TENANT)
     assert endpoint.call_count == 0
 
@@ -187,7 +187,7 @@ def test_hs256_token_bearing_an_eddsa_kid_is_rejected_without_key_lookup(
     hs_token = jwt.encode(
         valid_claims, "not-really-a-secret-key-32-bytes!", algorithm="HS256", headers={"kid": _KID}
     )
-    with pytest.raises(AuthError, match="only EdDSA is accepted"):
+    with pytest.raises(AuthError, match="only EdDSA and ES384 are accepted"):
         verifier.verify_access_token(hs_token, expected_tenant_id=_TENANT)
     assert endpoint.call_count == 0
 

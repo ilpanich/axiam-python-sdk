@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the CONTRACT §27 management surface for the Python SDK.
 
-Reads ``management-registry.json`` (the 216 operations across 30 namespaces,
+Reads ``management-registry.json`` (the 218 operations across 30 namespaces,
 maintained in ``ilpanich/axiam`` and vendored here) plus ``openapi.json`` for the
 schemas those operations carry, and writes:
 
@@ -10,7 +10,7 @@ schemas those operations carry, and writes:
   namespace, in a sync and an async form;
 - ``src/axiam_sdk/management/ops/__init__.py`` — the accessors the clients mix in;
 - ``tests/test_management_surface_generated.py`` — one conformance case per
-  operation, plus the §27.9 assertion that all 216 are reached.
+  operation, plus the §27.9 assertion that all 218 are reached.
 
 Run with ``--check`` to verify the committed output is current; that is what CI
 runs, so a registry change that is not regenerated fails the build rather than
@@ -656,9 +656,13 @@ EXTRA_METHODS: dict[str, list[str]] = {
 }
 
 
+#: Secrets in nested schemas, which the registry (top-level fields only) does not name.
+NESTED_SENSITIVE = {"FactorProof": {"state_token", "totp_code"}}  # §5.2 rule 4
+
+
 def sensitive_map() -> dict[str, set[str]]:
-    """Which fields of which schemas carry a secret, per the registry."""
-    out: dict[str, set[str]] = {}
+    """Which fields of which schemas carry a secret, per the registry and §5.2."""
+    out: dict[str, set[str]] = {name: set(fields) for name, fields in NESTED_SENSITIVE.items()}
     for ns in REGISTRY["namespaces"].values():
         for op in ns["operations"].values():
             if op["request_schema"] and op["sensitive_request_fields"]:
@@ -768,6 +772,39 @@ NOT_IN_REPR = {
     ("AccountLockReport", name)
     for name in ("address_history", "current_email", "new_email", "old_email")
 } | {("AddressChange", name) for name in ("new_email", "old_email")}
+
+#: Response members that ``openapi.json`` lists as required and an older server
+#: omits: optional to a decoder, ``None`` when absent (CONTRACT §27.19).
+OPTIONAL_TO_DECODER = (
+    {
+        ("FederationConfigResponse", name)
+        for name in (
+            "enforce_idp_issuer",
+            "extra_acs_urls",
+            "shared_callback_url",
+            "shared_callback_url_available",
+        )
+    }
+    | {
+        ("FederationCallbackUrlsResponse", "provider_spa_callback_urls"),
+        ("RequestAuditHealth", "anonymous_dropped"),
+        ("AuditChainHead", "digest"),
+        ("AuditChainHead", "sequence"),
+        ("AuditChainHead", "signed_at"),
+        ("AuditFinding", "kind"),
+    }
+    | {
+        ("AuditVerification", name)
+        for name in (
+            "batches_verified",
+            "findings",
+            "rows_aged_out",
+            "rows_pending",
+            "rows_verified",
+            "signing_enabled",
+        )
+    }
+)
 
 
 def field_lines(
@@ -929,7 +966,7 @@ def emit_model_class(
             field_lines(
                 pname,
                 props[pname],
-                required=pname in required,
+                required=pname in required and (class_name, pname) not in OPTIONAL_TO_DECODER,
                 secret=pname in secrets,
                 explicit_null=(class_name, pname) in EXPLICIT_NULL_FIELDS,
                 hidden=(class_name, pname) in NOT_IN_REPR,
@@ -1376,6 +1413,8 @@ def operation_signature(
         args.append(("body", f"models.{pascal(op['request_schema'])}", ""))
     elif f"{namespace}.{opname}" in STEP_UP_OPS:
         args.append(("current_password", "SecretStr | str | None", "None"))
+        args.append(("step_up_token", "SecretStr | str | None", "None"))
+        args.append(("factor_proof", "SecondFactorProof | None", "None"))
     elif op["request_body"] == "untyped":
         args.append(("body", "Any", ""))
     fname = filter_name(namespace, opname, optional_q)
@@ -1405,7 +1444,7 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         name = p["name"]
         if name in implicit:
             fn = "resolve_org" if name == "org_id" else "resolve_tenant"
-            prelude.append(f'    {safe(name)} = {fn}(client, scope, "{canonical}")')
+            prelude.append(f'    {safe(name)}, session_epoch = {fn}(client, scope, "{canonical}")')
             route = route.replace(f"{{{name}}}", f"{{{safe(name)}}}")
         elif p.get("format") == "uuid":
             prelude.append(
@@ -1436,7 +1475,7 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
     if op["request_body"] == "schema":
         body_expr = "body.to_wire()"
     elif canonical in STEP_UP_OPS:
-        body_expr = "step_up_body(current_password)"
+        body_expr = "step_up_body(current_password, step_up_token, factor_proof)"
     elif op["request_body"] == "untyped":
         body_expr = "body"
     else:
@@ -1455,6 +1494,8 @@ def emit_call_builder(namespace: str, opname: str, op: dict[str, Any]) -> list[s
         lines.append(f"    _checks.{PRECHECKS[canonical]}(body)")
     lines.append("    return ManagementCall(")
     lines.append(f'        operation="{canonical}",')
+    if implicit:
+        lines.append("        session_epoch=session_epoch,")
     if op["response"]["kind"] == "bytes":
         lines.append("        raw=True,")
     if canonical in SECRET_URL_NOTES:
@@ -1746,6 +1787,8 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
         imports.append("")
     imports.append("    from axiam_sdk._async_client import AsyncAxiamClient")
     imports.append("    from axiam_sdk._client import AxiamClient, _AxiamClientBase")
+    if "SecondFactorProof" in rendered:
+        imports.append("    from axiam_sdk._second_factor import SecondFactorProof")
     imports.append("")
 
     header = [BANNER.rstrip("\n"), ""]
@@ -1763,7 +1806,7 @@ def emit_namespace(namespace: str, nsdef: dict[str, Any]) -> str:
 INDEX_DOC = '''"""One handle per §27 namespace, and the accessors that reach them.
 
 §27.2 makes this namespacing normative rather than stylistic: nineteen namespaces
-have a ``list`` and nineteen a ``get``, so flattening 216 operations onto the
+have a ``list`` and nineteen a ``get``, so flattening 218 operations onto the
 client would need a disambiguating prefix invented once per operation -- and
 would bury the eight §1 methods most callers actually want under twenty times
 as many they do not.
@@ -2155,7 +2198,7 @@ def emit_test() -> str:
     out.append("def test_generated_surface_covers_the_registry() -> None:")
     out.extend(
         docstring(
-            "§27.9: a partial regeneration must fail here, not ship 195 of 216.\n\nAsserting "
+            "§27.9: a partial regeneration must fail here, not ship 195 of 218.\n\nAsserting "
             "the whole set rather than the count catches a regeneration that dropped one "
             "operation and gained another.",
             "    ",

@@ -19,7 +19,8 @@ import grpc
 import grpc.aio
 from pydantic import SecretStr
 
-from axiam_sdk._errors import AuthError, error_from_grpc_status
+from axiam_sdk._authz_limits import require_within_limits
+from axiam_sdk._errors import AuthError, NetworkError, error_from_grpc_status
 from axiam_sdk._models import (
     AccessResult,
     RptPermission,
@@ -29,7 +30,12 @@ from axiam_sdk._models import (
     UserInfo,
 )
 from axiam_sdk._send_mark import Mark, refreshing_for
-from axiam_sdk.grpc._interceptor import AsyncAuthInterceptor, SyncAuthInterceptor
+from axiam_sdk._url_policy import grpc_target
+from axiam_sdk.grpc._interceptor import (
+    DEFAULT_TIMEOUT_SECONDS,
+    AsyncAuthInterceptor,
+    SyncAuthInterceptor,
+)
 from axiam_sdk.grpc._tls import build_channel_credentials
 from axiam_sdk.grpc.gen import (
     authorization_pb2,
@@ -114,6 +120,7 @@ def _to_user_info(response: userinfo_pb2.GetUserInfoResponse) -> UserInfo:
         tenant_id=response.tenant_id,
         org_id=response.org_id,
         email=response.email if response.HasField("email") else None,
+        email_verified=response.email_verified if response.HasField("email_verified") else None,
         preferred_username=(
             response.preferred_username if response.HasField("preferred_username") else None
         ),
@@ -193,6 +200,21 @@ def _to_introspection(response: token_pb2.IntrospectTokenResponse) -> TokenIntro
     )
 
 
+def _to_decisions(
+    response: authorization_pb2.BatchCheckAccessResponse, asked: int
+) -> list[AccessResult]:
+    """One decision per check, in order; any other number of results answers nothing.
+
+    Raises:
+        NetworkError: the count differs from the number of checks sent.
+    """
+    if len(response.results) != asked:
+        raise NetworkError(
+            f"malformed batch answer: {len(response.results)} results for {asked} checks"
+        )
+    return [_to_decision(result) for result in response.results]
+
+
 class AuthzGrpcClient:
     """Sync (``grpcio``) authorization client for ``CheckAccess``/
     ``BatchCheckAccess`` (CONTRACT.md §1).
@@ -208,6 +230,7 @@ class AuthzGrpcClient:
         custom_ca: str | bytes | None = None,
         client_cert: str | bytes | None = None,
         client_key: str | bytes | None = None,
+        timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         """Open a strict-TLS secure channel to ``target`` with the
         auth/tenant interceptor installed.
@@ -232,6 +255,7 @@ class AuthzGrpcClient:
             client_key: Optional PEM private key (``str`` or ``bytes``)
                 matching ``client_cert`` (CONTRACT.md §6.1); secret material,
                 never logged or exposed via a getter (§7).
+            timeout: The deadline of each call in seconds; ``None`` sets none.
         """
         self._tenant_id = tenant_id
         self._refresh_fn = refresh_fn
@@ -242,8 +266,8 @@ class AuthzGrpcClient:
         self._token_fn = token_fn
 
         credentials = build_channel_credentials(custom_ca, client_cert, client_key)
-        interceptor = SyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id)
-        channel = grpc.secure_channel(target, credentials)
+        interceptor = SyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id, timeout=timeout)
+        channel = grpc.secure_channel(grpc_target(target), credentials)
         self._channel = grpc.intercept_channel(channel, interceptor)
         # authorization_pb2_grpc.py / userinfo_pb2_grpc.py are generated code
         # with no .pyi stub for the service stub classes (only the message
@@ -345,6 +369,7 @@ class AuthzGrpcClient:
         ``error_from_grpc_status``."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("check_access", [(action, scope)])
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -360,6 +385,7 @@ class AuthzGrpcClient:
         single-flight-retry behavior as :meth:`check_access`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("batch_check", [(c[1], c[3]) for c in checks])
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
@@ -373,7 +399,7 @@ class AuthzGrpcClient:
             response = self._retry_after_refresh(
                 exc, mark, lambda: self._stub.BatchCheckAccess(wire)
             )
-        return [_to_decision(result) for result in response.results]
+        return _to_decisions(response, len(checks))
 
     def get_user_info(self) -> UserInfo:
         """``GetUserInfo`` — the gRPC-only userinfo operation (CONTRACT.md
@@ -448,13 +474,15 @@ class AsyncAuthzGrpcClient:
         custom_ca: str | bytes | None = None,
         client_cert: str | bytes | None = None,
         client_key: str | bytes | None = None,
+        timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         """Async twin of :meth:`AuthzGrpcClient.__init__` — opens a
         strict-TLS ``grpc.aio`` secure channel to ``target`` with the async
         auth/tenant interceptor installed. Args are identical except
         ``refresh_fn`` is an async zero-arg callable; ``client_cert``/
         ``client_key`` opt into the same mTLS client identity (CONTRACT.md
-        §6.1)."""
+        §6.1). ``timeout`` is the deadline of each call in seconds (``None``
+        sets none)."""
         self._tenant_id = tenant_id
         self._refresh_fn = refresh_fn
         # Retained for the get_user_info pre-flight token check (CONTRACT.md
@@ -462,8 +490,10 @@ class AsyncAuthzGrpcClient:
         self._token_fn = token_fn
 
         credentials = build_channel_credentials(custom_ca, client_cert, client_key)
-        interceptor = AsyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id)
-        self._channel = grpc.aio.secure_channel(target, credentials, interceptors=[interceptor])
+        interceptor = AsyncAuthInterceptor(token_fn=token_fn, tenant_id=tenant_id, timeout=timeout)
+        self._channel = grpc.aio.secure_channel(
+            grpc_target(target), credentials, interceptors=[interceptor]
+        )
         self._stub = authorization_pb2_grpc.AuthorizationServiceStub(  # type: ignore[no-untyped-call]
             self._channel
         )
@@ -513,6 +543,7 @@ class AsyncAuthzGrpcClient:
         """Async twin of :meth:`AuthzGrpcClient.check_access`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("check_access", [(action, scope)])
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -529,6 +560,7 @@ class AsyncAuthzGrpcClient:
         """Async twin of :meth:`AuthzGrpcClient.batch_check`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("batch_check", [(c[1], c[3]) for c in checks])
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
@@ -542,7 +574,7 @@ class AsyncAuthzGrpcClient:
             response = await self._retry_after_refresh(
                 exc, mark, lambda: self._stub.BatchCheckAccess(wire)
             )
-        return [_to_decision(result) for result in response.results]
+        return _to_decisions(response, len(checks))
 
     async def get_user_info(self) -> UserInfo:
         """Async twin of :meth:`AuthzGrpcClient.get_user_info` (CONTRACT.md

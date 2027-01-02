@@ -40,6 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
     from axiam_sdk._async_client import AsyncAxiamClient
     from axiam_sdk._client import AxiamClient, _AxiamClientBase
+    from axiam_sdk._second_factor import SecondFactorProof
 
 
 def _call_list(
@@ -164,6 +165,8 @@ def _call_delete_mfa_method(
     user_id: str,
     method_id: str,
     current_password: SecretStr | str | None = None,
+    step_up_token: SecretStr | str | None = None,
+    factor_proof: SecondFactorProof | None = None,
 ) -> ManagementCall:
     """Build the ``users.delete_mfa_method`` call.
 
@@ -177,7 +180,7 @@ def _call_delete_mfa_method(
         method="DELETE",
         path_template="/api/v1/users/{user_id}/mfa-methods/{method_id}",
         path=f"/api/v1/users/{user_id}/mfa-methods/{method_id}",
-        body=step_up_body(current_password),
+        body=step_up_body(current_password, step_up_token, factor_proof),
     )
 
 
@@ -186,6 +189,8 @@ def _call_reset_mfa(
     scope: NamespaceScope,
     user_id: str,
     current_password: SecretStr | str | None = None,
+    step_up_token: SecretStr | str | None = None,
+    factor_proof: SecondFactorProof | None = None,
 ) -> ManagementCall:
     """Build the ``users.reset_mfa`` call.
 
@@ -198,7 +203,7 @@ def _call_reset_mfa(
         method="POST",
         path_template="/api/v1/users/{user_id}/reset-mfa",
         path=f"/api/v1/users/{user_id}/reset-mfa",
-        body=step_up_body(current_password),
+        body=step_up_body(current_password, step_up_token, factor_proof),
     )
 
 
@@ -432,6 +437,8 @@ class UsersApi:
         user_id: str,
         method_id: str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> None:
         """``DELETE /api/v1/users/{user_id}/mfa-methods/{method_id}``
 
@@ -441,11 +448,23 @@ class UsersApi:
         send_management(
             self._client,
             _call_delete_mfa_method(
-                self._client, self._scope, user_id, method_id, current_password
+                self._client,
+                self._scope,
+                user_id,
+                method_id,
+                current_password,
+                step_up_token,
+                factor_proof,
             ),
         )
 
-    def reset_mfa(self, user_id: str, current_password: SecretStr | str | None = None) -> None:
+    def reset_mfa(
+        self,
+        user_id: str,
+        current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
+    ) -> None:
         """``POST /api/v1/users/{user_id}/reset-mfa``
 
         Not retried on failure (§27.4 rule 8): every write on this surface
@@ -453,7 +472,9 @@ class UsersApi:
         """
         send_management(
             self._client,
-            _call_reset_mfa(self._client, self._scope, user_id, current_password),
+            _call_reset_mfa(
+                self._client, self._scope, user_id, current_password, step_up_token, factor_proof
+            ),
         )
 
     def unlock(self, user_id: str) -> models.UserResponse:
@@ -660,6 +681,8 @@ class AsyncUsersApi:
         user_id: str,
         method_id: str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> None:
         """``DELETE /api/v1/users/{user_id}/mfa-methods/{method_id}``
 
@@ -669,7 +692,13 @@ class AsyncUsersApi:
         await send_management_async(
             self._client,
             _call_delete_mfa_method(
-                self._client, self._scope, user_id, method_id, current_password
+                self._client,
+                self._scope,
+                user_id,
+                method_id,
+                current_password,
+                step_up_token,
+                factor_proof,
             ),
         )
 
@@ -677,6 +706,8 @@ class AsyncUsersApi:
         self,
         user_id: str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> None:
         """``POST /api/v1/users/{user_id}/reset-mfa``
 
@@ -685,7 +716,9 @@ class AsyncUsersApi:
         """
         await send_management_async(
             self._client,
-            _call_reset_mfa(self._client, self._scope, user_id, current_password),
+            _call_reset_mfa(
+                self._client, self._scope, user_id, current_password, step_up_token, factor_proof
+            ),
         )
 
     async def unlock(self, user_id: str) -> models.UserResponse:

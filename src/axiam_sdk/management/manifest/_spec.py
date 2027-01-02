@@ -107,7 +107,9 @@ class GrantSpec:
     """The ``key`` of the :class:`PermissionSpec` being granted."""
 
     effect: str | None = None
-    """Allow or deny. ``None`` lets the server default, which is allow.
+    """Allow or deny. ``None`` lets the server default, which is allow. On a grant the role
+    already holds, ``None`` keeps the held effect; a stated one that differs is drift, applied
+    as revoke then grant.
 
     A ``deny`` grant overrides **every** allow, at any depth of the resource
     hierarchy and at equal specificity — AXIAM's RBAC engine is deny-override,
@@ -115,7 +117,10 @@ class GrantSpec:
     """
 
     scopes: tuple[str, ...] = ()
-    """The ``key``s of scopes this grant is narrowed to. Empty means the whole resource."""
+    """The ``key``s of scopes this grant is narrowed to. Empty means the whole resource on a
+    new grant. On a grant the role already holds, empty cannot be told from "not stated": the
+    held scopes are kept (§27.6.1 item 5). A different set of scopes is drift, applied as revoke
+    then grant. To widen a narrowed grant to the whole resource, revoke it and apply again."""
 
 
 @dataclass(frozen=True)

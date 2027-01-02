@@ -35,7 +35,13 @@ from axiam_sdk._ciba import (
     SystemCibaClock,
 )
 from axiam_sdk._client import AxiamClient
-from axiam_sdk._errors import AuthError, AuthzError, NetworkError, OAuthProtocolError
+from axiam_sdk._errors import (
+    AuthError,
+    AuthzError,
+    NetworkError,
+    OAuthProtocolError,
+    SecondFactorRequired,
+)
 from axiam_sdk._federation_links import (
     FederationLinkResult,
     LinkableProvider,
@@ -119,8 +125,10 @@ from axiam_sdk._webauthn import (
 
 __version__ = "1.9.0"
 
+from axiam_sdk._account import MailedLink, parse_mailed_link
 from axiam_sdk._decision_memo import DecisionMemo
 from axiam_sdk._pq_tls import PostQuantumKexAvailability
+from axiam_sdk._second_factor import SecondFactorProof
 from axiam_sdk._telemetry import (
     Refresh,
     RequestEnd,
@@ -177,6 +185,10 @@ __all__ = [
     "TokenIntrospection",
     "AuthError",
     "AuthzError",
+    "SecondFactorRequired",
+    "SecondFactorProof",
+    "MailedLink",
+    "parse_mailed_link",
     "NetworkError",
     "OAuthProtocolError",
     "OidcConfiguration",

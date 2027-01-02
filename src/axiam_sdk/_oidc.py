@@ -79,11 +79,13 @@ from axiam_sdk._oidc_pkce import (
     random_url_safe_token,
 )
 from axiam_sdk._paths import path_segment
+from axiam_sdk._url_policy import is_allowed_url
 
 if TYPE_CHECKING:
     import logging
 
-    from axiam_sdk._session import _Session
+    from axiam_sdk._url_policy import is_allowed_url
+from axiam_sdk._session import _Session
 
 #: Path of the OIDC discovery document, relative to the client base URL.
 DISCOVERY_PATH = "/.well-known/openid-configuration"
@@ -269,6 +271,21 @@ def assert_usable_mtls_alias(alias: str, replaces: str | None) -> None:
             "mutual TLS over cleartext is a contradiction; refusing rather than falling "
             "back to the top-level endpoint."
         )
+
+
+def _discovered(endpoint: str, member: str) -> str:
+    """``endpoint`` if a request may go to it (§6): each discovered address is judged by
+    itself, so one refused member fails its own operations only.
+
+    Raises:
+        AuthError: naming the discovery document's ``member``.
+    """
+    if not is_allowed_url(endpoint):
+        raise AuthError(
+            f"the discovery document's {member} is not an https URL (http only on a loopback "
+            "host; CONTRACT.md §6), so no request is sent to it"
+        )
+    return endpoint
 
 
 def _is_text(value: object) -> bool:
@@ -888,7 +905,6 @@ class _OidcMixin:
     _oidc_client_secret: SecretStr | None
     _oidc_discovery_ttl_seconds: float
     _oidc_clock_skew_sec: float | None
-    _resolved_tenant_id: str | None
     _org_slug: str | None
 
     def _init_oidc(
@@ -911,7 +927,6 @@ class _OidcMixin:
         self._oidc_discovery_ttl_seconds = discovery_ttl_seconds or MIN_DISCOVERY_TTL_SECONDS
         resolve_clock_skew_sec(clock_skew_sec)  # refuses NaN at construction
         self._oidc_clock_skew_sec = clock_skew_sec
-        self._resolved_tenant_id = None
         self._discovery_cache = _DiscoveryCache(self._oidc_discovery_ttl_seconds)
         self._jwks_verifiers: dict[str, JwksVerifier] = {}
         self._oidc_refresh_single_flight_sync = _SyncSingleFlight()
@@ -922,6 +937,17 @@ class _OidcMixin:
     # org-context resolution and §4 post-login cookie-jar sync); declared
     # here only so ``mypy --strict`` can typecheck this mixin standalone.
     # ------------------------------------------------------------------
+
+    @property
+    def _resolved_tenant_id(self) -> str | None:
+        """The session's tenant UUID, held on the shared session, so that whatever ends the
+        session forgets it on every handle."""
+        return self._session.tenant_id
+
+    @_resolved_tenant_id.setter
+    def _resolved_tenant_id(self, value: str | None) -> None:
+        """Record it on the shared session."""
+        self._session.tenant_id = value
 
     def resolved_org_id(self) -> str | None:
         """Provided by ``_AxiamClientBase.resolved_org_id``."""
@@ -1018,7 +1044,9 @@ class _OidcMixin:
         if idp_hint is not None:
             query[AUTHORIZE_IDP_HINT_PARAM] = idp_hint
 
-        url = _append_query(configuration.authorization_endpoint, query)
+        url = _append_query(
+            _discovered(configuration.authorization_endpoint, "authorization_endpoint"), query
+        )
         return AuthorizationRequest(
             url=url, state=state, nonce=nonce, code_verifier=SecretStr(code_verifier)
         )
@@ -1271,7 +1299,7 @@ class _OidcMixin:
         # satisfy whichever check reads the other one. Re-adding them "for
         # compatibility" restores the attack.
         url = _append_query(
-            configuration.authorization_endpoint,
+            _discovered(configuration.authorization_endpoint, "authorization_endpoint"),
             {"client_id": self._require_oidc_client_id(), "request_uri": request_uri},
         )
         return PushedAuthorizationRequest(
@@ -1331,7 +1359,7 @@ class _OidcMixin:
         self, configuration: OidcConfiguration, name: _AliasableEndpoint, top_level: str
     ) -> str:
         """An always-advertised endpoint, preferring its §21.3 rule 2 alias."""
-        return self._mtls_alias(configuration, name, top_level) or top_level
+        return _discovered(self._mtls_alias(configuration, name, top_level) or top_level, name)
 
     def _preferred_optional_endpoint(
         self,
@@ -1343,7 +1371,8 @@ class _OidcMixin:
         alias. ``None`` still means "this server does not support the feature"
         — the caller raises that, and never concatenates a URL onto the issuer.
         """
-        return self._mtls_alias(configuration, name, top_level) or top_level
+        endpoint = self._mtls_alias(configuration, name, top_level) or top_level
+        return None if endpoint is None else _discovered(endpoint, name)
 
     def _token_endpoint_url(self, configuration: OidcConfiguration, tenant_id: str | None) -> str:
         """The token endpoint URL with the mandatory ``?tenant_id=<uuid>``
@@ -1447,6 +1476,7 @@ class _OidcMixin:
         # verifier is discarded, so every caller shares the one that is stored.
         # The JWKS fetch trusts what the REST session trusts (custom_ca); the mTLS identity goes
         # only to a jwks_uri on the client's own origin.
+        _discovered(jwks_uri, "jwks_uri")
         verifier = JwksVerifier(jwks_uri, jwks_url=jwks_uri, custom_ca=self._session.custom_ca)
         mtls = self._session.jwks_mtls_context(jwks_uri)
         if mtls is not None:
@@ -2309,6 +2339,7 @@ class _OidcMixin:
             params["post_logout_redirect_uri"] = post_logout_redirect_uri
         if state is not None:
             params["state"] = state
+        endpoint = _discovered(endpoint, "end_session_endpoint")
         return str(httpx.URL(endpoint).copy_merge_params(params))
 
     def _verify_logout_token_impl(

@@ -124,7 +124,7 @@ def test_verify_rejects_non_eddsa_alg_before_any_network_fetch(eddsa_keypair) ->
         {"sub": "attacker", "exp": 9999999999}, "irrelevant-secret", algorithm="HS256"
     )
 
-    with pytest.raises(ValueError, match="only EdDSA is accepted"):
+    with pytest.raises(ValueError, match="only EdDSA and ES384 are accepted"):
         verifier.verify_signature_only_unchecked(hs256_token)
 
     assert endpoint.call_count == 0, "no JWKS network fetch should occur for a non-EdDSA alg"
@@ -145,7 +145,7 @@ def test_verify_rejects_none_alg_before_any_network_fetch(eddsa_keypair) -> None
     ).rstrip(b"=")
     none_token = (header + b"." + payload + b".").decode("ascii")
 
-    with pytest.raises(ValueError, match="only EdDSA is accepted"):
+    with pytest.raises(ValueError, match="only EdDSA and ES384 are accepted"):
         verifier.verify_signature_only_unchecked(none_token)
 
     assert endpoint.call_count == 0

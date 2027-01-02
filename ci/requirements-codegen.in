@@ -1,0 +1,5 @@
+# Input of scripts/lock-ci.sh; the locked set is ci/requirements-codegen.txt.
+# The generator of the committed gRPC stubs (scripts/gen_grpc.sh says why this version).
+grpcio-tools==1.78.0
+# As pyproject.toml: 1.86.1 is excluded there too.
+grpcio!=1.86.1

@@ -70,10 +70,13 @@ from ._time_claims import unverified_invalid_time_claim
 #: ``60`` three call-frames deep is a number nobody ever revisits.
 DPOP_IAT_LEEWAY_SECONDS = 60
 
-#: The three algorithms §21.7.2 check 2 permits. HMAC families are absent on
+#: The four algorithms §21.7.2 check 2 permits. HMAC families are absent on
 #: purpose: a symmetric "proof" verifiable with a key the verifier also holds
 #: proves possession of nothing.
-_PERMITTED_ALGS = frozenset({"PS256", "ES256", "EdDSA"})
+_PERMITTED_ALGS = frozenset({"PS256", "ES256", "ES384", "EdDSA"})
+
+#: The largest ``jti`` kept in the replay record (§21.7.2 check 8), in bytes of UTF-8.
+MAX_JTI_BYTES = 256
 
 #: RFC 9449 §4.3 — private key material that must never appear in a proof's
 #: embedded public ``jwk``. ``k`` is the symmetric-key member; its presence
@@ -116,6 +119,10 @@ class JtiStore(Protocol):
         ...
 
 
+#: How often :class:`InMemoryJtiStore` drops expired entries.
+_SWEEP_INTERVAL_SECONDS = 10.0
+
+
 class InMemoryJtiStore:
     """A :class:`JtiStore` for a single process.
 
@@ -129,6 +136,7 @@ class InMemoryJtiStore:
     def __init__(self) -> None:
         """Create an empty store."""
         self._seen: dict[str, float] = {}
+        self._next_sweep = 0.0
         self._lock = threading.Lock()
 
     def claim(self, jti: str, expires_at: float) -> bool:
@@ -139,10 +147,10 @@ class InMemoryJtiStore:
         """
         now = time.time()
         with self._lock:
-            # Prune under the same lock as the insert. Entries are only ever
-            # valid for the freshness window, so this stays small without a
-            # background sweeper.
-            if len(self._seen) > 128:
+            # Expired entries are dropped at intervals, not on every claim; a
+            # live one is never dropped.
+            if now >= self._next_sweep:
+                self._next_sweep = now + _SWEEP_INTERVAL_SECONDS
                 self._seen = {k: v for k, v in self._seen.items() if v > now}
             if self._seen.get(jti, 0.0) > now:
                 return False
@@ -192,9 +200,9 @@ def access_token_hash(access_token: str) -> str:
 def _expected_alg(jwk: Mapping[str, Any]) -> str:
     """§21.7.2 check 2 — derive the algorithm from the key itself.
 
-    This function is the reason ``alg`` in the proof header is never read: the
-    key's own type determines how a signature over it can be checked, and that
-    is not a matter the presenter gets an opinion on.
+    The key's own type determines how a signature over it can be checked, and
+    that is not a matter the presenter gets an opinion on: a header naming
+    another algorithm is refused.
     """
     kty = jwk.get("kty")
     crv = jwk.get("crv")
@@ -202,6 +210,8 @@ def _expected_alg(jwk: Mapping[str, Any]) -> str:
         return "PS256"
     if kty == "EC" and crv == "P-256":
         return "ES256"
+    if kty == "EC" and crv == "P-384":
+        return "ES384"
     if kty == "OKP" and crv == "Ed25519":
         return "EdDSA"
     raise AuthError(
@@ -388,6 +398,8 @@ def verify_dpop_proof(
     jti = claims.get("jti")
     if not isinstance(jti, str) or not jti:
         raise AuthError("DPoP proof is missing a non-empty jti")
+    if len(jti.encode("utf-8", "surrogatepass")) > MAX_JTI_BYTES:
+        raise AuthError(f"DPoP proof jti is longer than {MAX_JTI_BYTES} bytes")
     # One second past the window, which includes its far end.
     if not jti_store.claim(jti, float(iat) + leeway_seconds + 1):
         raise AuthError("DPoP proof jti has already been used (replay)")

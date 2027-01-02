@@ -32,6 +32,7 @@ from axiam_sdk.amqp import (
     build_authz_request,
 )
 from axiam_sdk.amqp._authz_requester import _Pending
+from axiam_sdk.management._errors import ValidationError
 
 VEC_MASTER_KEY = bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 VEC_SUBKEY = bytes.fromhex("919e125ec83799c1e113a27707cac5008a2608d0557e00dfe1b3a316abed4b89")
@@ -964,3 +965,21 @@ async def test_aio_pika_transport_declares_a_private_exclusive_reply_queue() -> 
     await transport.close()
     assert channel.calls["iterator_closed"] is True
     await transport.close()  # idempotent
+
+
+def test_a_request_above_the_server_limit_is_refused_before_it_is_signed() -> None:
+    """§8 (contract 1.77): the server dead-letters a body above 65536 bytes unread."""
+    fields = {
+        "correlation_id": str(uuid.uuid4()),
+        "tenant_id": str(uuid.uuid4()),
+        "subject_id": str(uuid.uuid4()),
+        "resource_id": str(uuid.uuid4()),
+        "scope": None,
+        "nonce": str(uuid.uuid4()),
+        "issued_at": datetime.now(UTC),
+    }
+    base = len(build_authz_request(b"k", action="", **fields))
+    largest = build_authz_request(b"k", action="a" * (65_536 - base), **fields)
+    assert len(largest) == 65_536
+    with pytest.raises(ValidationError):
+        build_authz_request(b"k", action="a" * (65_537 - base), **fields)

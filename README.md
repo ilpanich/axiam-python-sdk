@@ -27,7 +27,8 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.76** ([what it adds](#contract-176--axiam-190)). The released
+This SDK conforms to **contract 1.77** ([what it adds](#contract-177--security-audit-2026-12-31)),
+and to **contract 1.76** ([what it adds](#contract-176--axiam-190)). The released
 **1.4.0** conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
@@ -64,9 +65,27 @@ failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ci
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
 
+### Contract 1.77 — security audit 2026-12-31
+
+This SDK conforms to **contract 1.77** (§34.21): the contract artifacts are re-vendored, the
+management layer is regenerated, and the clauses that name this SDK are implemented and tested,
+with every case of `conformance-vectors.json`.
+
+- **`https` only**, with the loopback exception and no opt-out; a custom CA is added to the system
+  roots, except on gRPC where it replaces them ([TLS policy](#tls-policy-6)).
+- **Algorithms:** `EdDSA` and `ES384`, each with its own key type; DPoP proofs `PS256`, `ES256`,
+  `ES384`, `EdDSA`.
+- **Limits:** a batch over 100 checks, or a name over 256 bytes, is refused, not split.
+- **Type-level guards** (§11.2 rule 14): none. The §11 helpers are FastAPI dependencies and Django
+  view decorators; a class has no declaration a subclass could inherit or lose.
+- **Reset and confirmation links** carry the token in the fragment. An application with its own page
+  reads it with `parse_mailed_link(url)`, which also accepts the `?token=` of older links, then
+  removes both from the address bar.
+- **Second factor:** [`SecondFactorRequired` and `factor_proof`](#a-second-factor-for-a-change-contract-177).
+
 ### Contract 1.76 — AXIAM 1.9.0
 
-§34.20's normative clauses that name this SDK are implemented. §27 is now 216 operations in 30
+§34.20's normative clauses that name this SDK are implemented. §27 is now 218 operations in 30
 namespaces, 13 of them `replace` writes. **The `email_templates` namespace and
 `privacy.get_oidc_consent_client` need AXIAM 1.9.0 or later**; everything else keeps working
 against an older server.
@@ -433,7 +452,7 @@ plan's C-3 task. Shipped:
 | §27.6.2 — `network` in the manifest | Shipped (contract 1.62): `NetworkSpec`, `NetworkSegmentSpec`, `NetworkProfileSpec`, `NetworkPolicySpec`, `ManagementManifest(network=...)` |
 | §27.6 `webhooks` | **Declined.** The contract names it and leaves it unspecified; no consumer has asked for it |
 
-§27 is the management API — 216 administrative operations across 30 namespaces,
+§27 is the management API — 218 administrative operations across 30 namespaces,
 generated from the vendored [`management-registry.json`](./management-registry.json)
 and re-checked against it in CI. See [Management API (§27)](#management-api-27).
 
@@ -576,6 +595,11 @@ results = client.batch_check(
 )
 ```
 
+A batch holds at most **100** checks, and an `action` or `scope` at most **256
+bytes of UTF-8**. The SDK does not split a longer batch or cut a name: it raises
+the management `ValidationError` before any request, on REST and gRPC alike
+(§11.2 rule 15). Over AMQP the server answers an over-long name with a refusal.
+
 `AsyncAxiamClient` exposes the same `check_access`/`can`/`batch_check` names
 as `async def` methods, each backed by that client's own session and
 single-flight refresh guard (§9). See
@@ -607,10 +631,12 @@ See [`examples/grpc_checkaccess.py`](./examples/grpc_checkaccess.py).
 `GET /oauth2/userinfo` endpoint (CONTRACT.md §1.1, contract 1.3). It has no
 REST form in the SDK vocabulary. The request is empty — identity is derived
 entirely server-side from the bearer token — and it returns a typed
-`UserInfo(sub, tenant_id, org_id, email, preferred_username)`. `email` is
-populated only when the access token carries the `email` scope and
-`preferred_username` only with the `profile` scope (both `None` otherwise);
-`sub`/`tenant_id`/`org_id` are always present. Calling it with no token raises
+`UserInfo(sub, tenant_id, org_id, email, preferred_username, email_verified)`.
+`email` is populated only when the access token carries the `email` scope and
+`preferred_username` only with the `profile` scope, and may be `None` even then.
+`email_verified` comes with `email`: where it is `False` or `None`, the address
+may be no more than what the account's holder entered, so do not recognise a
+person by it. `sub`/`tenant_id`/`org_id` are always present. Calling it with no token raises
 `AuthError` client-side without a wire call, and a gRPC `UNAUTHENTICATED`
 drives the same single-flight refresh-and-retry-once path as `check_access`
 (§9). It is exposed as `get_user_info()` on both `AuthzGrpcClient` (sync) and
@@ -631,11 +657,13 @@ argument, and is never defaulted to the caller's own:
 
 ```python
 result = client.validate_token(some_other_access_token)
-if result.cnf is not None:
-    # Sender-constrained: `valid: True` is NOT "usable as presented" (§10.3
-    # rule 2). Prove possession before trusting it.
-    result.verify_possession(certificate_thumbprint=peer_thumbprint)
-print(result.valid, result.subject_id, result.tenant_id, result.token_type)
+if not result.valid:
+    raise PermissionError("invalid token")  # your own refusal
+# `valid: True` is NOT "usable as presented" (§10.3 rule 2): a sender-constrained
+# token needs proof of possession. This raises AuthError without it (and for an
+# invalid token); a valid unbound token passes.
+result.verify_possession(certificate_thumbprint=peer_thumbprint)
+print(result.subject_id, result.tenant_id, result.token_type)
 
 full = client.introspect_token(some_other_access_token)  # RFC 7662 set + cnf + permissions
 ```
@@ -929,6 +957,15 @@ interceptor in this SDK offering itself as the reactor equivalent.
   six digits. All three are pinned by server-generated vectors rather than by memory — see
   [`testdata/reactor_v2_reference_vectors.json`](./testdata/reactor_v2_reference_vectors.json)
   and [`tests/test_reactor_vectors.py`](./tests/test_reactor_vectors.py).
+- **Limits come before the signature** (contract 1.77, §22.3). A body above 1 MiB
+  (`REACTOR_MAX_EVENT_BYTES`) or nested more than 128 levels (`REACTOR_MAX_EVENT_DEPTH`) is
+  refused before it is parsed or hashed, and the MAC is checked over the **received bytes**.
+- **Every delivery is settled.** Whatever it holds, and whatever the handler raises, a delivery
+  is acked, or nacked without requeue, and the reactor serves the next. A handler that outruns
+  `timeout_ms` is cancelled and no longer waited for; what it returns later is discarded. Handlers
+  must not block the event loop.
+- **Read `grantee_kind` on `grant.pre_assign`** and answer `deny` for a value you do not know
+  (§22.5), as [`examples/reactor.py`](./examples/reactor.py) does.
 - **It declares no topology.** No queue declare, no exchange declare, no bind — the server
   owns all three, and the transport protocol this runtime is written against does not even
   offer them. A reactor that can bind is a reactor that can bind itself to
@@ -985,7 +1022,7 @@ the single entry point `JwksVerifier.verify_access_token(...)`:
 
 | # | Claim | What this SDK does |
 |---|-------|--------------------|
-| 1 | signature | `alg` pinned to `EdDSA` and checked **before** any JWKS lookup, so `alg: none` and HS-family confusion are rejected without ever consulting a key |
+| 1 | signature | `alg` `EdDSA` or `ES384`, checked **before** any JWKS lookup and then only with its own key type (Ed25519, P-384), so `alg: none` and HS-family confusion are rejected without ever consulting a key |
 | 2 | `exp` | **Required** and must be a JSON number — a token with no `exp` is a permanent credential and is rejected, and a numeric *string* `exp` (which PyJWT would coerce) is rejected too |
 | 3 | `nbf` | Honoured when present; absent is valid |
 | 4 | `tenant_id` | **Required** and asserted against the configured tenant; no configured tenant fails closed |
@@ -1079,8 +1116,11 @@ verifier = JwksVerifier(
 ```
 
 **It is not a control, and every property follows from that.** It is off unless
-you pass one. It is never fetched on the request path once warm —
-`verify_access_token` reads a cached set. And it **never fails closed**: an
+you pass one. It is fetched **in the background** (contract 1.77): a guard that finds a poll
+due starts one fetch, never two at once, and is answered from the held set; only the guards
+that arrive before the first attempt has ended wait for it, at most 10 s. The held set ages out
+after the document's `ttl`, and three failures in a row are logged once on
+`axiam_sdk.revocation_feed`. And it **never fails closed**: an
 unreachable feed, a non-`200`, a body that does not parse, or an `alg` this
 build does not know all behave exactly as no feed at all — and specifically not
 as an empty list, which would assert that nothing has been revoked and is a
@@ -1098,7 +1138,10 @@ is treated as unusable rather than truncated — a truncated set is a guard that
 admits some revoked sessions and reports none.
 
 `RevocationFeed` is thread-safe; share one instance across the guards that
-should poll once between them rather than once each.
+should poll once between them rather than once each. It fetches over its own client, which
+trusts the system roots, plus `custom_ca=` for a private CA, with TLS 1.3 as the floor; or pass
+your own `client=`, whose TLS settings are then yours. Async guards: the one wait, on the first
+fetch, blocks the event loop; call `feed.refresh()` at startup to avoid it.
 
 ### FastAPI dependency (§10) — `axiam-sdk[fastapi]`
 
@@ -2021,6 +2064,30 @@ except AuthzError as err:
 - If the provider returns the browser to your own callback page, read `axiam_link_offer` beside
   `error=account_exists`, and only after comparing `state`.
 
+### A second factor for a change (contract 1.77)
+
+An account with an authenticator app, a passkey or a security key proves it for every change of its
+sign-in factors and provider links. Without the proof the call raises `SecondFactorRequired` (a
+sub-type of `AuthzError`); the client stays signed in and nothing was spent. Ask the person, then
+repeat the call with the proof **and** the first proof (password, or `step_up_token`):
+
+```python
+try:
+    client.users.reset_mfa(my_user_id, password)
+except SecondFactorRequired:
+    client.users.reset_mfa(my_user_id, password, factor_proof=SecondFactorProof.totp(code))
+```
+
+For a passkey, run the §24.6 ceremony on `client.webauthn_step_up_start()` and pass
+`SecondFactorProof.webauthn(state_token=challenge.state_token, response=answer)`.
+
+An application that serves its own callback page at the address naming the provider passes
+`callback_config_id=` (that id) and, when the return carried it, `iss=` to `sso_complete`,
+`sso_complete_oauth2` or the link completions.
+
+An account signed in through a directory keeps its password there: it sends `current_password`
+like any other, and the server checks it at the directory.
+
 ## Pushed authorization requests (§26)
 
 PAR (RFC 9126) moves the authorization request off the browser: the client POSTs
@@ -2449,7 +2516,7 @@ See [`examples/logout.py`](./examples/logout.py).
 
 ## Management API (§27)
 
-216 administrative operations across 30 namespaces, reached as
+218 administrative operations across 30 namespaces, reached as
 `client.<namespace>.<operation>` on both clients. Acquiring a handle performs no
 I/O, so there is nothing to cache and nothing to close:
 
@@ -2481,7 +2548,7 @@ The same surface exists on `AsyncAxiamClient` with `await`.
 
 | Rule | What it means here |
 |------|--------------------|
-| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 216 operations onto the client would bury the eight §1 methods most callers want. |
+| §27.2 | Namespaced, not flat. Nineteen namespaces have a `list` and nineteen a `get`; flattening 218 operations onto the client would bury the eight §1 methods most callers want. |
 | §27.4 rule 1 | No session, no wire call — `login()` first, or an `AuthError` before anything is sent. |
 | §27.4 rule 3 | `{org_id}` and `{tenant_id}` default from the client. `.in_org(...)` / `.for_tenant(...)` override them and return a *new* handle. |
 | §27.4 rule 4 | `Page.total` is the whole set. `list_all()` walks it, and stops on an empty page even if `total` disagrees. Bare-array reads such as `scopes.list` are lists, not pages. `PageRequest.search` filters **server-side**, before `offset`/`limit`, and `list_all()` carries the term across the whole walk. |
@@ -2672,6 +2739,14 @@ if secret is not None:
   `inherit` reaches the wire only as `False`; a *stated* `inherit=True` is
   accepted and planned exactly like an omitted one, and is never sent
   either.
+- **A role's grants have drift** (contract 1.77, §27.6.1 item 5). A stated `effect` or scope list
+  that differs from the held grant is one `update` of `role-grant`, applied as **revoke, then
+  grant**; between the two calls the role holds neither. A refused revoke leaves the old grant in
+  place. If the grant then fails, the step says so as data (`StepOutcome.holds_neither`), `apply`
+  stops, and the next run plans a `create`. **Losing a `deny` widens access** until it is granted
+  again. An omitted `effect` or `scopes` keeps the held value. `GrantSpec.scopes` cannot tell an
+  empty list from an omitted one, so an empty list is treated as omitted: to widen a narrowed grant
+  to the whole resource, revoke it (`roles.revoke_permission`) and apply again.
 - **`network`** (contract 1.62, §27.6.2) is reconciled as the last section — policy, then
   segments, then profiles — by natural key (segment: site + kind + name, with the wire
   spelling `access` or `quarantine`; profile: its segment; policy: a singleton). `plan`
@@ -2842,6 +2917,19 @@ The JWKS fetch behind local token verification honours `custom_ca` too
 (`JwksVerifier(custom_ca=...)`; the Django middleware reads `AXIAM_CUSTOM_CA`).
 Every TLS connection the SDK builds requires **TLS 1.3** (§6.3); see
 [Contract 1.73](#contract-173--tls-13-minimum-63) for the details and the gRPC exception.
+
+**`https` only (contract 1.77).** Every HTTP and gRPC address the SDK sends a request to must be
+`https`; there is no option that accepts another `http` address. The one exception is loopback:
+`localhost`, `127.0.0.0/8` and `[::1]`. A configured address is checked when the client, channel,
+verifier, receiver or feed is built (`ValueError` naming the option); a discovered one before the
+first request to it, so one refused endpoint fails only its own operations. A gRPC target may be
+`host:port` (opened with TLS) or an `https://` URL.
+
+**What a custom CA does to the system roots.** On REST, the JWKS and feed fetches and AMQP, it is
+**added** to them. On the gRPC clients, `grpcio` takes one bundle, so there the given bundle is the
+**only** trust. An `ssl.SSLContext` you pass is used exactly as built. A `httpx.Client` you pass to
+`RevocationFeed(client=...)` carries its own TLS: you then answer for host name verification and
+the TLS 1.3 floor.
 
 ### mTLS / client certificates (§6.1)
 
@@ -3257,6 +3345,8 @@ For the relying party that *receives* AXIAM's CAEP and RISC events
 (`AsyncSsfReceiver` is the same over `AsyncAxiamClient`):
 
 ```python
+import hmac
+
 from axiam_sdk.ssf import (
     SESSION_REVOKED,
     SetErr,
@@ -3273,7 +3363,12 @@ receiver = SsfReceiver(
     access_token_provider=lambda: fetch_ssf_manage_token(),  # for poll
 )
 
-# Push: verify, then answer 202 -- or 400 {"err": ...}.
+# Push: authenticate the transmitter FIRST, with the authorization_header you set on the
+# stream -- before reading the body costs you a key fetch. Then verify, and answer 202 --
+# or 400 {"err": ...}.
+if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), EXPECTED_HEADER):
+    answer(401, {})
+    return
 try:
     event = receiver.verify_set(body.decode())
 except SetVerificationError as refused:
@@ -3317,6 +3412,11 @@ that fails blocks another for a minute, in which a SET raises `NetworkError` wit
 fetch. The default `MemoryReplayStore` is one process's, bounded in time (the window)
 but not in count; `AsyncSsfReceiver` also takes an `AsyncReplayStore`, whose
 `check_and_record` is a coroutine.
+
+**Cancellation** (contract 1.77). In `AsyncSsfReceiver`, SETs that need the same keys join one
+fetch, and cancelling a caller neither stops it nor counts as a failed fetch. A cancelled `poll` that
+had judged SETs raises `SsfPollCancelled` (an `asyncio.CancelledError`) whose `result` holds them:
+process those events, their `jti`s are recorded.
 
 **Clock and replay store.** A SET older than the replay window (seven days by default) or dated more
 than 300 seconds ahead is refused as `invalid_request`, so a receiver needs a synchronized clock: one
@@ -3430,9 +3530,10 @@ sign-out could not be confirmed: the session may still be live at the server.
 
 **One client, one session at a time.** A login, logout or `close()` overtakes everything sent
 before it: late answers store no cookie or CSRF token, their requests are not repeated, waiting
-retries are abandoned, and `list_all` and manifest `plan`/`apply` stop before their next request.
-Those callers get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus
-read timeout), the response body included.
+retries are abandoned, `login_opaque` sends neither its second request nor the password of its
+fallback, and `list_all` and manifest `plan`/`apply` stop before their next request. Those callers
+get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus read timeout),
+the response body included.
 
 ### Telemetry hooks (§19)
 

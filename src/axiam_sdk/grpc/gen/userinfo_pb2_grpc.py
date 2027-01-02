@@ -62,8 +62,9 @@ class UserInfoServiceServicer(object):
 
     def GetUserInfo(self, request, context):
         """Return the authenticated caller's identity claims. `sub`, `tenant_id`, and
-        `org_id` are always populated; `email` and `preferred_username` are gated
-        on the "email" and "profile" scopes respectively.
+        `org_id` are always populated; `email` with `email_verified`, and
+        `preferred_username`, are gated on the "email" and "profile" scopes
+        respectively.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

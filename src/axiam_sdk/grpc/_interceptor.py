@@ -35,6 +35,10 @@ _TRequest = TypeVar("_TRequest")
 _TResponse = TypeVar("_TResponse")
 
 
+#: The deadline of a call that is given none, in seconds (the REST transport's read timeout).
+DEFAULT_TIMEOUT_SECONDS = 30.0
+
+
 class _AuthMetadataMixin:
     """Shared metadata-building logic for both interceptor variants.
 
@@ -44,7 +48,12 @@ class _AuthMetadataMixin:
     (caller has not logged in, or a refresh has not yet completed).
     """
 
-    def __init__(self, token_fn: Callable[[], str | None], tenant_id: str) -> None:
+    def __init__(
+        self,
+        token_fn: Callable[[], str | None],
+        tenant_id: str,
+        timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
         """Store the non-blocking token accessor and fixed tenant id used to
         build metadata for every intercepted call.
 
@@ -59,6 +68,7 @@ class _AuthMetadataMixin:
         """
         self._token_fn = token_fn
         self._tenant_id = tenant_id
+        self._timeout = timeout
 
     def _build_metadata(self, existing: Any) -> list[tuple[str, str]]:
         """Append Bearer authorization (when a token is cached) and
@@ -74,6 +84,11 @@ class _AuthMetadataMixin:
             metadata.append(("authorization", f"Bearer {token}"))
         metadata.append(("x-tenant-id", self._tenant_id))
         return metadata
+
+    def _deadline(self, details: Any) -> float | None:
+        """The call's own timeout, else the client's."""
+        timeout: float | None = getattr(details, "timeout", None)
+        return self._timeout if timeout is None else timeout
 
 
 class SyncAuthInterceptor(_AuthMetadataMixin, grpc.UnaryUnaryClientInterceptor):
@@ -95,7 +110,8 @@ class SyncAuthInterceptor(_AuthMetadataMixin, grpc.UnaryUnaryClientInterceptor):
         ``continuation`` — ``grpc``'s sync interceptor contract, no
         ``await`` involved."""
         new_details = client_call_details._replace(
-            metadata=self._build_metadata(client_call_details.metadata)
+            metadata=self._build_metadata(client_call_details.metadata),
+            timeout=self._deadline(client_call_details),
         )
         return continuation(new_details, request)
 
@@ -121,6 +137,7 @@ class AsyncAuthInterceptor(_AuthMetadataMixin, grpc.aio.UnaryUnaryClientIntercep
         ``grpc.aio``-specific divergence from the sync interceptor, which
         calls ``continuation`` synchronously."""
         new_details = client_call_details._replace(
-            metadata=self._build_metadata(client_call_details.metadata)
+            metadata=self._build_metadata(client_call_details.metadata),
+            timeout=self._deadline(client_call_details),
         )
         return await continuation(new_details, request)

@@ -36,6 +36,7 @@ from axiam_sdk.ssf import (
     SetErr,
     SetFailureReason,
     SetVerificationError,
+    SsfPollCancelled,
     SsfReceiver,
 )
 
@@ -802,8 +803,8 @@ def test_an_unusable_jwk_is_a_missing_key_and_http_jwks_is_refused(
     )
     assert reason(receiver(), key.sign_set(claims())) is SetFailureReason.INVALID_KEY
     for uri in ("http://jwks.example.test/k", "https://[::1/k"):
-        with pytest.raises(NetworkError):
-            receiver(jwks_uri=uri).verify_set(key.sign_set(claims()))
+        with pytest.raises(ValueError, match="jwks_uri"):
+            receiver(jwks_uri=uri)
 
 
 # ── The async receiver ───────────────────────────────────────────────────────
@@ -1056,4 +1057,76 @@ async def test_the_async_failed_cold_cache_fill_counts(router: respx.MockRouter)
     now[0] += 61
     await r.verify_set(key.sign_set(claims()))
     assert jwks.call_count == 2
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ten_aborted_pushes_then_a_genuine_one_make_one_fetch(
+    router: respx.MockRouter,
+) -> None:
+    """§32.7 "Cancellation" (contract 1.77): a cancelled caller neither counts as a failed
+    fetch nor stops the fetch others wait for."""
+    key = Key()
+    gate = asyncio.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await gate.wait()
+        return httpx.Response(200, json={"keys": [key.jwk()]})
+
+    jwks = router.get(JWKS).mock(side_effect=slow)
+    client = AsyncAxiamClient(base_url=BASE, tenant_slug="acme")
+    r = AsyncSsfReceiver(client, issuer=ISSUER, audience=AUDIENCE, jwks_uri=JWKS)
+    for _ in range(10):
+        push = asyncio.create_task(r.verify_set(key.sign_set(claims())))
+        await asyncio.sleep(0.01)
+        push.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await push
+    genuine = asyncio.create_task(r.verify_set(key.sign_set(claims())))
+    await asyncio.sleep(0.01)
+    gate.set()
+    assert (await genuine).event_type == SESSION_REVOKED
+    assert jwks.call_count == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_poll_carries_the_events_it_recorded(router: respx.MockRouter) -> None:
+    """§32.7: a recorded ``jti`` is never lost with the cancellation."""
+    key, other = Key(), Key()
+    serving = asyncio.Event()
+
+    async def keys(request: httpx.Request) -> httpx.Response:
+        if jwks.call_count:
+            serving.set()
+            await asyncio.sleep(3600)
+        return httpx.Response(200, json={"keys": [key.jwk()]})
+
+    jwks = router.get(JWKS).mock(side_effect=keys)
+    first, second = claims(), claims()
+    router.post(f"{BASE}/ssf/v1/poll/s").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "sets": {
+                    first["jti"]: key.sign_set(first),
+                    second["jti"]: other.sign_set(second),
+                }
+            },
+        )
+    )
+    client = AsyncAxiamClient(base_url=BASE, tenant_slug="acme")
+    r = AsyncSsfReceiver(
+        client,
+        issuer=ISSUER,
+        audience=AUDIENCE,
+        jwks_uri=JWKS,
+        access_token_provider=lambda: secrets.token_urlsafe(16),
+    )
+    poll = asyncio.create_task(r.poll("s"))
+    await serving.wait()
+    poll.cancel()
+    with pytest.raises(SsfPollCancelled) as cancelled:
+        await poll
+    assert [e.jti for e in cancelled.value.result.events] == [first["jti"]]
     await client.aclose()

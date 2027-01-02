@@ -49,6 +49,9 @@ __all__ = [
     "webauthn_request_json",
 ]
 
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from axiam_sdk._second_factor import SecondFactorProof
+
 
 class WebauthnChallenge(BaseModel):
     """A started ceremony: the server's options plus the token binding a
@@ -276,6 +279,7 @@ class _WebauthnMixin:
     _org_id: str | None
 
     # Paths, in the order §24.1 lists them.
+    _WA_STEP_UP_START = "/api/v1/auth/webauthn/step-up/start"
     _WA_REGISTER_START = "/api/v1/auth/webauthn/register/start"
     _WA_REGISTER_FINISH = "/api/v1/auth/webauthn/register/finish"
     _WA_AUTH_START = "/api/v1/auth/webauthn/authenticate/start"
@@ -329,18 +333,22 @@ class _WebauthnMixin:
         credential_name: str,
         response: dict[str, Any] | str,
         current_password: SecretStr | str | None = None,
+        step_up_token: SecretStr | str | None = None,
+        factor_proof: SecondFactorProof | None = None,
     ) -> dict[str, Any]:
         """Build the ``register/finish`` body — response carried verbatim.
 
-        ``current_password`` (§5.2 rule 4) is omitted when not given.
+        The §5.2 rule 4 proofs are omitted when not given.
         """
         body: dict[str, Any] = {
             "state_token": _expose(state_token),
             "credential_name": credential_name,
             "response": coerce_authenticator_response(response, "webauthn_register_finish"),
         }
-        if current_password is not None:
-            body["current_password"] = _expose(current_password)
+        # Imported late: _second_factor imports this module.
+        from axiam_sdk._second_factor import proof_members
+
+        body.update(proof_members(current_password, step_up_token, factor_proof))
         return body
 
     @staticmethod

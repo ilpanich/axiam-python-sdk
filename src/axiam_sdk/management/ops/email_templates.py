@@ -42,9 +42,10 @@ def _call_list_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_templates.list_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_templates.list_org")
     return ManagementCall(
         operation="email_templates.list_org",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/email-templates",
         path=f"/api/v1/organizations/{org_id}/email-templates",
@@ -61,10 +62,11 @@ def _call_get_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_templates.get_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_templates.get_org")
     kind = path_segment(kind, "kind", "email_templates.get_org")
     return ManagementCall(
         operation="email_templates.get_org",
+        session_epoch=session_epoch,
         method="GET",
         path_template="/api/v1/organizations/{org_id}/email-templates/{kind}",
         path=f"/api/v1/organizations/{org_id}/email-templates/{kind}",
@@ -82,10 +84,11 @@ def _call_set_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_templates.set_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_templates.set_org")
     kind = path_segment(kind, "kind", "email_templates.set_org")
     return ManagementCall(
         operation="email_templates.set_org",
+        session_epoch=session_epoch,
         method="PUT",
         path_template="/api/v1/organizations/{org_id}/email-templates/{kind}",
         path=f"/api/v1/organizations/{org_id}/email-templates/{kind}",
@@ -103,10 +106,11 @@ def _call_delete_org(
     Shared by the sync and async handles so the path, query and body are
     decided in exactly one place.
     """
-    org_id = resolve_org(client, scope, "email_templates.delete_org")
+    org_id, session_epoch = resolve_org(client, scope, "email_templates.delete_org")
     kind = path_segment(kind, "kind", "email_templates.delete_org")
     return ManagementCall(
         operation="email_templates.delete_org",
+        session_epoch=session_epoch,
         method="DELETE",
         path_template="/api/v1/organizations/{org_id}/email-templates/{kind}",
         path=f"/api/v1/organizations/{org_id}/email-templates/{kind}",

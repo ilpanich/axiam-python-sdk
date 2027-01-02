@@ -175,13 +175,35 @@ def screen_login(event: ReactorEvent) -> ReactorDecision:
     return allow()
 
 
+#: The ``grantee_kind`` values of contract 1.77 (§22.5).
+KNOWN_GRANTEE_KINDS = frozenset(
+    {
+        "user",
+        "service_account",
+        "group",
+        "role",
+        "group_members",
+        "role_scope",
+        "deny_removal",
+        "permission_action",
+        "resource_parent",
+        "scope_name",
+    }
+)
+
+
 @router.on(GRANT_PRE_ASSIGN)
 def four_eyes(event: ReactorEvent) -> ReactorDecision:
-    """Refuse a self-granted admin role.
+    """Refuse a self-granted admin role, and any change this code does not know.
 
     ``grant.pre_assign`` is veto-only: it can refuse a role assignment, and it
-    cannot rewrite one.
+    cannot rewrite one. ``grantee_kind`` says which change is asked about (§22.5):
+    a handler MUST deny a value it does not know, or it may approve a change it did
+    not understand. Review the other kinds you want to allow.
     """
+    if event.payload.get("grantee_kind") not in KNOWN_GRANTEE_KINDS:
+        return deny("unknown grantee_kind")
+
     actor = event.payload.get("actor_id")
     subject = event.payload.get("subject_id")
     role = event.payload.get("role")

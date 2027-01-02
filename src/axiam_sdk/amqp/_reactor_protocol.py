@@ -48,12 +48,18 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from axiam_sdk.amqp._hmac import require_signing_key
+from axiam_sdk.amqp._hmac import (
+    SIGNATURE_MEMBER,
+    cut_trailing_signature,
+    require_signing_key,
+    strict_json_object,
+)
 from axiam_sdk.amqp._reactor_registry import (
     LOGIN_POST_AUTH,
     ReactorEventSpec,
@@ -77,6 +83,8 @@ __all__ = [
     "abstain",
     "to_chrono_rfc3339",
     "is_fresh",
+    "REACTOR_MAX_EVENT_BYTES",
+    "REACTOR_MAX_EVENT_DEPTH",
     "canonical_event_bytes",
     "verify_event",
     "build_reactor_reply",
@@ -398,6 +406,53 @@ def abstain() -> ReactorDecision:
     return ReactorDecision(kind="abstain")
 
 
+#: The limits of §22.3, checked before the signature. They are fixed: nothing raises them.
+REACTOR_MAX_EVENT_BYTES = 1_048_576
+REACTOR_MAX_EVENT_DEPTH = 128
+
+#: A string (its closing quote optional, so a scan never goes back) or one bracket.
+_STRING_OR_BRACKET = re.compile(rb'"(?:[^"\\]|\\.)*+"?|[\[\]{}]', re.DOTALL)
+
+
+def _too_deep(body: bytes) -> bool:
+    """Whether ``body`` nests more than :data:`REACTOR_MAX_EVENT_DEPTH` levels, counting the
+    brackets outside strings in a loop: no recursion, and no parsing of unverified input."""
+    depth = 0
+    for match in _STRING_OR_BRACKET.finditer(body):
+        token = body[match.start()]
+        if token in b"[{":
+            depth += 1
+            if depth > REACTOR_MAX_EVENT_DEPTH:
+                return True
+        elif token in b"]}":
+            depth -= 1
+    return False
+
+
+def _verified_event_body(
+    body: bytes, signing_key: bytes
+) -> tuple[dict[str, Any], None] | tuple[None, EventRejection]:
+    """Limits, then the MAC over the received bytes, then ONE decoding (§22.2, §22.3).
+
+    The signed bytes are ``body`` with the value of its last member, ``hmac_signature``,
+    replaced by ``null``; nothing is decoded and serialized again.
+    """
+    if len(body) > REACTOR_MAX_EVENT_BYTES or _too_deep(body):
+        return None, "malformed"
+    cut = cut_trailing_signature(body)
+    if cut is None or cut[1] != cut[1].lower():
+        return None, "bad_signature"
+    canonical, signature = cut
+    signed = canonical[:-1] + SIGNATURE_MEMBER[:-1] + b"null}"
+    if not _verify(signing_key, signed, signature.decode("ascii")):
+        return None, "bad_signature"
+    try:
+        decoded = strict_json_object(signed)
+    except ValueError:
+        return None, "malformed"
+    return decoded, None
+
+
 def canonical_event_bytes(body: dict[str, Any]) -> bytes | None:
     """Return the canonical signed bytes of a delivered event (§22.2).
 
@@ -421,14 +476,21 @@ def canonical_event_bytes(body: dict[str, Any]) -> bytes | None:
 
 
 def verify_event(
-    body: dict[str, Any],
+    body: bytes | dict[str, Any],
     signing_key: bytes,
     now: datetime | None = None,
     skew_seconds: float = REACTOR_FRESHNESS_SKEW_SECONDS,
 ) -> tuple[ReactorEvent, None] | tuple[None, EventRejection]:
     """Verify a delivered event and decode it, in the order §22.3 fixes.
 
-    ``key_version`` first — before anything else about the body is considered —
+    Pass the delivery body as **bytes**: the size and depth limits are applied, the MAC is
+    checked over the received bytes, and only then is the body decoded, once.
+
+    A ``dict`` that the caller already decoded is still accepted, and is checked by writing it
+    out again. That cannot reproduce every number the server writes (``1e-7``, say), applies no
+    limit before the parsing the caller did, and is not what a runtime may do (§22.2).
+
+    For a ``dict``, ``key_version`` first — before anything else about the body is considered —
     then the MAC, then freshness. The fourth check, the nonce seen-set, is the
     runtime's rather than this function's, because it is state rather than a
     property of the message.
@@ -441,6 +503,12 @@ def verify_event(
         ValueError: ``signing_key`` is empty (a configuration error, not a rejection).
     """
     require_signing_key(signing_key)
+    received = isinstance(body, bytes | bytearray)
+    if isinstance(body, bytes | bytearray):
+        decoded, rejection = _verified_event_body(bytes(body), signing_key)
+        if decoded is None:
+            return None, rejection or "malformed"
+        body = decoded
     # 1. key_version, before anything else about the body is considered. A body
     #    whose version is not an integer at all is malformed rather than old:
     #    "2" is not 2, and the floor comparison is only meaningful once the
@@ -451,13 +519,17 @@ def verify_event(
     if key_version < REACTOR_KEY_VERSION:
         return None, "key_version_too_old"
 
-    # 2. the MAC, over the body with hmac_signature serialized as null.
-    signature = body.get("hmac_signature")
-    if not isinstance(signature, str):
-        return None, "bad_signature"
-    canonical = canonical_event_bytes(body)
-    if canonical is None or not _verify(signing_key, canonical, signature):
-        return None, "bad_signature"
+    # 2. a decoded body: the MAC over it written out again, hmac_signature as null.
+    if not received:
+        signature = body.get("hmac_signature")
+        if not isinstance(signature, str):
+            return None, "bad_signature"
+        try:
+            canonical = canonical_event_bytes(body)
+        except (TypeError, ValueError, RecursionError):  # a lone surrogate, say
+            canonical = None
+        if canonical is None or not _verify(signing_key, canonical, signature):
+            return None, "bad_signature"
 
     # Only now is the body's shape trusted enough to read. A signature attests
     # to who wrote the bytes, not to what they mean, so this is the one class of

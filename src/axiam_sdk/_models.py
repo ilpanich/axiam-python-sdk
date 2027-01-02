@@ -12,7 +12,9 @@ dump) render the redacted form. Cross-SDK conformance review F-11.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, SecretStr
+
+from axiam_sdk._errors import AuthError
 
 
 class LoginResult(BaseModel):
@@ -585,6 +587,17 @@ class IntrospectionResult(BaseModel):
     exp: int | None = None
     iat: int | None = None
 
+    cnf: TokenCnf | None = None
+    """The sender constraint of the token (RFC 8705 §3.2, RFC 9449 §6.2). A service that
+    decides on introspection MUST apply the §10.1 rule 9 binding rule to it: ``None`` is
+    unbound, while an object naming no known method (``{}`` included) is refused."""
+
+    aud: str | list[str] | None = None
+    """Who the token is for; ``None`` when the server says nothing."""
+
+    permissions: tuple[RptPermission, ...] | None = None
+    """An RPT's permissions (§20). ``None`` (not an RPT) differs from an empty tuple."""
+
     model_config = {"frozen": True}
 
 
@@ -708,6 +721,12 @@ class UserInfo(BaseModel):
     org_id: str
     email: str | None = None
     preferred_username: str | None = None
+    """May be ``None`` although the ``profile`` scope was granted: the server leaves out a
+    username that reads as an address nobody vouches for."""
+
+    email_verified: bool | None = None
+    """Comes with :attr:`email`. Where it is ``False`` or ``None``, the address may be no more
+    than what the account's holder entered: do not recognise a person by it."""
 
     model_config = {"frozen": True}
 
@@ -729,7 +748,12 @@ class TokenCnf(BaseModel):
     treating it as unconstrained.
     """
 
-    x5t_s256: str | None = None
+    x5t_s256: str | None = Field(
+        default=None,
+        # The JSON member is "x5t#S256" (RFC 8705 §3.1).
+        validation_alias=AliasChoices("x5t_s256", "x5t#S256"),
+        serialization_alias="x5t#S256",
+    )
     """RFC 8705 §3.1 — base64url-unpadded SHA-256 of the DER client
     certificate, when the token is certificate-bound."""
 
@@ -800,10 +824,9 @@ class TokenValidation(BaseModel):
         dpop_thumbprint: str | None = None,
     ) -> None:
         """CONTRACT.md §10.3 rule 2 / §10.1 rule 9: raise unless the caller
-        proves possession of the key :attr:`cnf` names. A no-op (no
-        exception) when :attr:`cnf` is ``None`` — an unbound token is a
-        bearer token, and this is the accept case, not something to skip
-        calling.
+        proves possession of the key :attr:`cnf` names. A **valid** token
+        with :attr:`cnf` ``None`` is a bearer token and is accepted; a token
+        that is not :attr:`valid` is always refused.
 
         Args:
             certificate_thumbprint: The peer certificate's ``x5t#S256`` on
@@ -812,8 +835,11 @@ class TokenValidation(BaseModel):
                 already verified for *this* request, or ``None``.
 
         Raises:
-            AuthError: per :func:`~axiam_sdk._jwks.verify_token_binding`.
+            AuthError: :attr:`valid` is false (a refused token has no binding to prove), or
+                per :func:`~axiam_sdk._jwks.verify_token_binding`.
         """
+        if not self.valid:
+            raise AuthError("the token is not valid (CONTRACT.md §10.3 rule 5)")
         _verify_cnf_possession(
             self.cnf,
             certificate_thumbprint=certificate_thumbprint,
@@ -863,7 +889,13 @@ class TokenIntrospection(BaseModel):
         dpop_thumbprint: str | None = None,
     ) -> None:
         """Identical rule to :meth:`TokenValidation.verify_possession`,
-        applied to this operation's :attr:`cnf`."""
+        applied to this operation's :attr:`active` and :attr:`cnf`.
+
+        Raises:
+            AuthError: :attr:`active` is false, or the binding is not proven.
+        """
+        if not self.active:
+            raise AuthError("the token is not active (CONTRACT.md §10.3 rule 5)")
         _verify_cnf_possession(
             self.cnf,
             certificate_thumbprint=certificate_thumbprint,

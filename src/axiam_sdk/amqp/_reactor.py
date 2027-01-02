@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import random
 import ssl
@@ -332,27 +331,74 @@ async def dispatch_reactor_delivery(
 ) -> None:
     """Verify one delivery, dispatch it to ``handler``, and publish the answer.
 
-    The order is §22.3's and is not negotiable: ``key_version``, MAC, freshness,
-    nonce, THEN decode and dispatch. Every path that cannot produce a USABLE
-    reply publishes nothing at all, which is what hands the decision to the
-    registration's ``failure_policy`` (§22.8) rather than to this library.
+    The order is §22.3's and is not negotiable: size and depth, the MAC over the
+    received bytes, one decoding, ``key_version``, tenant, freshness, nonce, THEN
+    dispatch. Every path that cannot produce a USABLE reply publishes nothing at
+    all, which is what hands the decision to the registration's
+    ``failure_policy`` (§22.8) rather than to this library.
+
+    **Every delivery is settled, whatever it holds** (§22.10 rule 5): anything
+    that raises on the way ends in a nack without requeue, and reaches neither
+    the consumer loop nor the process.
 
     Separately testable because it is the load-bearing unit backing
     :func:`reactor_serve`'s per-message loop, mirroring the §8 consumer's
     ``_on_message``.
     """
     try:
-        body = json.loads(delivery.body)
-    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
-        await _reject(delivery, ctx, "malformed")
-        return
-    if not isinstance(body, dict):
-        await _reject(delivery, ctx, "malformed")
-        return
+        await _dispatch(delivery, transport, ctx, handler)
+    except Exception as exc:  # noqa: BLE001 - one delivery must not stay unsettled.
+        ctx.logger.warning(
+            "axiam_sdk_security: reactor delivery failed (%s); nacking without requeue",
+            type(exc).__name__,
+        )
+        with contextlib.suppress(Exception):
+            await delivery.nack()
 
+
+async def _run_handler(
+    handler: ReactorHandler, event: ReactorEvent, seconds: float
+) -> ReactorDecision:
+    """Run ``handler`` and stop waiting for it after ``seconds`` (§22.10 rule 6).
+
+    The handler is cancelled, not awaited: one that ignores cancellation runs on, and what it
+    returns later is discarded.
+    """
+
+    async def run() -> ReactorDecision:
+        """The handler in a task of its own."""
+        return await handler(event)
+
+    task = asyncio.ensure_future(run())
+    try:
+        done, _ = await asyncio.wait({task}, timeout=seconds)
+    finally:
+        if not task.done():
+            task.cancel()
+            task.add_done_callback(_discard_result)
+    if not done:
+        raise TimeoutError
+    if task.cancelled():
+        raise RuntimeError("the reactor handler was cancelled")
+    return task.result()
+
+
+def _discard_result(task: asyncio.Task[ReactorDecision]) -> None:
+    """Take the late result of an abandoned handler, so asyncio does not report it."""
+    if not task.cancelled():
+        task.exception()
+
+
+async def _dispatch(
+    delivery: ReactorDelivery,
+    transport: ReactorTransport,
+    ctx: _DispatchContext,
+    handler: ReactorHandler,
+) -> None:
+    """The body of :func:`dispatch_reactor_delivery`."""
     started = asyncio.get_running_loop().time()
     event, rejection = verify_event(
-        body,
+        delivery.body,
         ctx.signing_key,
         datetime.now(UTC),
         ctx.skew_seconds,
@@ -363,18 +409,18 @@ async def dispatch_reactor_delivery(
         await _reject(delivery, ctx, rejection or "malformed")
         return
 
-    # The fourth §22.3 check: the nonce seen-set. It is state rather than a
-    # property of the message, which is why it lives here and not in
-    # verify_event.
-    if not ctx.nonce_store.check_and_record(event.nonce):
-        await _reject(delivery, ctx, "replayed_nonce")
-        return
-
     # A queue is per-tenant and the subkey is per-tenant, so this can only fire
     # on a misconfiguration — but a reactor answering for a tenant it was not
     # configured as is exactly the confusion §22.1 refuses to allow.
     if event.tenant_id != ctx.tenant_id:
         await _reject(delivery, ctx, "tenant_mismatch")
+        return
+
+    # The last §22.3 check: the nonce seen-set. It is state rather than a
+    # property of the message, which is why it lives here and not in
+    # verify_event.
+    if not ctx.nonce_store.check_and_record(event.nonce):
+        await _reject(delivery, ctx, "replayed_nonce")
         return
 
     deadline = started + event.timeout_seconds
@@ -389,12 +435,12 @@ async def dispatch_reactor_delivery(
         ),
     )
 
-    # §22.10 rules 2 and 4 together: the handler runs inside the window the
+    # §22.10 rules 2, 4 and 6 together: the handler runs inside the window the
     # server declared, and an exception is caught rather than propagated — both
     # resolve to *no reply*, never to a synthesized `allow`.
     decision: ReactorDecision | None = None
     try:
-        decision = await asyncio.wait_for(handler(event), timeout=event.timeout_seconds)
+        decision = await _run_handler(handler, event, event.timeout_seconds)
     except asyncio.CancelledError:
         # Shutdown, not a handler failure. Publishing nothing is still the right
         # answer, and the cancellation must keep propagating (§18).
