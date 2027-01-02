@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Use after close** (§18.1 rule 4). Discovery, the token, UMA, introspection, revocation and
+  SSO start calls on a closed client opened a new connection or ended in `httpx`'s own error. Every
+  call that needs a transport now raises `NetworkError` and sends nothing.
 - **Limits of a check** (contract 1.77, §11.2 rule 15). A batch of more than 100 checks, or an
   `action` or `scope` over 256 bytes, is refused before any request with `ValidationError`; the
   server refused it anyway.

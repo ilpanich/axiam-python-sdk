@@ -41,7 +41,7 @@ import httpx
 from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
-from axiam_sdk._errors import AuthError
+from axiam_sdk._errors import AuthError, NetworkError
 from axiam_sdk._pq_tls import negotiated_group, prefer_hybrid_group
 from axiam_sdk._run_gate import RunGate
 from axiam_sdk._tls_floor import enforces_tls13, require_tls13
@@ -830,11 +830,17 @@ class _Session:
             return None
         return self._verify
 
+    def _require_open(self) -> None:
+        """CONTRACT.md §18.1 rule 4: after a close no transport is handed out or built again."""
+        if self.closed:
+            raise NetworkError("client is closed: this client was shut down with close()")
+
     @property
     def sync_client(self) -> httpx.Client:
         """Lazily-built sync httpx client — constructed on first use, not
         in ``__init__`` (avoids opening a sync connection pool a purely
         async caller never needs)."""
+        self._require_open()
         if self._sync_client is None:
             self._sync_client = _StampingClient(
                 self,
@@ -850,6 +856,7 @@ class _Session:
     def async_client(self) -> httpx.AsyncClient:
         """Lazily-built async httpx client — constructed on first use, not
         in ``__init__``."""
+        self._require_open()
         if self._async_client is None:
             self._async_client = _StampingAsyncClient(
                 self,
@@ -879,6 +886,7 @@ class _Session:
         * it is never routed through :meth:`_prepare_request`, so no
           ``X-Tenant-ID`` or CSRF token rides along.
         """
+        self._require_open()
         if self._bare_sync_client is None:
             self._bare_sync_client = httpx.Client(
                 cookies=_refusing_jar(),
@@ -892,6 +900,7 @@ class _Session:
     @property
     def bare_async_client(self) -> httpx.AsyncClient:
         """Async twin of :attr:`bare_sync_client`."""
+        self._require_open()
         if self._bare_async_client is None:
             self._bare_async_client = httpx.AsyncClient(
                 cookies=_refusing_jar(),

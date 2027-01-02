@@ -1790,6 +1790,8 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         by :meth:`refresh`. Not called directly by SDK users; always routed
         through the single-flight guard so concurrent 401s collapse into
         one in-flight call (§9)."""
+        # A session ended since the caller asked is an AuthError, whatever ended it.
+        self._session.require_current(epoch)
         # The literal /api/v1/auth/refresh path is required so the
         # Path-scoped axiam_refresh cookie attaches (Pitfall 4).
         request = self._session.sync_client.build_request(
