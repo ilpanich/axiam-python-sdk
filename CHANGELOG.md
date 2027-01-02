@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revoke, then grant; a grant that fails after the revoke is reported in the new
   `StepOutcome.holds_neither`. Tenants with existing drift see real writes on the next `apply`.
 
+- **An overtaken `login_opaque` sends nothing more** (contract 1.77, §9 rule 9). After a `logout`,
+  a `close` or a newer sign-in adopted during `login/start`, neither `login/finish` nor the
+  password of the `optional` fallback is sent; before, the request went out and only its answer was
+  refused. `sso_complete`, `sso_complete_oauth2` and `sso_complete_handoff` on a closed client
+  raise `NetworkError` and send nothing.
+
 - `SECURITY.md` states how to report a vulnerability and which releases are supported.
 - CI: `grpcio-tools`, which regenerates the gRPC stubs in the publish job, is installed
   from a hash-locked set (`ci/requirements-codegen.txt`).

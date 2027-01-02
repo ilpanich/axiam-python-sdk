@@ -1630,6 +1630,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         provisions or links the user, and establishes the session via
         ``Set-Cookie`` (§4 cookie jar). §12.4 does not apply here — no ID
         token ever reaches the SDK on the federation path."""
+        self._ensure_open()
         request = self._session.async_client.build_request(
             "POST",
             SSO_CALLBACK_PATH,
@@ -1736,6 +1737,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         just received — configuration and transport trust rather than
         cryptographic trust (§12.1 note 11).
         """
+        self._ensure_open()
         request = self._session.async_client.build_request(
             "POST",
             SSO_OAUTH2_CALLBACK_PATH,
@@ -1765,6 +1767,7 @@ class AsyncAxiamClient(_AxiamClientBase, AsyncManagementNamespaces):
         deliberately — telling them apart is not something a caller gets to
         do.
         """
+        self._ensure_open()
         request = self._session.async_client.build_request(
             "POST", SSO_HANDOFF_PATH, json={"code": code}
         )

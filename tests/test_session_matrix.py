@@ -22,7 +22,7 @@ import pytest
 import respx
 from pydantic import SecretStr
 
-from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient, _opaque
+from axiam_sdk import AsyncAxiamClient, AuthError, AxiamClient, NetworkError, _opaque
 from axiam_sdk._ciba import CibaInitiateResponse
 from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
 from axiam_sdk.grpc.gen import authorization_pb2
@@ -2113,6 +2113,224 @@ def test_a_logout_after_a_second_login_does_not_use_the_first_sessions_refresh(
     refreshing.join()
 
     assert ("logout", "b-1") in server.seen
+
+
+# -- row 24 (contract 1.77) -------------------------------------------------------------------
+# The device-certificate sign-in is no B here: a logout of its token sends nothing (row 23).
+
+
+def log_out_and_record(sent: list[httpx.Request]) -> Callable[[httpx.Request], httpx.Response]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(204)
+
+    return answer
+
+
+def assert_one_logout_of_b(sent: list[httpx.Request]) -> None:
+    assert len(sent) == 1
+    assert f"axiam_access={token('b')}" in cookie_of(sent[0])
+    assert sent[0].headers["x-csrf-token"] == "csrf-b-1"
+    assert json.loads(sent[0].content)["session_id"] == "b-1"
+
+
+@pytest.mark.parametrize("answered", ["during the logout", "after the logout"])
+@pytest.mark.parametrize("kind", SIGN_INS)
+def test_row24_logout_ends_the_session_that_is_current_when_it_is_called(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str, answered: str
+) -> None:
+    server = Server(respx_mock)
+    sign_in_routes(respx_mock, "b")
+    refresh_of_a = Gate(server.answer_refresh)
+    server.refresh.mock(side_effect=refresh_of_a)
+    sent: list[httpx.Request] = []
+    logout = Gate(log_out_and_record(sent))
+    server.logout.mock(side_effect=logout)
+    c = client()
+    c.login("a@x", "pw")
+    refreshing = Call(c.refresh)
+    assert refresh_of_a.started.wait(TIMEOUT)
+    server.login.mock(side_effect=lambda request: signed_in("b"))
+    sign_in_call(c, kind)
+
+    ending = Call(c.logout)
+    # It does not wait for A's refresh.
+    assert logout.started.wait(TIMEOUT)
+    if answered == "during the logout":
+        refresh_of_a.release.set()
+        assert isinstance(refreshing.join(), AuthError)
+    logout.release.set()
+    assert ending.join() is None
+    refresh_of_a.release.set()
+    assert isinstance(refreshing.join(), AuthError)
+
+    assert_one_logout_of_b(sent)
+    assert server.refresh.call_count == 1
+    assert_holds_nothing(c)
+
+
+@pytest.mark.parametrize("answered", ["during the logout", "after the logout"])
+@pytest.mark.parametrize("kind", SIGN_INS)
+async def test_row24_async_logout_ends_the_session_that_is_current_when_it_is_called(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str, answered: str
+) -> None:
+    server = Server(respx_mock)
+    sign_in_routes(respx_mock, "b")
+    refresh_of_a = AsyncGate(server.answer_refresh)
+    server.refresh.mock(side_effect=refresh_of_a)
+    sent: list[httpx.Request] = []
+    logout = AsyncGate(log_out_and_record(sent))
+    server.logout.mock(side_effect=logout)
+    c = aclient()
+    await c.login("a@x", "pw")
+    refreshing = asyncio.ensure_future(c.refresh())
+    await asyncio.wait_for(refresh_of_a.started.wait(), TIMEOUT)
+    server.login.mock(side_effect=lambda request: signed_in("b"))
+    await sign_in_call(c, kind)
+
+    ending = asyncio.ensure_future(c.logout())
+    await asyncio.wait_for(logout.started.wait(), TIMEOUT)
+    if answered == "during the logout":
+        refresh_of_a.release.set()
+        with pytest.raises(AuthError):
+            await refreshing
+    logout.release.set()
+    await ending
+    if answered == "after the logout":
+        refresh_of_a.release.set()
+        with pytest.raises(AuthError):
+            await refreshing
+
+    assert_one_logout_of_b(sent)
+    assert server.refresh.call_count == 1
+    assert_holds_nothing(c)
+
+
+# -- row 25 (contract 1.77) -------------------------------------------------------------------
+# `login_opaque` is the only sign-in here that sends more than one request. The two halves of a
+# WebAuthn or an SSO sign-in are calls of the application, and each finish is a sign-in of its own
+# that starts when it is called (§9 rule 10): one called after a logout signs in. After a close,
+# neither sends anything.
+
+
+def opaque_start(mode: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "ke2": "ke2-hex",
+            "opaque_session": "s",
+            "ksf": "argon2id",
+            "memory_kib": 19456,
+            "iterations": 2,
+            "parallelism": 1,
+            "mode": mode,
+        },
+    )
+
+
+@pytest.fixture(params=["login/finish", "password fallback"])
+def second_request(request: pytest.FixtureRequest) -> Iterator[str]:
+    """What `login_opaque` sends after `login/start`; gives the `mode` of the answer."""
+    library = FakeOpaqueLibrary()
+    if request.param == "password fallback":
+        library.fail.add("login_finish")
+    _opaque._set_for_tests(library)
+    yield "optional" if request.param == "password fallback" else "required"
+    _opaque._reset_for_tests()
+
+
+@pytest.mark.parametrize("change", ["logout", "close", "login"])
+def test_row25_an_overtaken_login_opaque_sends_nothing_more(
+    respx_mock: respx.MockRouter, second_request: str, change: str
+) -> None:
+    server = Server(respx_mock)
+    sign_in_routes(respx_mock, "a")
+    start = Gate(lambda request: opaque_start(second_request))
+    respx_mock.post(f"{API}/auth/opaque/login/start").mock(side_effect=start)
+    c = client()
+    signing_in = Call(lambda: c.login_opaque("a@x", "pw"))
+    assert start.started.wait(TIMEOUT)
+    if change == "logout":
+        with pytest.raises(AuthError):  # nobody is signed in yet
+            c.logout()
+    elif change == "close":
+        c.close()
+    else:
+        c.login("b@x", "pw")
+    before = len(respx_mock.calls)
+    start.release.set()
+
+    # A closed client may say so in its own words.
+    assert isinstance(
+        signing_in.join(), (AuthError, NetworkError) if change == "close" else AuthError
+    )
+    # The held `login/start` is recorded once it is answered.
+    assert [call.request.url.path for call in list(respx_mock.calls)[before:]] == [
+        "/api/v1/auth/opaque/login/start"
+    ]
+    assert server.login.call_count == (1 if change == "login" else 0)
+    if change == "login":
+        assert_holds(c, "b")
+    else:
+        assert_holds_nothing(c)
+
+
+@pytest.mark.parametrize("change", ["logout", "aclose", "login"])
+async def test_row25_async_an_overtaken_login_opaque_sends_nothing_more(
+    respx_mock: respx.MockRouter, second_request: str, change: str
+) -> None:
+    server = Server(respx_mock)
+    sign_in_routes(respx_mock, "a")
+    start = AsyncGate(lambda request: opaque_start(second_request))
+    respx_mock.post(f"{API}/auth/opaque/login/start").mock(side_effect=start)
+    c = aclient()
+    signing_in = asyncio.ensure_future(c.login_opaque("a@x", "pw"))
+    await asyncio.wait_for(start.started.wait(), TIMEOUT)
+    if change == "logout":
+        with pytest.raises(AuthError):
+            await c.logout()
+    elif change == "aclose":
+        await c.aclose()
+    else:
+        await c.login("b@x", "pw")
+    before = len(respx_mock.calls)
+    start.release.set()
+
+    with pytest.raises((AuthError, NetworkError) if change == "aclose" else AuthError):
+        await signing_in
+    assert [call.request.url.path for call in list(respx_mock.calls)[before:]] == [
+        "/api/v1/auth/opaque/login/start"
+    ]
+    assert server.login.call_count == (1 if change == "login" else 0)
+    if change == "login":
+        assert_holds(c, "b")
+    else:
+        assert_holds_nothing(c)
+
+
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("kind", SIGN_INS)
+async def test_row25_a_closed_client_sends_no_sign_in(
+    respx_mock: respx.MockRouter, opaque_library: None, kind: str, used: bool
+) -> None:
+    Server(respx_mock)
+    sign_in_routes(respx_mock, "a")
+    c, ac = client(), aclient()
+    if used:
+        c.login("a@x", "pw")
+        await ac.login("a@x", "pw")
+    c.close()
+    await ac.aclose()
+    before = len(respx_mock.calls)
+
+    with pytest.raises(NetworkError, match="client is closed"):
+        sign_in_call(c, kind)
+    with pytest.raises(NetworkError, match="client is closed"):
+        await sign_in_call(ac, kind)
+
+    assert len(respx_mock.calls) == before
+    assert_holds_nothing(c)
+    assert_holds_nothing(ac)
 
 
 # -- the gRPC rows ----------------------------------------------------------------------------

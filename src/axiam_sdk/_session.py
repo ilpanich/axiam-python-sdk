@@ -964,7 +964,10 @@ class _Session:
         if not self.is_own_origin(request.url):
             return
         request.headers["X-Tenant-ID"] = self.tenant_slug
-        if self.signing_in_now():
+        ticket = _send_mark.signing_in.get()
+        if ticket is not None and ticket.session is self:
+            # §9 rule 9: an overtaken sign-in sends nothing more, and a closed client none.
+            self.require_live(ticket)
             _withhold_session(request)
             return
         if request.headers.get("Cookie") == "":

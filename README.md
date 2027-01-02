@@ -3530,9 +3530,10 @@ sign-out could not be confirmed: the session may still be live at the server.
 
 **One client, one session at a time.** A login, logout or `close()` overtakes everything sent
 before it: late answers store no cookie or CSRF token, their requests are not repeated, waiting
-retries are abandoned, and `list_all` and manifest `plan`/`apply` stop before their next request.
-Those callers get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus
-read timeout), the response body included.
+retries are abandoned, `login_opaque` sends neither its second request nor the password of its
+fallback, and `list_all` and manifest `plan`/`apply` stop before their next request. Those callers
+get `AuthError`. Login, refresh and logout are bounded by one deadline (connect plus read timeout),
+the response body included.
 
 ### Telemetry hooks (§19)
 
