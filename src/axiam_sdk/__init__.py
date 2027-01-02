@@ -35,7 +35,13 @@ from axiam_sdk._ciba import (
     SystemCibaClock,
 )
 from axiam_sdk._client import AxiamClient
-from axiam_sdk._errors import AuthError, AuthzError, NetworkError, OAuthProtocolError
+from axiam_sdk._errors import (
+    AuthError,
+    AuthzError,
+    NetworkError,
+    OAuthProtocolError,
+    SecondFactorRequired,
+)
 from axiam_sdk._federation_links import (
     FederationLinkResult,
     LinkableProvider,
