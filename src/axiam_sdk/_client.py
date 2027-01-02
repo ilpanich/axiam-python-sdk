@@ -30,6 +30,7 @@ from pydantic import SecretStr
 
 from axiam_sdk import _send_mark
 from axiam_sdk._account import MfaEnrollment, PasswordResetContext, _AccountMixin
+from axiam_sdk._authz_limits import require_within_limits
 from axiam_sdk._ciba import (
     CIBA_SLOW_DOWN_INCREMENT_SECONDS,
     DEFAULT_CIBA_INTERVAL_SECONDS,
@@ -1869,6 +1870,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         *request's* authenticated user.
         """
         self._ensure_open()
+        require_within_limits("check_access", [(action, scope)])
         # §17: consult the memo first. Disabled by default, in which case this
         # is one dict lookup that always misses.
         key = memo_key(action, resource_id, scope, subject_id, self._acting_tenant)
@@ -1899,6 +1901,7 @@ class AxiamClient(_AxiamClientBase, ManagementNamespaces):
         """``POST /api/v1/authz/check/batch`` (CONTRACT.md §1) — results
         returned in the same order as ``checks``."""
         self._ensure_open()
+        require_within_limits("batch_check", [(c.action, c.scope) for c in checks])
         body = {"checks": [c.model_dump(exclude_none=True) for c in checks]}
         wire = self._authz_post_sync(BATCH_CHECK_PATH, body, operation="batch_check")
         return decode("batch_check", lambda w: BatchCheckResult(**w).results, wire)

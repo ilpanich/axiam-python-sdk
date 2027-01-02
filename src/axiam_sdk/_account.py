@@ -11,6 +11,7 @@ meant every application hand-rolled a POST against a path this SDK also knew.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, SecretStr
 
@@ -21,6 +22,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from axiam_sdk._session import _Session
 
 __all__ = [
+    "MailedLink",
+    "parse_mailed_link",
     "MfaEnrollment",
     "PasswordResetContext",
 ]
@@ -200,3 +203,30 @@ class _AccountMixin:
 def _expose(value: SecretStr | str) -> str:
     """Unwrap a ``SecretStr`` at the point of handing it to the transport."""
     return value.get_secret_value() if isinstance(value, SecretStr) else value
+
+
+class MailedLink(BaseModel):
+    """What a mailed reset or confirmation link carries (§25.4 rule 4)."""
+
+    tenant_id: str | None
+    token: SecretStr
+
+    model_config = {"frozen": True}
+
+
+def parse_mailed_link(url: str) -> MailedLink:
+    """Read the ``tenant_id`` and ``token`` of a password-reset or address-confirmation link.
+
+    The token is in the fragment (``#token=``); a link mailed by an older server carries it in
+    the query. An application with its own page then removes both from the address bar.
+
+    Raises:
+        ValueError: the link holds no token. The URL is not echoed.
+    """
+    parts = urlsplit(url)
+    query, fragment = parse_qs(parts.query), parse_qs(parts.fragment)
+    token = fragment.get("token") or query.get("token")
+    if not token:
+        raise ValueError("the link carries no token")
+    tenant = query.get("tenant_id")
+    return MailedLink(tenant_id=tenant[0] if tenant else None, token=SecretStr(token[0]))

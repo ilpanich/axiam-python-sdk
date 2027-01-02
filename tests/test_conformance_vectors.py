@@ -24,12 +24,19 @@ import pydantic
 import pytest
 import respx
 
-from axiam_sdk import AsyncAxiamClient, AxiamClient, RevocationFeed, revocation_entry_for
+from axiam_sdk import (
+    AsyncAxiamClient,
+    AxiamClient,
+    RevocationFeed,
+    parse_mailed_link,
+    revocation_entry_for,
+)
 from axiam_sdk import _jwks as jwks_module
 from axiam_sdk._dpop import InMemoryJtiStore, verify_dpop_proof
 from axiam_sdk._errors import AuthError, AuthzError, NetworkError, SecondFactorRequired
 from axiam_sdk._jwks import JwksVerifier
 from axiam_sdk._models import (
+    AccessCheck,
     OidcConfiguration,
     TokenCnf,
     TokenIntrospection,
@@ -38,7 +45,8 @@ from axiam_sdk._models import (
 from axiam_sdk.amqp import ReactorConfig, ReactorDecision, ReactorEvent, allow, reactor_serve
 from axiam_sdk.amqp import _reactor as reactor_module
 from axiam_sdk.grpc.client import AsyncAuthzGrpcClient, AuthzGrpcClient
-from axiam_sdk.management._errors import ValidationError
+from axiam_sdk.grpc.gen import authorization_pb2
+from axiam_sdk.management._errors import NotFoundError, ValidationError
 from axiam_sdk.management.manifest import (
     GrantSpec,
     ManagementManifest,
@@ -48,6 +56,7 @@ from axiam_sdk.management.manifest import (
     ScopeSpec,
 )
 from axiam_sdk.ssf import SsfReceiver
+from tests._guard_testkit import _guarded
 from tests._oidc_testkit import discovery_document
 from tests.management_support import BASE_URL, TENANT_ID, with_client
 
@@ -76,25 +85,15 @@ def outcome(expect: str) -> bool:
     return expect == "accept"
 
 
-#: Groups whose runner arrives with its fix; empty at the end of the round.
-PENDING = {
-    "authz_limits",
-    "management_ids",
-    "guard_input",
-    "mailed_links",
-}
-
-
 def test_every_group_has_a_runner() -> None:
     assert VECTORS["contract"] == "1.77"
-    assert sorted(GROUPS) == sorted(RUNNERS.keys() | PENDING)
+    assert sorted(GROUPS) == sorted(RUNNERS)
 
 
 def _cases() -> list[Any]:
     return [
         pytest.param(name, case, id=f"{name}-{case.get('name', index)}")
         for name, data in GROUPS.items()
-        if name not in PENDING
         for index, case in enumerate(data["cases"])
     ]
 
@@ -498,6 +497,114 @@ def _second_factor(data: dict[str, Any], case: dict[str, Any]) -> None:
             assert type(raised.value) is _ERRORS[case["expect"]], name
             assert client._session.cookie_value("axiam_access") == session, name
             assert route.call_count + refresh.call_count == 1, name
+
+
+# ── management_ids (§27.4 rule 2) ───────────────────────────────────────────
+
+
+@group("management_ids")
+def _management_ids(data: dict[str, Any], case: dict[str, Any]) -> None:
+    value = case["value"]
+    with with_client() as (router, client):
+        route = router.route(url__startswith=f"{BASE_URL}/api/v1/").mock(
+            return_value=httpx.Response(404, json={})
+        )
+        with pytest.raises(NetworkError if not outcome(case["expect"]) else NotFoundError):
+            client.users.get(value)
+        assert route.call_count == int(outcome(case["expect"]))
+
+
+# ── mailed_links (§25.4 rule 4) ─────────────────────────────────────────────
+
+
+@group("mailed_links")
+def _mailed_links(data: dict[str, Any], case: dict[str, Any]) -> None:
+    link = parse_mailed_link(case["url"])
+    assert link.tenant_id == case["tenant_id"]
+    assert link.token.get_secret_value() == case["token"]
+
+
+# ── authz_limits (§11.2 rule 15) ────────────────────────────────────────────
+
+
+def _authz_entries(
+    client: AxiamClient, action: str, scope: str | None, items: int
+) -> dict[str, Callable[[], object]]:
+    """Every public way to ask the server for a decision, REST and gRPC."""
+    checks = [AccessCheck(action=action, resource_id=TENANT_ID, scope=scope)] * items
+    grpc_client = AuthzGrpcClient("localhost:1", token_fn=lambda: "t", tenant_id=TENANT_ID)
+    grpc_client._stub = _CountingStub()
+    rows = [(TENANT_ID, action, TENANT_ID, scope)] * items
+    single: dict[str, Callable[[], object]] = {
+        "check_access": lambda: client.check_access(action, TENANT_ID, scope),
+        "grpc.check_access": lambda: grpc_client.check_access(TENANT_ID, action, TENANT_ID, scope),
+    }
+    batch: dict[str, Callable[[], object]] = {
+        "batch_check": lambda: client.batch_check(checks),
+        "grpc.batch_check": lambda: grpc_client.batch_check(rows),
+    }
+    return batch if items > 1 else {**single, **batch}
+
+
+class _CountingStub:
+    """Answers every check with a denial."""
+
+    def CheckAccess(self, _wire: Any) -> Any:  # noqa: N802 - the RPC's name
+        return authorization_pb2.CheckAccessResponse()
+
+    def BatchCheckAccess(self, wire: Any) -> Any:  # noqa: N802 - the RPC's name
+        return authorization_pb2.BatchCheckAccessResponse(
+            results=[authorization_pb2.CheckAccessResponse()] * len(wire.requests)
+        )
+
+
+def _authz_cases(data: dict[str, Any], case: dict[str, Any]) -> None:
+    if "items" in case:
+        # This SDK refuses a longer list; it does not split it.
+        accept, items, names = case["without_split"] == "accept", case["items"], [("read", None)]
+    else:
+        accept, items = outcome(case["expect"]), 1
+        names = [(case["value"], None), ("read", case["value"])]
+    for action, scope in names:
+        with with_client() as (router, client):
+            route = router.post(url__startswith=f"{BASE_URL}/api/v1/authz/").mock(
+                side_effect=lambda request: httpx.Response(
+                    200,
+                    json={"results": [{"allowed": False}] * items}
+                    if request.url.path.endswith("batch")
+                    else {"allowed": False},
+                )
+            )
+            entries = _authz_entries(client, action, scope, items)
+            for name, ask in entries.items():
+                if accept:
+                    ask()
+                else:
+                    with pytest.raises(ValidationError):
+                        ask()
+                        pytest.fail(f"{name} sent it")
+            assert bool(route.called) is accept
+
+
+_batches: list[dict[str, Any]] = VECTORS["groups"]["authz_limits"]["batches"]
+RUNNERS["authz_limits"] = _authz_cases
+for _batch in _batches:
+    _batch.setdefault("name", f"batch_of_{_batch['items']}")
+VECTORS["groups"]["authz_limits"]["cases"] += _batches
+
+
+# ── guard_input (§11.2 rule 16) ─────────────────────────────────────────────
+
+
+@group("guard_input")
+def _guard_input(data: dict[str, Any], case: dict[str, Any]) -> None:
+    value = base64.b64decode(case["value_b64"])
+    for status, body in _guarded(case["where"], value):
+        assert status == case["status"]
+        # FastAPI's 401 keeps its own body, {"detail": <text>}; every other answer names the code.
+        detail = body.get("detail", body)
+        if isinstance(detail, dict):
+            assert detail["error"] == case["error"]
 
 
 # ── manifest_grants (§27.6.1 item 5) ────────────────────────────────────────

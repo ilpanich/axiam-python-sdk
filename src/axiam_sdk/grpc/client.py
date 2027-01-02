@@ -19,6 +19,7 @@ import grpc
 import grpc.aio
 from pydantic import SecretStr
 
+from axiam_sdk._authz_limits import require_within_limits
 from axiam_sdk._errors import AuthError, NetworkError, error_from_grpc_status
 from axiam_sdk._models import (
     AccessResult,
@@ -119,6 +120,7 @@ def _to_user_info(response: userinfo_pb2.GetUserInfoResponse) -> UserInfo:
         tenant_id=response.tenant_id,
         org_id=response.org_id,
         email=response.email if response.HasField("email") else None,
+        email_verified=response.email_verified if response.HasField("email_verified") else None,
         preferred_username=(
             response.preferred_username if response.HasField("preferred_username") else None
         ),
@@ -367,6 +369,7 @@ class AuthzGrpcClient:
         ``error_from_grpc_status``."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("check_access", [(action, scope)])
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -382,6 +385,7 @@ class AuthzGrpcClient:
         single-flight-retry behavior as :meth:`check_access`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("batch_check", [(c[1], c[3]) for c in checks])
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
@@ -539,6 +543,7 @@ class AsyncAuthzGrpcClient:
         """Async twin of :meth:`AuthzGrpcClient.check_access`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("check_access", [(action, scope)])
         wire = _to_wire(subject_id, action, resource_id, self._tenant_id, scope)
         mark = Mark()
         try:
@@ -555,6 +560,7 @@ class AsyncAuthzGrpcClient:
         """Async twin of :meth:`AuthzGrpcClient.batch_check`."""
         if not self._token_fn():
             raise AuthError("no access token available; call login() first")
+        require_within_limits("batch_check", [(c[1], c[3]) for c in checks])
         wire = authorization_pb2.BatchCheckAccessRequest(
             requests=[
                 _to_wire(subject_id, action, resource_id, self._tenant_id, scope)

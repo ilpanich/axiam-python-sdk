@@ -15,9 +15,10 @@ from axiam_sdk import AxiamClient, SecondFactorProof
 from axiam_sdk._dpop import InMemoryJtiStore
 from axiam_sdk._errors import AuthError, NetworkError
 from axiam_sdk._mcp import is_metadata_document_request, mcp_guard_challenges
+from axiam_sdk._models import ResourceSet
 from axiam_sdk.grpc._interceptor import DEFAULT_TIMEOUT_SECONDS, SyncAuthInterceptor
-from axiam_sdk.grpc.client import AuthzGrpcClient
-from axiam_sdk.grpc.gen import authorization_pb2
+from axiam_sdk.grpc.client import AuthzGrpcClient, _to_user_info
+from axiam_sdk.grpc.gen import authorization_pb2, userinfo_pb2
 from axiam_sdk.management import models
 from tests.management_support import BASE_URL, with_client
 
@@ -191,3 +192,42 @@ def test_webauthn_step_up_start_sends_no_body_and_keeps_the_session() -> None:
         assert challenge.state_token.get_secret_value() == "st"
         assert route.calls.last.request.content == b""
         assert client._session.cookie_value("axiam_access") == session
+
+
+# ── §20.2 rule 1: the PAT is the only credential ─────────────────────────────
+
+
+def test_the_pat_is_the_only_credential_of_a_protection_call() -> None:
+    pat = secrets.token_urlsafe(16)
+    with with_client() as (router, client):
+        assert client._session.cookie_value("axiam_access"), "the client is signed in"
+        client._session._csrf_token = secrets.token_hex(8)
+        route = router.route(url__startswith=f"{BASE_URL}/uma2/").mock(
+            return_value=httpx.Response(401, json={})
+        )
+        refresh = router.post(f"{BASE_URL}/api/v1/auth/refresh").mock(
+            return_value=httpx.Response(200, json={})
+        )
+        calls: list[Callable[[], object]] = [
+            lambda: client.uma_register_resource(pat, ResourceSet(name="n", resource_scopes=[])),
+            lambda: client.uma_list_resources(pat),
+        ]
+        for call in calls:
+            with pytest.raises(AuthError):
+                call()
+            headers = route.calls.last.request.headers
+            assert headers["authorization"] == f"Bearer {pat}"
+            assert not headers.get("cookie")
+            assert "x-csrf-token" not in headers
+        assert refresh.call_count == 0
+
+
+# ── §1.1 rule 5 ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("verified", [True, False, None])
+def test_email_verified_keeps_false_and_absent_apart(verified: bool | None) -> None:
+    wire = userinfo_pb2.GetUserInfoResponse(sub="s", tenant_id="t", org_id="o", email="e")
+    if verified is not None:
+        wire.email_verified = verified
+    assert _to_user_info(wire).email_verified is verified

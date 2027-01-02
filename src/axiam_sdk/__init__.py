@@ -119,6 +119,7 @@ from axiam_sdk._webauthn import (
 
 __version__ = "1.9.0"
 
+from axiam_sdk._account import MailedLink, parse_mailed_link
 from axiam_sdk._decision_memo import DecisionMemo
 from axiam_sdk._pq_tls import PostQuantumKexAvailability
 from axiam_sdk._second_factor import SecondFactorProof
@@ -180,6 +181,8 @@ __all__ = [
     "AuthzError",
     "SecondFactorRequired",
     "SecondFactorProof",
+    "MailedLink",
+    "parse_mailed_link",
     "NetworkError",
     "OAuthProtocolError",
     "OidcConfiguration",

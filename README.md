@@ -27,7 +27,8 @@ Official Python client SDK for [AXIAM](https://github.com/ilpanich/axiam) — Ac
 
 ## Contract conformance
 
-This SDK conforms to **contract 1.76** ([what it adds](#contract-176--axiam-190)). The released
+This SDK conforms to **contract 1.77** ([what it adds](#contract-177--security-audit-2026-12-31)),
+and to **contract 1.76** ([what it adds](#contract-176--axiam-190)). The released
 **1.4.0** conforms to **contract 1.74**: CONTRACT.md §1–§13 and §12.7, §14, §15, §17,
 §19, §20, §21, §22, §23, §24, §25, §26, §27, §28, §28.12, §29, §30, §31, §32, §33, §34 and
 §36 (the P1 – P12 clarifications, as contract 1.60 amends them), with §32.7 and §33.2 signed (including §6.1 mTLS, the §10.1 minimum
@@ -63,6 +64,24 @@ behaviour, and this SDK's follow-up (F-59-03) implements the ones its review nam
 failed key fetch or replay store left unjudged (P1, second form), a `5xx` on `ciba_poll` is
 transient whatever its body (P8), an unknown union arm renders for a log line (P12.2), and
 a `None` write-only secret is omitted, never sent as `null` (P12.3).
+
+### Contract 1.77 — security audit 2026-12-31
+
+This SDK conforms to **contract 1.77** (§34.21): the contract artifacts are re-vendored, the
+management layer is regenerated, and the clauses that name this SDK are implemented and tested,
+with every case of `conformance-vectors.json`.
+
+- **`https` only**, with the loopback exception and no opt-out; a custom CA is added to the system
+  roots, except on gRPC where it replaces them ([TLS policy](#tls-policy-6)).
+- **Algorithms:** `EdDSA` and `ES384`, each with its own key type; DPoP proofs `PS256`, `ES256`,
+  `ES384`, `EdDSA`.
+- **Limits:** a batch over 100 checks, or a name over 256 bytes, is refused, not split.
+- **Type-level guards** (§11.2 rule 14): none. The §11 helpers are FastAPI dependencies and Django
+  view decorators; a class has no declaration a subclass could inherit or lose.
+- **Reset and confirmation links** carry the token in the fragment. An application with its own page
+  reads it with `parse_mailed_link(url)`, which also accepts the `?token=` of older links, then
+  removes both from the address bar.
+- **Second factor:** [`SecondFactorRequired` and `factor_proof`](#a-second-factor-for-a-change-contract-177).
 
 ### Contract 1.76 — AXIAM 1.9.0
 
@@ -576,6 +595,11 @@ results = client.batch_check(
 )
 ```
 
+A batch holds at most **100** checks, and an `action` or `scope` at most **256
+bytes of UTF-8**. The SDK does not split a longer batch or cut a name: it raises
+the management `ValidationError` before any request, on REST and gRPC alike
+(§11.2 rule 15). Over AMQP the server answers an over-long name with a refusal.
+
 `AsyncAxiamClient` exposes the same `check_access`/`can`/`batch_check` names
 as `async def` methods, each backed by that client's own session and
 single-flight refresh guard (§9). See
@@ -607,10 +631,12 @@ See [`examples/grpc_checkaccess.py`](./examples/grpc_checkaccess.py).
 `GET /oauth2/userinfo` endpoint (CONTRACT.md §1.1, contract 1.3). It has no
 REST form in the SDK vocabulary. The request is empty — identity is derived
 entirely server-side from the bearer token — and it returns a typed
-`UserInfo(sub, tenant_id, org_id, email, preferred_username)`. `email` is
-populated only when the access token carries the `email` scope and
-`preferred_username` only with the `profile` scope (both `None` otherwise);
-`sub`/`tenant_id`/`org_id` are always present. Calling it with no token raises
+`UserInfo(sub, tenant_id, org_id, email, preferred_username, email_verified)`.
+`email` is populated only when the access token carries the `email` scope and
+`preferred_username` only with the `profile` scope, and may be `None` even then.
+`email_verified` comes with `email`: where it is `False` or `None`, the address
+may be no more than what the account's holder entered, so do not recognise a
+person by it. `sub`/`tenant_id`/`org_id` are always present. Calling it with no token raises
 `AuthError` client-side without a wire call, and a gRPC `UNAUTHENTICATED`
 drives the same single-flight refresh-and-retry-once path as `check_access`
 (§9). It is exposed as `get_user_info()` on both `AuthzGrpcClient` (sync) and

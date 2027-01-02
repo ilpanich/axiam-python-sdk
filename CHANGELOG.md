@@ -17,11 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unlink_provider` (both forms) and `accept_provider_link_offer`; the first four also take
   `step_up_token=`. New operation `webauthn_step_up_start`. The generated
   `FactorProof.totp_code` and `state_token` are `SecretStr`.
+- `parse_mailed_link(url)` reads a reset or confirmation link, token in the fragment or, from an
+  older server, the query (§25.4 rule 4). `UserInfo.email_verified` (§1.1 rule 5).
+- Contract 1.77 vendored: artifacts and the generated management layer (218 operations).
 - `callback_config_id=` and `iss=` on `sso_complete`, `sso_complete_oauth2`,
   `complete_provider_link` and `complete_provider_link_step_up` (§12.1 rule 12e).
 
 ### Security
 
+- **Limits of a check** (contract 1.77, §11.2 rule 15). A batch of more than 100 checks, or an
+  `action` or `scope` over 256 bytes, is refused before any request with `ValidationError`; the
+  server refused it anyway.
 - **A token that is not valid proves nothing** (contract 1.77, §10.3 rule 5).
   `TokenValidation.verify_possession` and `TokenIntrospection.verify_possession` now raise
   `AuthError` when `valid` / `active` is false; before, such an answer carried no `cnf` and was

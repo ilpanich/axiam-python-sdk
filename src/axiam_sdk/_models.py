@@ -721,6 +721,12 @@ class UserInfo(BaseModel):
     org_id: str
     email: str | None = None
     preferred_username: str | None = None
+    """May be ``None`` although the ``profile`` scope was granted: the server leaves out a
+    username that reads as an address nobody vouches for."""
+
+    email_verified: bool | None = None
+    """Comes with :attr:`email`. Where it is ``False`` or ``None``, the address may be no more
+    than what the account's holder entered: do not recognise a person by it."""
 
     model_config = {"frozen": True}
 
